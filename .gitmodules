@@ -1,0 +1,3 @@
+[submodule "tests"]
+	path = tests
+	url = https://gitlab.eduxiji.net/csc1/nscscc/compiler2022
