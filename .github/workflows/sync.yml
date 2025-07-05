@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Reinitialize repo
         run: |
-          rm -rf .git .github
+          rm -rf .git .github docs tests
           git init
       - name: Commit and push
         run: |

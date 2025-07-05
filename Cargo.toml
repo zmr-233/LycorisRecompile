@@ -1,10 +1,13 @@
-[package]
-name = "lycoris-recompile"
+[workspace]
+resolver = "3"
+members = ["compiler"]
+exclude = ["crates/*"]
+default-members = ["compiler"]
+
+[workspace.package]
+authors = ["NKID00", "zmr-233", "lux-QAQ", "aurora0x27"]
 version = "0.1.0"
 edition = "2024"
 
-[[bin]]
-name = "compiler"
-path = "src/main.rs"
-
-[dependencies]
+[workspace.dependencies]
+enum-map = "2.7.3"
