@@ -1,6 +1,23 @@
 use ferris_says::say;
 use std::io::{BufWriter, stdout};
 
+mod lexer;
+
+use lexer::{Lexer, LexerConfig};
+
+fn lexer_example() {
+    let source_code = "int main() { return 0X77; } == != <= >=->++--&&||";
+    let config = LexerConfig::default();
+    let lexer = Lexer::new(source_code, config);
+
+    for token_result in lexer {
+        match token_result {
+            Ok(token) => println!("Token: {:?}", token),
+            Err(e) => eprintln!("Error: {}", e),
+        }
+    }
+}
+
 fn main() {
     let text = vec![
         " 君が持ってきた漫画\n",
@@ -19,4 +36,6 @@ fn main() {
 
     let mut writer = BufWriter::new(stdout().lock());
     say(&text.join("\n"), 48, &mut writer).unwrap();
+
+    lexer_example();
 }
