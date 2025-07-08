@@ -1,9 +1,11 @@
+use clap::Parser as _;
 use ferris_says::say;
+use lycoris::{
+    SETTINGS, Settings,
+    args::CompileArgs,
+    lexer::{Lexer, LexerConfig},
+};
 use std::io::{BufWriter, stdout};
-
-mod lexer;
-
-use lexer::{Lexer, LexerConfig};
 
 fn lexer_example() {
     let source_code = "int main() { return 0X77; } == != <= >=->++--&&||";
@@ -37,5 +39,18 @@ fn main() {
     let mut writer = BufWriter::new(stdout().lock());
     say(&text.join("\n"), 48, &mut writer).unwrap();
 
-    lexer_example();
+    // ---
+    let args = CompileArgs::parse();
+
+    // 初始化 & 设置全局 Settings
+    SETTINGS
+        .set(Settings::try_from(args).unwrap_or_else(|e| {
+            eprintln!("Error initializing settings: {}", e);
+            std::process::exit(1)
+        }))
+        .expect("Error SETTINGS init");
+
+    dbg!(SETTINGS.get().unwrap());
+
+    // lexer_example();
 }
