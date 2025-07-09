@@ -1,3 +1,3 @@
 pub mod error;
 
-pub use self::error::CompileError;
+pub use self::error::CompilerError;

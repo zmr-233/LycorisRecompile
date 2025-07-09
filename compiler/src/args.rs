@@ -1,4 +1,4 @@
-use super::{CompileStage, Optimization};
+use super::{CompilerStage, Optimization};
 use clap::{ArgAction, Args, Parser};
 use std::path::PathBuf;
 
@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
 #[command(propagate_version = true)]
-pub struct CompileArgs {
+pub struct CompilerArgs {
     /// Source code to compile
     pub source: PathBuf,
 
@@ -22,7 +22,7 @@ pub struct CompileArgs {
     pub optimize_arg: OptimizeArg,
 
     #[command(flatten)]
-    pub stage_arg: CompileStageArg,
+    pub stage_arg: CompilerStageArg,
 
     /// Redirect standard target input for interpreter
     #[arg(long)]
@@ -36,10 +36,10 @@ pub struct CompileArgs {
 // 为了生成 <--stage <STAGE>|--assembly> 而使用的关联技巧
 #[derive(Args, Debug)]
 #[group(required = true, multiple = false)]
-pub struct CompileStageArg {
+pub struct CompilerStageArg {
     /// Which stage to compile
-    #[arg(long, default_value_t=CompileStage::None)]
-    pub stage: CompileStage,
+    #[arg(long, default_value_t=CompilerStage::None)]
+    pub stage: CompilerStage,
 
     /// ASM stage
     #[arg(short = 'S', long)]
@@ -48,7 +48,7 @@ pub struct CompileStageArg {
 
 // 为了生成 <--optlevel <OPTLEVEL>|--optimize <OPTIMIZE>> 而使用的关联技巧
 #[derive(Args, Debug)]
-#[group(required = true, multiple = false)]
+#[group(required = false, multiple = false)]
 pub struct OptimizeArg {
     /// Optimization 0-1
     #[arg(short = 'O', long, default_value_t=0, value_parser = clap::value_parser!(u8).range(0..2))]

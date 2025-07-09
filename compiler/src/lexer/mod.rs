@@ -27,3 +27,21 @@ pub mod token;
 pub use self::config::LexerConfig;
 pub use self::lexer_impl::Lexer;
 pub use self::token::{Token, TokenType};
+
+use super::{CompilerContext, CompilerError, CompilerPass, CompilerStage};
+
+#[derive(derive_new::new, Debug)]
+pub struct LexerPass;
+
+impl CompilerPass for LexerPass {
+    fn name(&self) -> &'static str {
+        "lexer"
+    }
+    fn run(&mut self, ctx: &mut CompilerContext) -> Result<(), CompilerError> {
+        Err(CompilerError::lexer_error(0, 0, "No Implement"))
+    }
+
+    fn stage(&self) -> CompilerStage {
+        CompilerStage::Lexer
+    }
+}

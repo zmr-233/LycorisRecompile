@@ -1,6 +1,6 @@
 use super::config::LexerConfig;
 use super::token::{Token, TokenType};
-use crate::utils::CompileError;
+use crate::utils::CompilerError;
 use std::iter::Peekable;
 use std::str::Chars;
 
@@ -40,7 +40,7 @@ impl<'a> Lexer<'a> {
 
     /// 核心的 Token 扫描函数
     /// 它被 `Iterator::next` 调用
-    fn scan_token(&mut self) -> Result<Token<'a>, CompileError> {
+    fn scan_token(&mut self) -> Result<Token<'a>, CompilerError> {
         self.skip_whitespace_and_comments()?;
 
         let start_pos = self.position;
@@ -217,7 +217,7 @@ impl<'a> Lexer<'a> {
             // 数字
             c if c.is_ascii_digit() => self.handle_number(start_pos, start_line, start_col),
 
-            _ => Err(CompileError::lexer_error(
+            _ => Err(CompilerError::lexer_error(
                 start_line,
                 start_col,
                 format!("Unknown character: '{}'", c),
@@ -290,7 +290,7 @@ impl<'a> Lexer<'a> {
         Token::new(token_type, value, start_line, start_col, None, None)
     }
 
-    fn skip_whitespace_and_comments(&mut self) -> Result<(), CompileError> {
+    fn skip_whitespace_and_comments(&mut self) -> Result<(), CompilerError> {
         loop {
             match self.peek() {
                 Some(' ' | '\t' | '\r' | '\n' | '\x0C' | '\x0B') => {
@@ -319,7 +319,7 @@ impl<'a> Lexer<'a> {
                             let start_col = self.column;
                             loop {
                                 if self.is_at_end() {
-                                    return Err(CompileError::lexer_error(
+                                    return Err(CompilerError::lexer_error(
                                         start_line,
                                         start_col,
                                         "Unterminated block comment",
@@ -363,7 +363,7 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Result<Token<'a>, CompileError> {
+    ) -> Result<Token<'a>, CompilerError> {
         let mut is_float = false;
         let mut is_hex = false;
         let mut is_binary = false;
@@ -674,7 +674,7 @@ impl<'a> Lexer<'a> {
             );
             // 强制前进并返回错误token，以打破任何不可预见的循环
             self.advance(); // 至少消费一个字符
-            return Err(CompileError::lexer_error(
+            return Err(CompilerError::lexer_error(
                 start_line,
                 start_col,
                 "Internal error: handle_number failed to advance position",
@@ -719,7 +719,7 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Result<Token<'a>, CompileError> {
+    ) -> Result<Token<'a>, CompilerError> {
         let delimiter = '"';
         // 为字符串字面量定义前缀
         let prefix_str = String::new(); // 没有前缀，标准里面甚至没有string
@@ -750,7 +750,7 @@ impl<'a> Lexer<'a> {
                     self.advance();
                 } // a
             } else if c == '\n' {
-                return Err(CompileError::lexer_error(
+                return Err(CompilerError::lexer_error(
                     start_line,
                     start_col,
                     "Unterminated string literal (newline found)",
@@ -759,7 +759,7 @@ impl<'a> Lexer<'a> {
                 self.advance();
             }
         }
-        Err(CompileError::lexer_error(
+        Err(CompilerError::lexer_error(
             start_line,
             start_col,
             "Unterminated string literal",
@@ -771,7 +771,7 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Result<Token<'a>, CompileError> {
+    ) -> Result<Token<'a>, CompilerError> {
         let delimiter = '\'';
         // 为字符字面量定义前缀
         let prefix_str = String::new(); //没有前缀
@@ -801,7 +801,7 @@ impl<'a> Lexer<'a> {
                     self.advance();
                 }
             } else if c == '\n' {
-                return Err(CompileError::lexer_error(
+                return Err(CompilerError::lexer_error(
                     start_line,
                     start_col,
                     "Unterminated char literal (newline found)",
@@ -810,7 +810,7 @@ impl<'a> Lexer<'a> {
                 self.advance();
             }
         }
-        Err(CompileError::lexer_error(
+        Err(CompilerError::lexer_error(
             start_line,
             start_col,
             "Unterminated char literal",
@@ -822,7 +822,7 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Result<Token<'a>, CompileError> {
+    ) -> Result<Token<'a>, CompilerError> {
         // 消费直到行尾，但要处理行连接符 `\`
         while !self.is_at_end() {
             if self.peek() == Some('\\') {
@@ -850,7 +850,7 @@ impl<'a> Lexer<'a> {
 
 /// 实现 Iterator trait 是 Rust 中创建词法分析器的惯用方式
 impl<'a> Iterator for Lexer<'a> {
-    type Item = Result<Token<'a>, CompileError>;
+    type Item = Result<Token<'a>, CompilerError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.eof_sent {

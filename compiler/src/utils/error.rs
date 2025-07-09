@@ -1,7 +1,8 @@
+use std::fmt;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
-pub enum CompileError {
+pub enum CompilerError {
     #[error("Parsing error at {line}:{column} -- {message}")]
     ParseError {
         line: usize,
@@ -18,26 +19,26 @@ pub enum CompileError {
     ArgumentError { message: String },
 }
 
-impl CompileError {
-    pub fn parse_error(line: usize, column: usize, message: impl Into<String>) -> Self {
+impl CompilerError {
+    pub fn parse_error(line: usize, column: usize, message: impl fmt::Display) -> Self {
         Self::ParseError {
             line,
             column,
-            message: message.into(),
+            message: message.to_string(),
         }
     }
 
-    pub fn lexer_error(line: usize, column: usize, message: impl Into<String>) -> Self {
+    pub fn lexer_error(line: usize, column: usize, message: impl fmt::Display) -> Self {
         Self::LexerError {
             line,
             column,
-            message: message.into(),
+            message: message.to_string(),
         }
     }
 
-    pub fn argument_error(message: impl Into<String>) -> Self {
+    pub fn argument_error(message: impl fmt::Display) -> Self {
         Self::ArgumentError {
-            message: message.into(),
+            message: message.to_string(),
         }
     }
 }
