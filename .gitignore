@@ -27,3 +27,8 @@ x1
 
 # vecode
 .history/*
+
+# git
+pushMyBranch.sh
+merge-to-main.sh
+sync-with-main.sh

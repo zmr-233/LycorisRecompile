@@ -11,7 +11,7 @@ pub struct LexerError {
     pub column: usize,
 }
 
-impl LexerError {
+impl LexerError {// 后续换成统一的Err TODO
     /// 创建一个新的词法分析器错误
     pub fn new(message: impl Into<String>, line: usize, column: usize) -> Self {
         Self {

@@ -24,10 +24,12 @@
 pub mod config;
 pub mod error;
 pub mod lexer_impl;
+pub mod source_manager;
 pub mod token;
 
 // 重新导出，方便外部使用
 pub use self::config::LexerConfig;
 pub use self::error::LexerError;
 pub use self::lexer_impl::Lexer;
+pub use self::source_manager::SourceManager;
 pub use self::token::{Token, TokenType};

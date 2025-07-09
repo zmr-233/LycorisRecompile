@@ -1,21 +1,16 @@
 use ferris_says::say;
+use std::fs;
 use std::io::{BufWriter, stdout};
+use std::path::Path;
 
 mod lexer;
 
-use lexer::{Lexer, LexerConfig};
+use lexer::{LexerConfig, SourceManager};
 
-fn lexer_example() {
-    let source_code = "int main() { return 0X77; } == != <= >=->++--&&||";
-    let config = LexerConfig::default();
-    let lexer = Lexer::new(source_code, config);
+use crate::lexer::source_manager;
 
-    for token_result in lexer {
-        match token_result {
-            Ok(token) => println!("Token: {:?}", token),
-            Err(e) => eprintln!("Error: {}", e),
-        }
-    }
+fn lexer_m_example() {
+    SourceManager::lexer_from_file_example();
 }
 
 fn main() {
@@ -37,5 +32,5 @@ fn main() {
     let mut writer = BufWriter::new(stdout().lock());
     say(&text.join("\n"), 48, &mut writer).unwrap();
 
-    lexer_example();
+    lexer_m_example();
 }
