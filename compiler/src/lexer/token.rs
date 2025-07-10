@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::Range;
 
 /// 定义 Token 类型
 #[allow(dead_code)]
@@ -248,16 +249,17 @@ impl fmt::Display for TokenType {
 }
 
 /// 代表一个词法单元 (Token)
-///
-/// 其生命周期与某个源字符串 'a' 相同
 #[derive(Debug, Clone, PartialEq)]
-pub struct Token<'a> {
+pub struct Token {
     pub token_type: TokenType,
-    /// Token 在源文件中的原始文本切片
-    pub value: &'a str,
-    /// Token 所在的行号 (1-based)
+    /// Token 的文本值 (拥有所有权)
+    pub value: String,
+    /// Token 在源文件中的字节范围 (0-based)。
+    /// 这与 Rust 的字符串切片索引一致。
+    pub range: Range<usize>,
+    /// Token 所在的行号 (1-based)，用于用户界面显示。
     pub line: usize,
-    /// Token 所在的列号 (1-based)
+    /// Token 所在的列号 (1-based)，用于用户界面显示。
     pub column: usize,
     /// 对于字面量，存储其前缀，如 L, u, u8, U
     pub literal_prefix: Option<String>,
@@ -265,11 +267,12 @@ pub struct Token<'a> {
     pub delimiter: Option<char>,
 }
 
-impl<'a> Token<'a> {
+impl Token {
     /// 创建一个新的 Token
     pub fn new(
         token_type: TokenType,
-        value: &'a str,
+        value: String,
+        range: Range<usize>,
         line: usize,
         column: usize,
         literal_prefix: Option<String>,
@@ -278,6 +281,7 @@ impl<'a> Token<'a> {
         Self {
             token_type,
             value,
+            range,
             line,
             column,
             literal_prefix,
@@ -287,12 +291,12 @@ impl<'a> Token<'a> {
 }
 
 /// 为 Token 实现 Display trait，用于生成类似 C++ `toString()` 的调试输出
-impl<'a> fmt::Display for Token<'a> {
+impl fmt::Display for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Token(type: {}, value: \"{}\", line: {}, col: {}",
-            self.token_type, self.value, self.line, self.column
+            "Token(type: {}, value: \"{}\", range: {:?}, line: {}, col: {}",
+            self.token_type, self.value, self.range, self.line, self.column
         )?;
 
         if let Some(prefix) = &self.literal_prefix {

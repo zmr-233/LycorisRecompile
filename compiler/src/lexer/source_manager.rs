@@ -3,80 +3,147 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::{Lexer, LexerConfig, Token, TokenType};
+// 确保引入了新的 Token 结构和 Lexer
+use super::{config::LexerConfig, error::LexerError, lexer_impl::Lexer, token::Token};
 
-/// 管理源文件代码。
+/// 管理源文件代码和分析出的 Token。
 ///
 /// 此结构体拥有源文本内容，并提供实用工具，用于将 Token 映射回
-/// 它们在源文件中的原始位置，这对于错误报告至关重要。
+/// 它们在源文件中的原始位置，这对于错误报告和语言服务至关重要。
 #[derive(Debug)]
 pub struct SourceManager {
     file_path: PathBuf,
     source_text: String,
+    /// 词法分析后生成的 Token 列表，按位置排序。
+    tokens: Vec<Token>,
+    /// 存储每行起始位置的字节偏移量 (0-based)，用于快速行列转换。
+    /// line_map[0] 是第一行的起始偏移量 (0)。
+    line_map: Vec<usize>,
 }
 
 impl SourceManager {
     /// 通过读取源文件创建一个新的 `SourceManager`。
     ///
-    /// # 参数
-    /// * `path` - 源文件的路径。
-    ///
-    /// # 返回
-    /// 如果文件不存在或无法读取，则返回 `io::Error`。
+    /// # 注意
+    /// 创建后，需要调用 `tokenize()` 方法来执行词法分析并填充 Token 映射。
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self, io::Error> {
         let path = path.as_ref();
         if !path.exists() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("File not found: {}", path.display()),
-            )); // 后续换成统一的Err TODO
+            ));
         }
         if !path.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("Path is not a file: {}", path.display()),
-            )); // 后续换成统一的Err TODO
+            ));
         }
 
         let source_text = fs::read_to_string(path)?;
         Ok(Self {
             file_path: path.to_path_buf(),
             source_text,
+            tokens: Vec::new(),
+            line_map: Vec::new(),
         })
     }
 
-    /// 返回一个 `Lexer` 实例，用于从此 `SourceManager` 管理的源文本中生成 Token。
+    /// 执行词法分析并构建内部的 Token 映射表。
     ///
-    /// 返回的 `Lexer` 借用了 `SourceManager` 中的源文本。
-    ///
-    /// ## 参数
-    /// * `config` - 一个可选的 `LexerConfig`。如果为 `None`，则使用 `LexerConfig::default()`。
-    pub fn lexer<'a>(&'a self, config: Option<LexerConfig>) -> Lexer<'a> {
-        Lexer::new(&self.source_text, config.unwrap_or_default())
+    /// 这是进行任何位置查询之前必须调用的方法。
+    /// 返回词法分析过程中可能出现的错误列表。
+    pub fn tokenize(&mut self, config: Option<LexerConfig>) -> Vec<LexerError> {
+        let lexer = Lexer::new(&self.source_text, config.unwrap_or_default());
+        let mut errors = Vec::new();
+
+        // 从 Lexer 收集 Token 和错误
+        for result in lexer {
+            match result {
+                Ok(token) => self.tokens.push(token),
+                Err(e) => errors.push(e),
+            }
+        }
+        // 假设 Lexer 按顺序生成 Token，所以这里不需要排序。
+
+        // 构建行映射表
+        self.line_map.push(0); // 第 1 行从偏移量 0 开始
+        self.line_map.extend(
+            self.source_text.match_indices('\n').map(|(i, _)| i + 1), // 下一行的起始偏移量
+        );
+
+        errors
     }
 
-    /// 计算 Token 相对于源文本开头的起始字节偏移量。
+    // --- 新增的高效查询函数 ---
+
+    /// 1. 根据字节偏移量 (0-based) 查找 Token。
     ///
-    /// **0-based**
-    pub fn get_source_location<'a>(&self, token: &Token<'a>) -> usize {
-        // 这之所以有效，是因为 token 的 `value` 是原始 `source_text` 的一个切片。
-        // 它们起始内存地址的差异即为偏移量。
-        token.value.as_ptr() as usize - self.source_text.as_ptr() as usize
+    /// 如果偏移量落在某个 Token 的 `[start, end)` 范围内，则返回该 Token。
+    /// 使用二分搜索，时间复杂度为 O(log N)，其中 N 是 Token 的数量。
+    pub fn get_token_at_offset(&self, offset: usize) -> Option<&Token> {
+        // 使用 binary_search_by 查找第一个其 range.start > offset 的 Token
+        let index = match self.tokens.binary_search_by(|t| t.range.start.cmp(&offset)) {
+            Ok(i) => i, // 偏移量正好是某个 Token 的开头
+            Err(i) => {
+                // 偏移量在两个 Token 之间，我们关心的是前一个 Token
+                if i > 0 {
+                    i - 1
+                } else {
+                    return None;
+                }
+            }
+        };
+
+        // 检查找到的 Token 是否包含该偏移量
+        self.tokens.get(index).filter(|t| t.range.contains(&offset))
     }
 
-    /// 返回 Token 原始文本的字节长度。
-    pub fn get_token_length(token: &Token<'_>) -> usize {
-        token.value.len()
+    /// 2. 根据行列号 (1-based) 查找 Token。
+    ///
+    /// 首先将行列号转换为字节偏移量，然后调用 `get_token_at_offset`。
+    pub fn get_token_at_line_col(&self, line: usize, column: usize) -> Option<&Token> {
+        let offset = self.line_col_to_offset(line, column)?;
+        self.get_token_at_offset(offset)
     }
 
-    /// 返回一个字节范围，表示 Token 在源文本中的位置。
+    /// 3. 获取指定字节范围内的所有完整 Token。
     ///
-    /// **0-based**
-    pub fn get_source_range<'a>(&self, token: &Token<'a>) -> Range<usize> {
-        let start = self.get_source_location(token);
-        let end = start + Self::get_token_length(token);
-        start..end
+    /// 返回所有其范围 `[start, end)` 完全被查询范围 (0-based) 包含的 Token。
+    pub fn get_tokens_in_range(&self, range: Range<usize>) -> Vec<&Token> {
+        if self.tokens.is_empty() || range.is_empty() {
+            return Vec::new();
+        }
+
+        // 使用二分搜索找到第一个可能在范围内的 Token 的索引
+        let start_index = self
+            .tokens
+            .binary_search_by(|t| t.range.start.cmp(&range.start))
+            .unwrap_or_else(|i| i);
+
+        // 从该位置开始，收集所有完全包含在范围内的 Token
+        self.tokens[start_index..]
+            .iter()
+            .take_while(|t| t.range.start < range.end) // 优化：一旦 Token 起始点超出范围，就停止
+            .filter(|t| t.range.end <= range.end) // 确保 Token 的结尾也在范围内
+            .collect()
     }
+
+    // --- 辅助函数 ---
+
+    /// 将行列号 (1-based) 转换为字节偏移量 (0-based)。
+    pub fn line_col_to_offset(&self, line: usize, column: usize) -> Option<usize> {
+        if line == 0 || column == 0 {
+            return None;
+        }
+        // line-1 将 1-based 的行号转为 0-based 的 line_map 索引
+        let line_start = *self.line_map.get(line - 1)?;
+        // column-1 将 1-based 的列号转为 0-based 的偏移量
+        Some(line_start + column - 1)
+    }
+
+    // --- 现有函数的保留和适配 ---
 
     /// 获取源文件的路径。
     pub fn file_path(&self) -> &Path {
@@ -88,6 +155,16 @@ impl SourceManager {
         &self.source_text
     }
 
+    /// 获取所有分析出的 Token 的不可变切片。
+    pub fn tokens(&self) -> &[Token] {
+        &self.tokens
+    }
+
+    /// 返回 Token 原始文本的字节长度。
+    pub fn get_token_length(token: &Token) -> usize {
+        token.range.len()
+    }
+
     /// 一个辅助函数，用于获取特定行的代码以进行错误报告。
     /// 行号是 1-based 的。
     pub fn get_line_content(&self, line_number: usize) -> Option<&str> {
@@ -97,11 +174,12 @@ impl SourceManager {
         self.source_text.lines().nth(line_number - 1)
     }
 
+    // --- 示例函数更新 ---
     pub fn lexer_from_file_example() {
         // 为示例创建一个临时文件
         let file_path = Path::new("test_example.c");
-        let file_content = r#"
-int main(int argc, char **argv) {
+        // 将 r#" 改为 r#"int...，去掉前导换行符
+        let file_content = r#"int main(int argc, char **argv) {
     // This is a comment
     float value = 1.23e-4;
     if (value > 0) {
@@ -117,58 +195,60 @@ int main(int argc, char **argv) {
 
         println!("--- 从文件进行词法分析: {} ---", file_path.display());
 
-        // 1. 从文件创建 SourceManager。这满足了你的第一个需求的核心部分：
-        //    从文件路径读取源码并准备进行词法分析。
         match SourceManager::from_file(file_path) {
-            Ok(source_manager) => {
-                // 2. 从 source_manager 创建一个词法分析器。
-                //    config 参数是可选的。
-                let config = Some(LexerConfig::default());
-                let lexer = source_manager.lexer(config);
+            Ok(mut source_manager) => {
+                // 1. manager 需要是可变的
+                // 2. 执行词法分析
+                let errors = source_manager.tokenize(Some(LexerConfig::default()));
+                if !errors.is_empty() {
+                    eprintln!("词法分析时发现错误: {:?}", errors);
+                }
 
-                // 收集所有 token 以便后续处理
-                let tokens: Vec<_> = lexer.filter_map(Result::ok).collect();
-
-                println!("\n--- 生成的 Tokens 及其位置信息 ---");
-                for token in &tokens {
-                    // 3. 使用 SourceManager 获取每个 token 的位置信息
-                    let location = source_manager.get_source_location(token); // 需求 2
-                    let length = SourceManager::get_token_length(token); // 需求 3
-                    let range = source_manager.get_source_range(token); // 需求 4
-
+                println!("\n--- 打印所有 Tokens ---");
+                for token in source_manager.tokens() {
                     println!(
-                        "Token: {:<18} | Value: {:<15} | Loc: {:<4} | Len: {:<3} | Range: {:?}",
+                        "Token: {:<18} | Value: {:<15} | Range: {:?} | Line: {}, Col: {}",
                         token.token_type.to_string(),
                         format!("\"{}\"", token.value),
-                        location,
-                        length,
-                        range
+                        token.range,
+                        token.line,
+                        token.column
                     );
                 }
 
-                // 演示如何使用 SourceManager 进行错误报告
-                if let Some(error_token) = tokens
-                    .iter()
-                    .find(|t| t.token_type == TokenType::FloatLiteral)
-                {
-                    println!("\n--- 错误报告示例 ---");
-                    let line_num = error_token.line;
-                    if let Some(line_content) = source_manager.get_line_content(line_num) {
-                        println!("错误发生在第 {} 行: {}", line_num, line_content.trim());
-                        let col = error_token.column;
-                        // 打印一个指向错误的尖号
-                        println!(
-                            "{}{}",
-                            " ".repeat(format!("错误发生在第 {} 行: ", line_num).len() + col - 1),
-                            "^".repeat(SourceManager::get_token_length(error_token))
-                        );
-                        println!("  -> 在列 {} 找到 Token '{}'", col, error_token.value);
-                    }
+                println!("\n--- 从偏移量查询token方法演示 ---");
+
+                // 示例 1: 根据偏移量查找 (偏移量 5 (0-based) 对应 "main" 的 'a')
+                let offset = 5;
+                if let Some(token) = source_manager.get_token_at_offset(offset) {
+                    println!(
+                        "偏移量 {} 处的 Token: {:?} (文本: '{}')",
+                        offset, token.token_type, token.value
+                    );
+                } else {
+                    println!("在偏移量 {} 处未找到 Token", offset);
+                }
+
+                // 示例 2: 根据行列号查找 (第 4 行, 第 11 列 (1-based) 对应 "value")
+                let (line, col) = (4, 11);
+                if let Some(token) = source_manager.get_token_at_line_col(line, col) {
+                    println!(
+                        "行列号 ({}, {}) 处的 Token: {:?} (文本: '{}')",
+                        line, col, token.token_type, token.value
+                    );
+                } else {
+                    println!("在行列号 ({}, {}) 处未找到 Token", line, col);
+                }
+
+                // 示例 3: 根据范围查找 (包含 "value = 1.23e-4;")
+                let range = 60..80;
+                let tokens_in_range = source_manager.get_tokens_in_range(range.clone());
+                println!("\n范围 {:?} 中的 Tokens:", range);
+                for token in tokens_in_range {
+                    println!("  - {:?} (文本: '{}')", token.token_type, token.value);
                 }
             }
-            Err(e) => {
-                eprintln!("创建 SourceManager 时出错: {}", e);
-            }
+            Err(e) => eprintln!("创建 SourceManager 时出错: {}", e),
         }
 
         // 清理临时文件

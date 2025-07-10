@@ -40,7 +40,7 @@ impl<'a> Lexer<'a> {
 
     /// 核心的 Token 扫描函数
     /// 它被 `Iterator::next` 调用
-    fn scan_token(&mut self) -> Result<Token<'a>, LexerError> {
+    fn scan_token(&mut self) -> Result<Token, LexerError> {
         self.skip_whitespace_and_comments()?;
 
         let start_pos = self.position;
@@ -267,7 +267,7 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Token<'a> {
+    ) -> Token {
         if self.match_char(expected) {
             self.make_token(then, start_pos, start_line, start_col)
         } else {
@@ -285,9 +285,10 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Token<'a> {
-        let value = &self.source[start_pos..self.position];
-        Token::new(token_type, value, start_line, start_col, None, None)
+    ) -> Token {
+        let range = start_pos..self.position;
+        let value = self.source[range.clone()].to_string();
+        Token::new(token_type, value, range, start_line, start_col, None, None)
     }
 
     fn skip_whitespace_and_comments(&mut self) -> Result<(), LexerError> {
@@ -346,16 +347,25 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Token<'a> {
+    ) -> Token {
         while let Some(c) = self.peek() {
             if !is_c_identifier_continue(c) {
                 break;
             }
             self.advance();
         }
-        let value = &self.source[start_pos..self.position];
+        let range = start_pos..self.position;
+        let value = &self.source[range.clone()];
         let token_type = lookup_identifier(value);
-        self.make_token(token_type, start_pos, start_line, start_col)
+        Token::new(
+            token_type,
+            value.to_string(),
+            range,
+            start_line,
+            start_col,
+            None,
+            None,
+        )
     }
 
     fn handle_number(
@@ -363,7 +373,7 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Result<Token<'a>, LexerError> {
+    ) -> Result<Token, LexerError> {
         let mut is_float = false;
         let mut is_hex = false;
         let mut is_binary = false;
@@ -505,7 +515,7 @@ impl<'a> Lexer<'a> {
                         prefix = "0".to_string();
 
                         while let Some(c) = self.peek() {
-                            if c < '0' || c > '7' {
+                            if !('0'..='7').contains(&c) {
                                 break;
                             }
                             self.advance();
@@ -661,9 +671,6 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        // 提取完整的字面量文本，包括前缀和后缀
-        let literal_text = &self.source[start_pos..self.position];
-
         // 安全检查：如果位置没有前进，这是错误/循环
         if start_pos == self.position && start_pos < self.source.len() {
             eprintln!(
@@ -704,9 +711,13 @@ impl<'a> Lexer<'a> {
             Some(literal_prefix_val)
         };
 
+        let range = start_pos..self.position;
+        let value = self.source[range.clone()].to_string();
+
         Ok(Token::new(
             token_type,
-            literal_text,
+            value,
+            range,
             start_line,
             start_col,
             literal_prefix,
@@ -719,20 +730,23 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Result<Token<'a>, LexerError> {
+    ) -> Result<Token, LexerError> {
         let delimiter = '"';
         // 为字符串字面量定义前缀
-        let prefix_str = String::new(); // 没有前缀，标准里面甚至没有string
+        let prefix_str = String::new(); // C 标准中字符串字面量没有前缀
 
         while let Some(c) = self.peek() {
             if c == delimiter {
-                self.advance(); // consume closing "
-                let token =
-                    self.make_token(TokenType::StringLiteral, start_pos, start_line, start_col);
-                let inner_value = &token.value[1..token.value.len() - 1];
+                self.advance(); // 消费结束的 "
+                let full_range = start_pos..self.position;
+                // value 的范围不包含首尾的引号
+                let value_range = (start_pos + 1)..(self.position - 1);
+                let value = self.source[value_range].to_string();
+
                 return Ok(Token::new(
                     TokenType::StringLiteral,
-                    inner_value,
+                    value,
+                    full_range, // range 仍然是完整的范围
                     start_line,
                     start_col,
                     if prefix_str.is_empty() {
@@ -771,20 +785,23 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Result<Token<'a>, LexerError> {
+    ) -> Result<Token, LexerError> {
         let delimiter = '\'';
         // 为字符字面量定义前缀
-        let prefix_str = String::new(); //没有前缀
+        let prefix_str = String::new(); // C 标准中字符字面量没有前缀
 
         while let Some(c) = self.peek() {
             if c == delimiter {
-                self.advance(); // consume closing '
-                let token =
-                    self.make_token(TokenType::CharLiteral, start_pos, start_line, start_col);
-                let inner_value = &token.value[1..token.value.len() - 1];
+                self.advance(); // 消费结束的 '
+                let full_range = start_pos..self.position;
+                // value 的范围不包含首尾的引号
+                let value_range = (start_pos + 1)..(self.position - 1);
+                let value = self.source[value_range].to_string();
+
                 return Ok(Token::new(
-                    TokenType::CharLiteral, // 修正为字符字面量
-                    inner_value,
+                    TokenType::CharLiteral,
+                    value,
+                    full_range, // range 仍然是完整的范围
                     start_line,
                     start_col,
                     if prefix_str.is_empty() {
@@ -822,7 +839,7 @@ impl<'a> Lexer<'a> {
         start_pos: usize,
         start_line: usize,
         start_col: usize,
-    ) -> Result<Token<'a>, LexerError> {
+    ) -> Result<Token, LexerError> {
         // 消费直到行尾，但要处理行连接符 `\`
         while !self.is_at_end() {
             if self.peek() == Some('\\') {
@@ -850,7 +867,7 @@ impl<'a> Lexer<'a> {
 
 /// 实现 Iterator trait 是 Rust 中创建词法分析器的惯用方式
 impl<'a> Iterator for Lexer<'a> {
-    type Item = Result<Token<'a>, LexerError>;
+    type Item = Result<Token, LexerError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.eof_sent {
