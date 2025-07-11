@@ -1,13 +1,12 @@
+use clap::Parser as _;
 use ferris_says::say;
-use std::fs;
+use lycoris::{
+    CompilerPipeline, Settings,
+    args::CompilerArgs,
+    lexer::{Lexer, LexerConfig, SourceManager},
+};
 use std::io::{BufWriter, stdout};
 use std::path::Path;
-
-mod lexer;
-
-use lexer::{LexerConfig, SourceManager};
-
-use crate::lexer::source_manager;
 
 fn lexer_m_example() {
     SourceManager::lexer_from_file_example();
@@ -31,6 +30,17 @@ fn main() {
 
     let mut writer = BufWriter::new(stdout().lock());
     say(&text.join("\n"), 48, &mut writer).unwrap();
+
+    // ---
+    let args = CompilerArgs::parse();
+    let settings = Settings::try_from(args).unwrap_or_else(|e| {
+        eprintln!("Error initializing settings: {}", e);
+        std::process::exit(1)
+    });
+    let mut pipeline = CompilerPipeline::new(settings);
+    dbg!(&pipeline);
+
+    let _ = pipeline.run().is_ok();
 
     lexer_m_example();
 }
