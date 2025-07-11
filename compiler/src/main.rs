@@ -4,6 +4,9 @@ use std::io::{BufWriter, stdout};
 use std::path::Path;
 
 mod lexer;
+mod ast;
+mod parse;
+mod sema;
 
 use lexer::{LexerConfig, SourceManager};
 
