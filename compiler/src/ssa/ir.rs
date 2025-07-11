@@ -13,7 +13,8 @@ pub struct TypeContext {
     pub unit_ty: TypeRef,
     pub bool_ty: TypeRef,
     pub int32_ty: TypeRef,
-    pub double_ty: TypeRef,
+    pub uint32_ty: TypeRef,
+    pub f32_ty: TypeRef,
 }
 
 /// 类型枚举定义 -- 使用 TypeRef 来避免 Box
@@ -22,6 +23,7 @@ pub enum TypeData {
     Unit,
     Bool,
     Int32,
+    UInt32,
     Float32,
     /// 函数类型
     Function {
@@ -86,12 +88,13 @@ pub struct AggType {
 //==============================================================================
 
 /// 值的枚举类型
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone)] // PartialEq, Eq 均已经在 ir_impl.rs中实现
 pub enum Value {
     // === 常量值 ===
     Unit,
     Bool(bool),
     Int32(i32),
+    UInt32(u32),
     Float32(f32),
 
     // === SSA 值 ===
@@ -130,60 +133,9 @@ pub enum Value {
     VectorLiteral(Vec<Value>),
 }
 
-impl PartialEq for Value {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Value::Unit, Value::Unit) => true,
-            (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Int32(a), Value::Int32(b)) => a == b,
-            (Value::Float32(a), Value::Float32(b)) => Self::float_eq(*a, *b),
-            (Value::InstValue(a), Value::InstValue(b)) => a == b,
-            (Value::BlockParam(a1, a2), Value::BlockParam(b1, b2)) => a1 == b1 && a2 == b2,
-            (Value::FnParam(a1, a2), Value::FnParam(b1, b2)) => a1 == b1 && a2 == b2,
-            (Value::Memory(a), Value::Memory(b)) => a == b,
-            (Value::Function(a), Value::Function(b)) => a == b,
-            (Value::Symbol(a), Value::Symbol(b)) => a == b,
-            (Value::FreeVar(a), Value::FreeVar(b)) => a == b,
-            (Value::SelfRef(a), Value::SelfRef(b)) => a == b,
-            (
-                Value::VectorSplat {
-                    elem: e1,
-                    lanes: l1,
-                },
-                Value::VectorSplat {
-                    elem: e2,
-                    lanes: l2,
-                },
-            ) => e1 == e2 && l1 == l2,
-            (Value::VectorLiteral(a), Value::VectorLiteral(b)) => a == b,
-            _ => false,
-        }
-    }
-}
-
-impl Eq for Value {}
-
-impl Value {
-    /// 浮点数比较的 epsilon 值
-    const FLOAT_EPSILON: f32 = 1e-6;
-
-    /// 基于 epsilon 的浮点数相等比较
-    fn float_eq(a: f32, b: f32) -> bool {
-        (a - b).abs() < Self::FLOAT_EPSILON
-    }
-}
-
 /// 值列表
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub struct Values(Vec<Value>);
-
-impl PartialEq for Values {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl Eq for Values {}
 
 //==============================================================================
 // 操作集
@@ -192,11 +144,26 @@ impl Eq for Values {}
 /// 操作码 -- 取代enum中固定数量的方式
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Op {
-    // === 算术运算 ===
-    Add,
-    Sub,
-    Mul,
-    Div,
+    // === 算术运算 - 有符号整数 ===
+    AddI,
+    SubI,
+    MulI,
+    DivI,
+    RemI, // 取余
+
+    // === 算术运算 - 无符号整数 ===
+    AddU,
+    SubU,
+    MulU,
+    DivU,
+    RemU, // 取余
+
+    // === 浮点算术运算 ===
+    AddF,
+    SubF,
+    MulF,
+    DivF,
+    RemF, // 浮点取余
 
     // === 位运算 ===
     And, // &
@@ -206,18 +173,37 @@ pub enum Op {
 
     // === 移位运算 ===
     Shl,  // <<
-    Shr,  // 逻辑 >>
-    ShrA, // 算术 >>
+    ShrU, // 逻辑右移 >>
+    ShrI, // 算术右移 >>
 
-    // === 比较运算 ===
-    Eq, // ==
-    Ne, // !=
-    Lt, // <
-    Le, // <=
-    Gt, // >
-    Ge, // >=
+    // === 比较运算 - 有符号整数 ===
+    EqI, // ==
+    NeI, // !=
+    LtI, // <
+    LeI, // <=
+    GtI, // >
+    GeI, // >=
+
+    // === 比较运算 - 无符号整数 ===
+    EqU, // ==
+    NeU, // !=
+    LtU, // <
+    LeU, // <=
+    GtU, // >
+    GeU, // >=
+
+    // === 比较运算 - 浮点数 ===
+    EqF, // ==
+    NeF, // !=
+    LtF, // <
+    LeF, // <=
+    GtF, // >
+    GeF, // >=
 
     // === 逻辑运算 ===
+    LogAnd, // &&
+    LogOr,  // ||
+    LogNot, // !
 
     // === 一元运算 ===
     Neg,
@@ -297,20 +283,26 @@ pub enum Linkage {
 /// 原子操作
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AtomicRmwOp {
-    Add, // *ptr += val
-    Sub, // *ptr -= val
+    // === 算术原子操作 ===
+    AddI, // *ptr += val (signed)
+    SubI, // *ptr -= val (signed)
+    AddU, // *ptr += val (unsigned)
+    SubU, // *ptr -= val (unsigned)
+
+    // === 位运算原子操作 ===
     And, // *ptr &= val
     Or,  // *ptr |= val
     Xor, // *ptr ^= val
 
+    // === 交换操作 ===
     Exchange,        // old = *ptr; *ptr = val; return old
     CompareExchange, // if (*ptr == expected) { *ptr = desired; return true; }
 
-    // RISC-V特有
-    MinI, // *ptr = min(*ptr, val)
-    MaxI, // *ptr = max(*ptr, val)
-    MinU, // *ptr = min(*ptr, val)
-    MaxU, // *ptr = max(*ptr, val)
+    // === RISCV特有的最小/最大操作 ===
+    MinI, // *ptr = min(*ptr, val) (signed)
+    MaxI, // *ptr = max(*ptr, val) (signed)
+    MinU, // *ptr = min(*ptr, val) (unsigned)
+    MaxU, // *ptr = max(*ptr, val) (unsigned)
 }
 
 /// 内存序
@@ -364,20 +356,18 @@ pub enum Instruction {
     },
 
     // === 低级内存操作 ===
+    // MemorySSA 要求所有内存操作都通过统一的 Load/Store + GetElemPtr 模型
+    // 因此不再设置单独的聚合类型Pack/Extract，否则混合会使内存分析变得复杂
     /// 内存分配
     Alloc {
         ty: TypeRef,
         mem: MemRef, // 内存信息
-        fills: Fill,
+        fills: Fill, // 初始化填充信息
     },
     /// GEP地址计算 -- 获取聚合对象中元素的地址
     GetElemPtr {
-        /// 基地址指针
-        base: Value,
-        /// 地址计算路径 -- 字段偏移/数组索引等
-        path: Vec<GepStep>,
-        /// 在对象边界内
-        inbound: bool,
+        base: Value,        // 基地址指针
+        path: Vec<GepStep>, // 地址计算路径 -- 字段偏移/数组索引等
     },
     /// 内存读取
     Load {
@@ -391,29 +381,12 @@ pub enum Instruction {
         val: Value,  // 存储值
     },
 
-    // === 聚合类型操作 ===
-    /// 聚合类型打包 -- 将多个值组合元组/结构体
-    /// TODO: 这两个Inst有歧义，实际上取代了:
-    ///     MakeTuple(Name, Array[Name])
-    ///     Select(Name, Name, Int)
-    ///     ArrayGet(Name, Name, Name) // result, array, index
-    ///     ArrayGetI(Name, Name, Int) // result, array, index
-    ///     ArrayPut(Name, Name, Name) // array, index, value
-    ///     ArrayPutI(Name, Int, Name) // array, index, value
-    /// 但是如果不用 Load/Store 统一表示，会产生二义性，使得内存分析难以进行
-    Pack { ty: TypeRef, vals: Values },
-    /// 聚合类型提取
-    Extract {
-        // TODO: 这里产生了歧义 -- 究竟是用 GetElemPtr + Load 来获取聚合类型的值
-        // 还是说再定义一个一般形式的Extract
-        // 还是说使用 GetElemPtr + Extract , 那Load的意义何在呢?
-    },
-
     // === 符号操作 ===
-    // TODO: 还没写好
     /// 加载全局符号地址
     LoadSymbol { ty: TypeRef, symbol: SymbolRef },
+
     // === 向量内存操作 ===
+    // TODO: 还没写好
     /// 向量加载操作 -- 从连续内存地址加载
     VLoad,
     /// 向量存储 -- 存储到连续内存地址
@@ -433,23 +406,14 @@ pub enum Instruction {
 #[derive(Debug, Clone)]
 pub enum GepStep {
     /// 编译时已知的字段偏移
-    Field {
-        /// 字段的字节偏移量
-        offset: u32,
-    },
-
+    Field { offset: u32 },
     /// 运行时索引 -- 数组访问 ptr + idx * scale
     Index {
-        /// 元素大小 & 索引
-        scale: u32,
+        scale: u32, // 元素大小 & 索引
         idx: Value,
     },
-
     /// 原始字节偏移 -- 直接低级地址计算
-    Offset {
-        /// 注意字节偏移量可以是运行时值
-        offset: Value,
-    },
+    Offset { offset: Value },
 }
 
 /// 内存地址
@@ -457,28 +421,19 @@ pub enum GepStep {
 pub struct Address {
     /// 基址指针
     pub base: Value,
-
     /// GEP 一系列偏移和索引操作
     pub path: Vec<GepStep>,
-
     /// 内存对齐
     pub alignment: u32,
-
-    /// TODO: 边界内访问保证
-    pub inbounds: bool,
 }
 
 bitflags::bitflags! {
     /// 内存加载标志位
     #[derive(Debug, Clone, Copy)]
     pub struct LoadFlags: u8 {
-        /// 原子性加载 -- 保证加载原子/内存序
         const ATOMIC   = 0b0001;
-        /// 易失性加载 -- 防止优化
         const VOLATILE = 0b0010;
-        /// 不会陷阱的加载 -- 保证加载不会因为内存错误而崩溃
         const NONTRAP  = 0b0100;
-        /// 保证对齐 -- 地址满足对齐要求
         const ALIGNED  = 0b1000;
     }
 }
@@ -487,14 +442,10 @@ bitflags::bitflags! {
     /// 内存存储标志位
     #[derive(Debug, Clone, Copy)]
     pub struct StoreFlags: u8 {
-        /// 原子性存储
-        const ATOMIC   = 0b0001;
-        /// 易失性存储
-        const VOLATILE = 0b0010;
-        /// 不会陷阱的存储
-        const NONTRAP  = 0b0100;
-        /// 保证对齐的存储
-        const ALIGNED  = 0b1000;
+        const ATOMIC   = 0b0001; // 原子性存储
+        const VOLATILE = 0b0010; // 易失性存储  -- 防止优化
+        const NONTRAP  = 0b0100; // 不会陷阱的存储
+        const ALIGNED  = 0b1000; // 保证对齐的存储
     }
 }
 
@@ -509,10 +460,8 @@ pub enum Fill {
     Init(Value),
     /// 字段特定初始化
     Field {
-        /// 字段索引 TODO:对于元组也能用字段索引吗?
-        index: u32,
-        /// 初始化值
-        val: Value,
+        index: u32, // 字段索引 而不是偏移量
+        val: Value, // 初始化值
     },
     /// 复杂初始化 -- 字节
     Pattern(Vec<u8>),
@@ -528,10 +477,8 @@ pub struct MemRegion {
     pub id: MemRef,
     /// 所在的地址空间
     pub space: AddressSpace,
-
     /// 布局信息
     pub layout: Layout,
-
     /// 属性标志
     pub attrs: MemAttrs,
 }
