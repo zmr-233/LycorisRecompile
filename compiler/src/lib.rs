@@ -2,6 +2,7 @@ pub mod args;
 pub mod lexer;
 pub mod parser;
 pub mod pipeline;
+pub mod ssa;
 pub mod utils;
 
 pub use self::pipeline::*;
