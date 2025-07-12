@@ -1,20 +1,7 @@
 use clap::Parser as _;
 use ferris_says::say;
-use lycoris::{
-    CompilerPipeline, Settings,
-    args::CompilerArgs,
-    lexer::{Lexer, LexerConfig, SourceManager},
-};
+use lycoris::{CompilerPipeline, Settings, args::CompilerArgs};
 use std::io::{BufWriter, stdout};
-
-mod ast;
-mod lexer;
-mod parse;
-mod sema;
-
-fn lexer_m_example() {
-    SourceManager::lexer_from_file_example();
-}
 
 fn main() {
     let text = vec![
@@ -44,7 +31,13 @@ fn main() {
     let mut pipeline = CompilerPipeline::new(settings);
     dbg!(&pipeline);
 
-    let _ = pipeline.run().is_ok();
-
-    lexer_m_example();
+    match pipeline.run() {
+        Ok(_ctx) => {
+            // 成功执行
+        }
+        Err(e) => {
+            eprintln!("Compilation error: {}", e);
+            std::process::exit(1);
+        }
+    }
 }

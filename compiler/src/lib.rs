@@ -11,7 +11,7 @@ use std::{collections::HashSet, path::PathBuf};
 use strum::IntoEnumIterator;
 
 use args::CompilerArgs;
-use utils::error::CompilerError;
+use utils::{CompilerError, CompilerMetadata};
 
 /// 编译阶段特定设置
 #[derive(Debug, Default)]

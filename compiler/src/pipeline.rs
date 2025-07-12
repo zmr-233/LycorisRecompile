@@ -1,13 +1,15 @@
 use super::*;
-use crate::{lexer, parser};
+use crate::{lexer, parser, utils};
 use enum_dispatch::enum_dispatch;
 
 use clap::ValueEnum;
 use strum::{Display, EnumIter, EnumString};
-use utils::error::CompilerError;
+use utils::{CompilerError, CompilerMetadata, MetadataPass};
 
 /// 编译阶段
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Display, Default)]
+#[derive(
+    Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, EnumIter, ValueEnum, Display, Default,
+)]
 pub enum CompilerStage {
     /// None stage -- Just start
     #[default]
@@ -48,14 +50,21 @@ pub enum Optimization {
 #[derive(Debug)]
 pub struct CompilerContext {
     pub settings: Settings, // 不再用OnceLock
-    // pub tokens: Option<Vec<lexer::Token>>,
+    pub tokens: Option<Vec<lexer::Token>>,
+    pub ast_context: Option<parser::ast::AstContext>,
+    pub ast_root: Option<parser::ast::CompUnitRef>,
     pub cur_stage: CompilerStage,
+    pub metadata: CompilerMetadata,
 }
 impl CompilerContext {
     pub fn new(settings: Settings) -> Self {
         Self {
             settings,
+            tokens: None,
+            ast_context: None,
+            ast_root: None,
             cur_stage: CompilerStage::None,
+            metadata: CompilerMetadata::new(),
         }
     }
 }
@@ -77,6 +86,7 @@ pub trait CompilerPass {
 pub enum MainPass {
     Lexer(lexer::LexerPass),
     Parser(parser::ParserPass),
+    Metadata(MetadataPass),
     // SSAOptimizer(SSAOptimizerPass),
     // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
 }
@@ -94,6 +104,7 @@ impl CompilerPipeline {
             // 在这个地方添加管线
             MainPass::Lexer(lexer::LexerPass::new()),
             MainPass::Parser(parser::ParserPass::new()),
+            MainPass::Metadata(MetadataPass::new()), // 专门用来输出编译的元数据的
         ];
         Self {
             passes,
@@ -103,11 +114,20 @@ impl CompilerPipeline {
 
     pub fn run(&mut self) -> Result<&CompilerContext, CompilerError> {
         for pass in &mut self.passes {
-            if pass.stage() > self.ctx.settings.stage {
+            let stage = pass.stage();
+            if stage > self.ctx.settings.stage {
                 break;
             }
+            // 跳过不需要计时
+            if stage == CompilerStage::None || stage == CompilerStage::Interp {
+                pass.run(&mut self.ctx)?;
+                continue;
+            }
+            let start_time = self.ctx.metadata.phase_start(stage);
             pass.run(&mut self.ctx)?;
+            self.ctx.metadata.phase_end(stage, start_time);
         }
+
         Ok(&self.ctx)
     }
 }
