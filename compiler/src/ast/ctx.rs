@@ -6,8 +6,6 @@ use super::expr::{
 };
 use super::stmt::{CompoundStmt, DeclStmt, IfStmt, ReturnStmt, Stmt, StmtKind, WhileStmt};
 // use crate::lexer::Lexer;
-use super::err::ASTContextError;
-use super::err::ASTContextErrorType;
 use super::types::{ArrType, BType, FuncType, PtrType, QualType, TypeKind};
 use crate::lexer::source_manager::SourceLoc;
 use id_arena;
@@ -42,31 +40,27 @@ impl<'ast> ASTContext<'ast> {
     // }
 
     // DeclId
-    fn get_decl_ref_by_id(
+    pub fn get_decl_ref_by_id(
         &'ast self,
         id: DeclId<'ast>,
-    ) -> Result<&'ast Decl<'ast>, ASTContextError> {
+    ) -> Result<&'ast Decl<'ast>, String> {
         let res = self.decls.get(id);
         if res.is_none() {
-            Err(ASTContextError {
-                kind: ASTContextErrorType::DeclIdNotFound,
-                message: None,
-                loc: None,
-            })
+            Err("Decl id not in table".to_string())
         } else {
             Ok(res.unwrap())
         }
     }
 
     // AST Node Creator
-    fn create_comp_unit_decl_id(&mut self, decls: Vec<DeclId<'ast>>) -> DeclId<'ast> {
+    pub fn create_comp_unit_decl_id(&mut self, decls: Vec<DeclId<'ast>>) -> DeclId<'ast> {
         self.decls.alloc(Decl {
             kind: DeclKind::CompUnit(CompUnitDecl { decls }),
             loc: 0,
         })
     }
 
-    fn create_func_decl_id(
+    pub fn create_func_decl_id(
         &mut self,
         loc: SourceLoc,
         name: String,
@@ -85,7 +79,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_var_decl_id(
+    pub fn create_var_decl_id(
         &mut self,
         loc: SourceLoc,
         var_name: String,
@@ -102,7 +96,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_param_var_decl_id(
+    pub fn create_param_var_decl_id(
         &mut self,
         loc: SourceLoc,
         param_name: Option<String>,
@@ -118,14 +112,14 @@ impl<'ast> ASTContext<'ast> {
     }
 
     // Stmt
-    fn create_null_stmt(&'ast mut self, loc: SourceLoc) -> &'ast Stmt<'ast> {
+    pub fn create_null_stmt(&'ast mut self, loc: SourceLoc) -> &'ast Stmt<'ast> {
         self.stmts.alloc(Stmt {
             kind: StmtKind::Null,
             loc,
         })
     }
 
-    fn create_compound_stmt(
+    pub fn create_compound_stmt(
         &'ast mut self,
         loc: SourceLoc,
         content: Vec<&'ast Stmt<'ast>>,
@@ -136,14 +130,14 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_decl_stmt(&'ast mut self, loc: SourceLoc, decl: DeclId<'ast>) -> &'ast Stmt<'ast> {
+    pub fn create_decl_stmt(&'ast mut self, loc: SourceLoc, decl: DeclId<'ast>) -> &'ast Stmt<'ast> {
         self.stmts.alloc(Stmt {
             loc,
             kind: StmtKind::Decl(DeclStmt { decl }),
         })
     }
 
-    fn create_if_stmt(
+    pub fn create_if_stmt(
         &'ast mut self,
         loc: SourceLoc,
         cond: &'ast Stmt<'ast>,
@@ -160,7 +154,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_while_stmt(
+    pub fn create_while_stmt(
         &'ast mut self,
         loc: SourceLoc,
         cond: &'ast Stmt,
@@ -172,7 +166,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_return_stmt(
+    pub fn create_return_stmt(
         &'ast mut self,
         loc: SourceLoc,
         expr: Option<&'ast Stmt<'ast>>,
@@ -183,14 +177,14 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_break_stmt(&'ast mut self, loc: SourceLoc) -> &'ast Stmt<'ast> {
+    pub fn create_break_stmt(&'ast mut self, loc: SourceLoc) -> &'ast Stmt<'ast> {
         self.stmts.alloc(Stmt {
             loc,
             kind: StmtKind::Break,
         })
     }
 
-    fn create_continue_stmt(&'ast mut self, loc: SourceLoc) -> &'ast Stmt<'ast> {
+    pub fn create_continue_stmt(&'ast mut self, loc: SourceLoc) -> &'ast Stmt<'ast> {
         self.stmts.alloc(Stmt {
             loc,
             kind: StmtKind::Continue,
@@ -198,7 +192,7 @@ impl<'ast> ASTContext<'ast> {
     }
 
     // Expr
-    fn create_int_literal(&'ast mut self, loc: SourceLoc, value: i32) -> &'ast Stmt<'ast> {
+    pub fn create_int_literal(&'ast mut self, loc: SourceLoc, value: i32) -> &'ast Stmt<'ast> {
         self.stmts.alloc(Stmt {
             loc,
             kind: StmtKind::Value(Expr {
@@ -207,7 +201,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_float_literal(&'ast mut self, loc: SourceLoc, value: f32) -> &'ast Stmt<'ast> {
+    pub fn create_float_literal(&'ast mut self, loc: SourceLoc, value: f32) -> &'ast Stmt<'ast> {
         self.stmts.alloc(Stmt {
             loc,
             kind: StmtKind::Value(Expr {
@@ -216,7 +210,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_decl_ref_expr(&'ast mut self, loc: SourceLoc, id: DeclId<'ast>) -> &'ast Stmt<'ast> {
+    pub fn create_decl_ref_expr(&'ast mut self, loc: SourceLoc, id: DeclId<'ast>) -> &'ast Stmt<'ast> {
         self.stmts.alloc(Stmt {
             loc,
             kind: StmtKind::Value(Expr {
@@ -225,7 +219,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_call_expr(
+    pub fn create_call_expr(
         &'ast mut self,
         loc: SourceLoc,
         callee: &'ast Stmt<'ast>,
@@ -239,7 +233,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_paren_expr(
+    pub fn create_paren_expr(
         &'ast mut self,
         loc: SourceLoc,
         inner: &'ast Stmt<'ast>,
@@ -252,7 +246,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_binary_op(
+    pub fn create_binary_op(
         &'ast mut self,
         loc: SourceLoc,
         kind: BinaryOpKind,
@@ -267,7 +261,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_unary_op(
+    pub fn create_unary_op(
         &'ast mut self,
         loc: SourceLoc,
         kind: UnaryOpKind,
@@ -281,7 +275,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_implicit_cast_expr(
+    pub fn create_implicit_cast_expr(
         &'ast mut self,
         loc: SourceLoc,
         subexpr: &'ast Stmt<'ast>,
@@ -300,7 +294,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_implicit_value_init_expr(
+    pub fn create_implicit_value_init_expr(
         &'ast mut self,
         loc: SourceLoc,
         target_type: &'ast QualType<'ast>,
@@ -313,7 +307,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_init_list_expr(
+    pub fn create_init_list_expr(
         &'ast mut self,
         loc: SourceLoc,
         array_filler: Option<&'ast Stmt<'ast>>,
@@ -333,14 +327,14 @@ impl<'ast> ASTContext<'ast> {
     }
 
     // Types
-    fn create_builtin_type(&'ast mut self, kind: BType, is_const: bool) -> &'ast QualType<'ast> {
+    pub fn create_builtin_type(&'ast mut self, kind: BType, is_const: bool) -> &'ast QualType<'ast> {
         self.types.alloc(QualType {
             raw_type: TypeKind::Builtin(kind),
             is_const,
         })
     }
 
-    fn create_ptr_type(
+    pub fn create_ptr_type(
         &'ast mut self,
         is_const: bool,
         pointee_type: &'ast QualType<'ast>,
@@ -351,7 +345,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_function_type(
+    pub fn create_function_type(
         &'ast mut self,
         is_const: bool,
         ret_type: &'ast QualType<'ast>,
@@ -366,7 +360,7 @@ impl<'ast> ASTContext<'ast> {
         })
     }
 
-    fn create_array_type(
+    pub fn create_array_type(
         &'ast mut self,
         is_const: bool,
         elem_type: &'ast QualType<'ast>,

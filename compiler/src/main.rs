@@ -1,16 +1,12 @@
 use ferris_says::say;
-use std::fs;
 use std::io::{BufWriter, stdout};
-use std::path::Path;
 
-mod lexer;
 mod ast;
+mod lexer;
 mod parse;
 mod sema;
 
-use lexer::{LexerConfig, SourceManager};
-
-use crate::lexer::source_manager;
+use lexer::SourceManager;
 
 fn lexer_m_example() {
     SourceManager::lexer_from_file_example();

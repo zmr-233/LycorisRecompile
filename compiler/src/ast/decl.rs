@@ -1,3 +1,5 @@
+use super::AstNodeDisplay;
+use super::ctx::ASTContext;
 use super::stmt::Stmt;
 use super::types::QualType;
 use crate::lexer::source_manager::SourceLoc;
@@ -16,6 +18,19 @@ pub enum DeclKind<'ast> {
 pub struct Decl<'ast> {
     pub kind: DeclKind<'ast>,
     pub loc: SourceLoc,
+}
+
+impl<'ast> AstNodeDisplay<'ast> for Decl<'ast> {
+    fn get_str(&self, ctx: &'ast ASTContext<'ast>) -> String {
+        match &self.kind {
+            DeclKind::CompUnit(_) => {
+                format!("CompUnitDecl")
+            }
+            _ => {
+                String::new()
+            }
+        }
+    }
 }
 
 pub struct CompUnitDecl<'ast> {
