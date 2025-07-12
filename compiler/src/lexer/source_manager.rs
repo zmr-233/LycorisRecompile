@@ -1,3 +1,4 @@
+use crate::utils::CompilerError;
 use std::fs;
 use std::io;
 use std::ops::Range;
@@ -7,7 +8,7 @@ pub type SourceLoc = usize;
 pub type SourceRange = Range<SourceLoc>;
 
 // 确保引入了新的 Token 结构和 Lexer
-use super::{config::LexerConfig, error::LexerError, lexer_impl::Lexer, token::Token};
+use super::{config::LexerConfig, lexer_impl::Lexer, token::Token};
 
 /// 管理源文件代码和分析出的 Token。
 ///
@@ -57,7 +58,7 @@ impl SourceManager {
     ///
     /// 这是进行任何位置查询之前必须调用的方法。
     /// 返回词法分析过程中可能出现的错误列表。
-    pub fn tokenize(&mut self, config: Option<LexerConfig>) -> Vec<LexerError> {
+    pub fn tokenize(&mut self, config: Option<LexerConfig>) -> Vec<CompilerError> {
         let lexer = Lexer::new(&self.source_text, config.unwrap_or_default());
         let mut errors = Vec::new();
 

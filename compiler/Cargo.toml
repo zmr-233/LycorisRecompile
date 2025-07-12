@@ -5,11 +5,21 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 
+[lib]
+name = "lycoris"
+path = "src/lib.rs"
+
 [dependencies]
+clap = { version = "4.5.40", features = ["derive"] }
+derive-new = "0.7.0"
 enum-map.workspace = true
+enum_dispatch = "0.3.13"
 ferris-says = "0.3"
 id-arena = "2.2.1"
 typed-arena = "2.0.2"
+serde = { version = "1.0.219", features = ["derive"] }
+strum = { version = "0.27.1", features = ["derive"] }
+thiserror = "2.0.12"
 
 [[bin]]
 name = "compiler"
