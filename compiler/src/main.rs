@@ -6,7 +6,11 @@ use lycoris::{
     lexer::{Lexer, LexerConfig, SourceManager},
 };
 use std::io::{BufWriter, stdout};
-use std::path::Path;
+
+mod ast;
+mod lexer;
+mod parse;
+mod sema;
 
 fn lexer_m_example() {
     SourceManager::lexer_from_file_example();

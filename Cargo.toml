@@ -11,3 +11,5 @@ edition = "2024"
 
 [workspace.dependencies]
 enum-map = "2.7.3"
+id-arena = "2.2.1"
+typed-arena = "2.0.2"

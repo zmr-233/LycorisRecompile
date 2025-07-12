@@ -4,6 +4,9 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+pub type SourceLoc = usize;
+pub type SourceRange = Range<SourceLoc>;
+
 // 确保引入了新的 Token 结构和 Lexer
 use super::{config::LexerConfig, lexer_impl::Lexer, token::Token};
 
