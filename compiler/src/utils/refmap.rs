@@ -6,6 +6,17 @@ use slotmap::{Key, SecondaryMap, SlotMap, new_key_type};
 new_key_type! {
     pub struct RefKey;
 
+    // === AST节点引用 ===
+    /// 编译单元引用
+    pub struct CompUnitRef;
+    /// 声明引用  
+    pub struct DeclRef;
+    /// 语句引用
+    pub struct StmtRef;
+    /// 表达式引用
+    pub struct ExprRef;
+
+    // === SSA/IR引用 ===
     /// 类型系统
     pub struct TypeRef;
     /// 函数
