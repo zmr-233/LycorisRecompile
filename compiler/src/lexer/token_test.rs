@@ -220,4 +220,135 @@ int main() {
         let error = result.unwrap_err();
         assert!(error.to_string().contains("Unterminated block comment"));
     }
+
+
+        #[test]
+    fn test_float_literals() {
+        let source = r#"
+            const float RADIUS = 5.5, PI = 03.141592653589793, EPS = 1e-6;
+            const float PI_HEX = 0x1.921fb6p+1, HEX2 = 0x.AP-3;
+            const float FACT = -.33E+5, EVAL1 = PI * RADIUS * RADIUS, EVAL2 = 2 * PI_HEX * RADIUS, EVAL3 = PI * 2 * RADIUS;
+            const float CONV1 = 233, CONV2 = 0xfff;
+            const int MAX = 1e9, TWO = 2.9, THREE = 3.2, FIVE = TWO + THREE;
+        "#
+        .to_string();
+
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize().unwrap();
+
+        let expected = vec![
+            // const float RADIUS = 5.5, PI = 03.141592653589793, EPS = 1e-6;
+            (TokenType::Const, "const"),
+            (TokenType::Float, "float"),
+            (TokenType::Ident, "RADIUS"),
+            (TokenType::Assign, "="),
+            (TokenType::FloatLit, "5.5"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "PI"),
+            (TokenType::Assign, "="),
+            (TokenType::FloatLit, "03.141592653589793"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "EPS"),
+            (TokenType::Assign, "="),
+            (TokenType::FloatLit, "1e-6"),
+            (TokenType::Semi, ";"),
+            // const float PI_HEX = 0x1.921fb6p+1, HEX2 = 0x.AP-3;
+            (TokenType::Const, "const"),
+            (TokenType::Float, "float"),
+            (TokenType::Ident, "PI_HEX"),
+            (TokenType::Assign, "="),
+            (TokenType::FloatLit, "0x1.921fb6p+1"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "HEX2"),
+            (TokenType::Assign, "="),
+            (TokenType::FloatLit, "0x.AP-3"),
+            (TokenType::Semi, ";"),
+            // const float FACT = -.33E+5, EVAL1 = PI * RADIUS * RADIUS, EVAL2 = 2 * PI_HEX * 
+            (TokenType::Const, "const"),
+            (TokenType::Float, "float"),
+            (TokenType::Ident, "FACT"),
+            (TokenType::Assign, "="),
+            (TokenType::Minus, "-"),
+            (TokenType::FloatLit, ".33E+5"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "EVAL1"),
+            (TokenType::Assign, "="),
+            (TokenType::Ident, "PI"),
+            (TokenType::Star, "*"),
+            (TokenType::Ident, "RADIUS"),
+            (TokenType::Star, "*"),
+            (TokenType::Ident, "RADIUS"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "EVAL2"),
+            (TokenType::Assign, "="),
+            (TokenType::IntLit, "2"),
+            (TokenType::Star, "*"),
+            (TokenType::Ident, "PI_HEX"),
+            (TokenType::Star, "*"),
+            (TokenType::Ident, "RADIUS"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "EVAL3"),
+            (TokenType::Assign, "="),
+            (TokenType::Ident, "PI"),
+            (TokenType::Star, "*"),
+            (TokenType::IntLit, "2"),
+            (TokenType::Star, "*"),
+            (TokenType::Ident, "RADIUS"),
+            (TokenType::Semi, ";"),
+            // const float CONV1 = 233, CONV2 = 0xfff;
+            (TokenType::Const, "const"),
+            (TokenType::Float, "float"),
+            (TokenType::Ident, "CONV1"),
+            (TokenType::Assign, "="),
+            (TokenType::IntLit, "233"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "CONV2"),
+            (TokenType::Assign, "="),
+            (TokenType::IntLit, "0xfff"),
+            (TokenType::Semi, ";"),
+            // const int MAX = 1e9, TWO = 2.9, THREE = 3.2, FIVE = TWO + THREE;
+            (TokenType::Const, "const"),
+            (TokenType::Int, "int"),
+            (TokenType::Ident, "MAX"),
+            (TokenType::Assign, "="),
+            (TokenType::FloatLit, "1e9"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "TWO"),
+            (TokenType::Assign, "="),
+            (TokenType::FloatLit, "2.9"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "THREE"),
+            (TokenType::Assign, "="),
+            (TokenType::FloatLit, "3.2"),
+            (TokenType::Comma, ","),
+            (TokenType::Ident, "FIVE"),
+            (TokenType::Assign, "="),
+            (TokenType::Ident, "TWO"),
+            (TokenType::Plus, "+"),
+            (TokenType::Ident, "THREE"),
+            (TokenType::Semi, ";"),
+        ];
+
+        assert_eq!(
+            tokens.len(),
+            expected.len() + 1,
+            "Mismatch in token count"
+        ); // +1 for EOF
+        for (i, (expected_type, expected_text)) in expected.iter().enumerate() {
+            let token = &tokens[i];
+            assert_eq!(
+                token.kind, *expected_type,
+                "Token kind mismatch at index {}",
+                i
+            );
+            assert_eq!(
+                token.text, *expected_text,
+                "Token text mismatch for {:?} at index {}",
+                token.kind, i
+            );
+        }
+        assert!(tokens.last().unwrap().is_eof());
+    }
 }
+
+

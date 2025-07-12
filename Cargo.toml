@@ -13,3 +13,8 @@ edition = "2024"
 enum-map = "2.7.3"
 id-arena = "2.2.1"
 typed-arena = "2.0.2"
+
+
+[profile.profiling]
+inherits = "release"
+debug = 2
