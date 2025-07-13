@@ -1,7 +1,7 @@
 //! 性能优化后的词法分析器实现
 
 use super::token::{Token, TokenPos, TokenType};
-use crate::utils::error::CompilerError;
+use crate::prelude::*;
 
 pub struct Lexer {
     /// 源代码
@@ -145,10 +145,7 @@ impl Lexer {
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.scan_ident(),
 
             // 其他字符
-            _ => Err(self.make_error(&format!(
-                "Unexpected character '{}'",
-                byte as char
-            ))),
+            _ => Err(self.make_error(&format!("Unexpected character '{}'", byte as char))),
         }
     }
 
@@ -174,7 +171,7 @@ impl Lexer {
     }
 
     /// 跳过块注释
-    fn skip_block_comment(&mut self) -> Result<(), CompilerError> {
+    fn skip_block_comment(&mut self) -> CEResult<()> {
         self.advance(); // 跳过 '/'
         self.advance(); // 跳过 '*'
 
@@ -265,7 +262,7 @@ impl Lexer {
     }
 
     /// 扫描十六进制数
-        fn scan_hex_number(&mut self) -> Result<Token, CompilerError> {
+    fn scan_hex_number(&mut self) -> Result<Token, CompilerError> {
         let start_pos = self.pos;
         let start_line = self.line;
         let start_column = self.column;
@@ -303,9 +300,7 @@ impl Lexer {
 
         // 在 '0x' 或 '0x.' 之后必须有数字
         if !has_mantissa_digits {
-            return Err(self.make_error(
-                "Malformed hexadecimal number: no digits found",
-            ));
+            return Err(self.make_error("Malformed hexadecimal number: no digits found"));
         }
 
         // 扫描二进制指数部分 (对于十六进制浮点数是必需的)

@@ -1,8 +1,10 @@
 //! 暴力的LL -- 等成为瓶颈再说 :)
 
 use super::ast::*;
-use crate::lexer::{Token, TokenType};
-use crate::utils::error::CompilerError;
+use crate::{
+    lexer::{Token, TokenType},
+    prelude::*,
+};
 
 pub struct Parser {
     tokens: Vec<Token>,

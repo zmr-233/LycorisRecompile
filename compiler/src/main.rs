@@ -1,6 +1,6 @@
 use clap::Parser as _;
 use ferris_says::say;
-use lycoris::{CompilerPipeline, Settings, args::CompilerArgs};
+use lycoris::{Settings, args::CompilerArgs, prelude::*};
 use std::io::{BufWriter, stdout};
 
 fn main() {
@@ -19,8 +19,10 @@ fn main() {
         "連れて行って見たことない星まで",
     ];
 
-    let mut writer = BufWriter::new(stdout().lock());
-    say(&text.join("\n"), 48, &mut writer).unwrap();
+    {
+        let mut writer = BufWriter::new(stdout().lock());
+        say(&text.join("\n"), 48, &mut writer).unwrap();
+    }
 
     // ---
     let args = CompilerArgs::parse();
@@ -29,7 +31,7 @@ fn main() {
         std::process::exit(1)
     });
     let mut pipeline = CompilerPipeline::new(settings);
-    dbg!(&pipeline);
+    println!("[PIPELINE] {pipeline:#?}");
 
     match pipeline.run() {
         Ok(_ctx) => {

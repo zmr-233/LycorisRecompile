@@ -1,44 +1,46 @@
-use std::fmt;
+use std::fmt::Display;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum CompilerError {
-    #[error("Parsing error at {line}:{column} -- {message}")]
+    #[error("Parsing error at {line}:{col} -- {msg}")]
     ParseError {
         line: usize,
-        column: usize,
-        message: String,
+        col: usize,
+        msg: String,
     },
-    #[error("Lexer error at {line}:{column} -- {message}")]
+    #[error("Lexer error at {line}:{col} -- {msg}")]
     LexerError {
         line: usize,
-        column: usize,
-        message: String,
+        col: usize,
+        msg: String,
     },
-    #[error("Argument error: {message}")]
-    ArgumentError { message: String },
+    #[error("Argument error: {msg}")]
+    ArgumentError { msg: String },
 }
 
 impl CompilerError {
-    pub fn parse_error(line: usize, column: usize, message: impl fmt::Display) -> Self {
+    pub fn parse_error(line: usize, col: usize, msg: impl Display) -> Self {
         Self::ParseError {
             line,
-            column,
-            message: message.to_string(),
+            col,
+            msg: msg.to_string(),
         }
     }
 
-    pub fn lexer_error(line: usize, column: usize, message: impl fmt::Display) -> Self {
+    pub fn lexer_error(line: usize, col: usize, msg: impl Display) -> Self {
         Self::LexerError {
             line,
-            column,
-            message: message.to_string(),
+            col,
+            msg: msg.to_string(),
         }
     }
 
-    pub fn argument_error(message: impl fmt::Display) -> Self {
+    pub fn argument_error(msg: impl Display) -> Self {
         Self::ArgumentError {
-            message: message.to_string(),
+            msg: msg.to_string(),
         }
     }
 }
+
+pub type CEResult<V> = Result<V, CompilerError>;

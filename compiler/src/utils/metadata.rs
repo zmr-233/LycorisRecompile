@@ -1,10 +1,8 @@
 //! 编译元数据记录
 
+use crate::prelude::*;
+use std::{collections::HashMap, io::Write, time::Instant};
 use strum::IntoEnumIterator;
-
-use crate::pipeline::{CompilerContext, CompilerPass, CompilerStage};
-use crate::utils::error::CompilerError;
-use std::{collections::HashMap, time::Instant};
 
 /// 编译元数据记录
 #[derive(Debug, Default)]
@@ -70,16 +68,18 @@ impl CompilerPass for MetadataPass {
         "metadata"
     }
 
-    fn run(&mut self, ctx: &mut CompilerContext) -> Result<(), CompilerError> {
-        use std::io::{self, Write};
-
+    fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
         ctx.metadata.finalize();
-        io::stdout().flush().unwrap(); // 刷新stdout缓冲区
+        std::io::stdout().flush().unwrap();
         println!("{}", ctx.metadata.timing_line());
         Ok(())
     }
 
     fn stage(&self) -> CompilerStage {
         CompilerStage::None
+    }
+
+    fn write_output(&self, _ctx: &CompilerContext, _writer: &mut dyn Write) -> CEResult<()> {
+        unimplemented!("write output metadata details")
     }
 }

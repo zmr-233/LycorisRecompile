@@ -1,8 +1,7 @@
-//! Lexer 模块
-//!
-//! 简洁高效的 SysY2022 词法分析器
+//! Lexer
 
-use super::{CompilerContext, CompilerError, CompilerPass, CompilerStage};
+use crate::prelude::*;
+use std::io::Write;
 
 pub mod token;
 pub mod token_impl;
@@ -20,7 +19,7 @@ impl CompilerPass for LexerPass {
         "lexer"
     }
 
-    fn run(&mut self, ctx: &mut CompilerContext) -> Result<(), CompilerError> {
+    fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
         // 检查输入文件
         let input_file = &ctx.settings.sources;
         if !input_file.exists() {
@@ -40,15 +39,6 @@ impl CompilerPass for LexerPass {
         let mut lexer = Lexer::new(source_code);
         let tokens = lexer.tokenize()?;
 
-        // 如果只需要词法分析阶段，输出tokens
-        if ctx.settings.stage == CompilerStage::Lexer {
-            if let Some(output_file) = &ctx.settings.target {
-                self.write_tokens_to_file(&tokens, &output_file.to_string_lossy())?;
-            } else {
-                self.print_tokens(&tokens);
-            }
-        }
-
         // 更新当前阶段
         ctx.cur_stage = CompilerStage::Lexer;
 
@@ -61,38 +51,19 @@ impl CompilerPass for LexerPass {
     fn stage(&self) -> CompilerStage {
         CompilerStage::Lexer
     }
-}
 
-impl LexerPass {
-    /// 打印tokens到标准输出
-    fn print_tokens(&self, tokens: &[Token]) {
-        for token in tokens {
-            if token.is_eof() {
-                break;
-            }
-            println!("{:?}", token);
-        }
-    }
-
-    /// 将tokens写入文件
-    fn write_tokens_to_file(
-        &self,
-        tokens: &[Token],
-        output_file: &str,
-    ) -> Result<(), CompilerError> {
-        use std::io::Write;
-
-        let mut file = std::fs::File::create(output_file).map_err(|e| {
-            CompilerError::lexer_error(0, 0, &format!("Failed to create output file: {}", e))
-        })?;
+    fn write_output(&self, ctx: &CompilerContext, writer: &mut dyn Write) -> CEResult<()> {
+        let tokens = ctx
+            .tokens
+            .as_ref()
+            .ok_or_else(|| CompilerError::lexer_error(0, 0, "没有可用的tokens"))?;
 
         for token in tokens {
             if token.is_eof() {
                 break;
             }
-            writeln!(file, "{:?}", token).map_err(|e| {
-                CompilerError::lexer_error(0, 0, &format!("Failed to write to file: {}", e))
-            })?;
+            writeln!(writer, "{:?}", token)
+                .map_err(|e| CompilerError::lexer_error(0, 0, &format!("写入输出失败: {}", e)))?;
         }
 
         Ok(())

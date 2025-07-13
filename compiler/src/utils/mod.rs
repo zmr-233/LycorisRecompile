@@ -3,5 +3,8 @@ pub mod log;
 pub mod metadata;
 pub mod refmap;
 
-pub use self::error::CompilerError;
-pub use self::metadata::{CompilerMetadata, MetadataPass};
+pub mod prelude {
+    pub use super::error::*;
+    pub use super::metadata::*;
+    pub use super::refmap::*;
+}

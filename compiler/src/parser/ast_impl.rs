@@ -1,7 +1,7 @@
 //! AST -- Visitor
 
 use super::ast::*;
-use crate::utils::refmap::{CompUnitRef, DeclRef, ExprRef, StmtRef};
+use crate::prelude::*;
 use std::fmt::{self, Display, Formatter};
 
 impl Display for Type {
@@ -18,188 +18,213 @@ impl Display for Type {
 }
 
 impl AstContext {
-    /// 格式化表达式为字符串
-    pub fn fmt_expr(&self, expr_ref: ExprRef) -> String {
+    /// 打印字符串
+    pub fn format_ast(&self, root: CompUnitRef) -> String {
+        let mut output = String::new();
+        if let Some(comp_unit) = self.get_comp_unit(root) {
+            output.push_str("CompUnit {\n");
+            for (i, &decl_ref) in comp_unit.items.iter().enumerate() {
+                output.push_str(&format!("  [{}] {}\n", i, self.format_decl(decl_ref, 1)));
+            }
+            output.push_str("}\n");
+        }
+        output
+    }
+
+    fn format_decl(&self, decl_ref: DeclRef, indent: usize) -> String {
+        let indent_str = "  ".repeat(indent);
+        if let Some(decl) = self.get_decl(decl_ref) {
+            match &decl.kind {
+                DeclKind::Const(const_decl) => {
+                    let mut result = format!("ConstDecl({:?}) {{\n", const_decl.base_type);
+                    for (i, item) in const_decl.items.iter().enumerate() {
+                        result.push_str(&format!(
+                            "{}  [{}] {}: {} = {}\n",
+                            indent_str,
+                            i,
+                            item.name,
+                            item.ty,
+                            self.format_expr(item.init, indent + 2)
+                        ));
+                    }
+                    result.push_str(&format!("{}}}", indent_str));
+                    result
+                }
+                DeclKind::Var(var_decl) => {
+                    let mut result = format!("VarDecl({:?}) {{\n", var_decl.base_type);
+                    for (i, item) in var_decl.items.iter().enumerate() {
+                        let init_str = if let Some(init) = item.init {
+                            format!(" = {}", self.format_expr(init, indent + 2))
+                        } else {
+                            String::new()
+                        };
+                        result.push_str(&format!(
+                            "{}  [{}] {}: {}{}\n",
+                            indent_str, i, item.name, item.ty, init_str
+                        ));
+                    }
+                    result.push_str(&format!("{}}}", indent_str));
+                    result
+                }
+                DeclKind::Function(func_decl) => {
+                    let mut result =
+                        format!("FuncDecl({:?} {}(", func_decl.return_type, func_decl.name);
+                    for (i, param) in func_decl.params.iter().enumerate() {
+                        if i > 0 {
+                            result.push_str(", ");
+                        }
+                        result.push_str(&format!("{}: {}", param.name, param.ty));
+                    }
+                    result.push_str(")");
+
+                    if let Some(body) = func_decl.body {
+                        result.push_str(" {\n");
+                        result.push_str(&format!(
+                            "{}  body: {}\n",
+                            indent_str,
+                            self.format_stmt(body, indent + 1)
+                        ));
+                        result.push_str(&format!("{}}}", indent_str));
+                    } else {
+                        result.push(';');
+                    }
+                    result.push(')'); // 闭合 FuncDecl(
+                    result
+                }
+            }
+        } else {
+            "InvalidDecl".to_string()
+        }
+    }
+
+    fn format_stmt(&self, stmt_ref: StmtRef, indent: usize) -> String {
+        let indent_str = "  ".repeat(indent);
+        if let Some(stmt) = self.get_stmt(stmt_ref) {
+            match &stmt.kind {
+                StmtKind::Empty => "Empty".to_string(),
+                StmtKind::Expr(expr_ref) => {
+                    format!("ExprStmt({})", self.format_expr(*expr_ref, indent))
+                }
+                StmtKind::Assign { lval, rval } => {
+                    format!(
+                        "Assign({} = {})",
+                        self.format_expr(*lval, indent),
+                        self.format_expr(*rval, indent)
+                    )
+                }
+                StmtKind::Block(block) => {
+                    let mut result = format!("Block({} stmts) {{\n", block.stmts.len());
+                    for (i, &stmt_ref) in block.stmts.iter().enumerate() {
+                        result.push_str(&format!(
+                            "{}  [{}] {}\n",
+                            indent_str,
+                            i,
+                            self.format_stmt(stmt_ref, indent + 1)
+                        ));
+                    }
+                    result.push_str(&format!("{}}}", indent_str));
+                    result
+                }
+                StmtKind::If {
+                    cond,
+                    then_stmt,
+                    else_stmt,
+                } => {
+                    let mut result = format!("If({}) {{\n", self.format_expr(*cond, indent));
+                    result.push_str(&format!(
+                        "{}  then: {}\n",
+                        indent_str,
+                        self.format_stmt(*then_stmt, indent + 1)
+                    ));
+                    if let Some(else_ref) = else_stmt {
+                        result.push_str(&format!(
+                            "{}  else: {}\n",
+                            indent_str,
+                            self.format_stmt(*else_ref, indent + 1)
+                        ));
+                    }
+                    result.push_str(&format!("{}}}", indent_str));
+                    result
+                }
+                StmtKind::While { cond, body } => {
+                    format!(
+                        "While({}) {{\n{}  body: {}\n{}}}",
+                        self.format_expr(*cond, indent),
+                        indent_str,
+                        self.format_stmt(*body, indent + 1),
+                        indent_str
+                    )
+                }
+                StmtKind::Break => "Break".to_string(),
+                StmtKind::Continue => "Continue".to_string(),
+                StmtKind::Return(expr_opt) => {
+                    if let Some(expr_ref) = expr_opt {
+                        format!("Return({})", self.format_expr(*expr_ref, indent))
+                    } else {
+                        "Return(void)".to_string()
+                    }
+                }
+                StmtKind::Decl(decl_ref) => {
+                    format!("DeclStmt({})", self.format_decl(*decl_ref, indent + 1))
+                }
+            }
+        } else {
+            "InvalidStmt".to_string()
+        }
+    }
+
+    fn format_expr(&self, expr_ref: ExprRef, indent: usize) -> String {
         if let Some(expr) = self.get_expr(expr_ref) {
-            self.fmt_expr_inner(expr)
+            match &expr.kind {
+                ExprKind::Int(n) => n.to_string(),
+                ExprKind::Float(f) => f.to_string(),
+                ExprKind::Ident(name) => name.clone(),
+                ExprKind::Binary { lhs, op, rhs } => {
+                    format!(
+                        "({} {} {})",
+                        self.format_expr(*lhs, indent),
+                        op,
+                        self.format_expr(*rhs, indent)
+                    )
+                }
+                ExprKind::Unary { op, expr } => {
+                    format!("({}{})", op, self.format_expr(*expr, indent))
+                }
+                ExprKind::Call { func, args } => {
+                    let mut result = format!("{}(", func);
+                    for (i, &arg_ref) in args.iter().enumerate() {
+                        if i > 0 {
+                            result.push_str(", ");
+                        }
+                        result.push_str(&self.format_expr(arg_ref, indent));
+                    }
+                    result.push(')');
+                    result
+                }
+                ExprKind::Index { array, index } => {
+                    format!(
+                        "{}[{}]",
+                        self.format_expr(*array, indent),
+                        self.format_expr(*index, indent)
+                    )
+                }
+                ExprKind::Paren(inner) => {
+                    format!("({})", self.format_expr(*inner, indent))
+                }
+                ExprKind::InitList(exprs) => {
+                    let mut result = String::from("{");
+                    for (i, &expr_ref) in exprs.iter().enumerate() {
+                        if i > 0 {
+                            result.push_str(", ");
+                        }
+                        result.push_str(&self.format_expr(expr_ref, indent));
+                    }
+                    result.push('}');
+                    result
+                }
+            }
         } else {
             "<invalid_expr>".to_string()
-        }
-    }
-
-    fn fmt_expr_inner(&self, expr: &Expr) -> String {
-        match &expr.kind {
-            ExprKind::Int(n) => n.to_string(),
-            ExprKind::Float(f) => f.to_string(),
-            ExprKind::Ident(name) => name.clone(),
-            ExprKind::Binary { lhs, op, rhs } => {
-                format!("({} {} {})", self.fmt_expr(*lhs), op, self.fmt_expr(*rhs))
-            }
-            ExprKind::Unary { op, expr } => {
-                format!("({}{})", op, self.fmt_expr(*expr))
-            }
-            ExprKind::Call { func, args } => {
-                let args_str = args
-                    .iter()
-                    .map(|arg| self.fmt_expr(*arg))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{}({})", func, args_str)
-            }
-            ExprKind::Index { array, index } => {
-                format!("{}[{}]", self.fmt_expr(*array), self.fmt_expr(*index))
-            }
-            ExprKind::InitList(exprs) => {
-                let exprs_str = exprs
-                    .iter()
-                    .map(|e| self.fmt_expr(*e))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{{{}}}", exprs_str)
-            }
-            ExprKind::Paren(expr) => {
-                format!("({})", self.fmt_expr(*expr))
-            }
-        }
-    }
-
-    /// 格式化语句为字符串  
-    pub fn fmt_stmt(&self, stmt_ref: StmtRef, indent: usize) -> String {
-        if let Some(stmt) = self.get_stmt(stmt_ref) {
-            self.fmt_stmt_inner(stmt, indent)
-        } else {
-            format!("{}// <invalid_stmt>", "  ".repeat(indent))
-        }
-    }
-
-    fn fmt_stmt_inner(&self, stmt: &Stmt, indent: usize) -> String {
-        let ind = "  ".repeat(indent);
-        match &stmt.kind {
-            StmtKind::Empty => format!("{};", ind),
-            StmtKind::Expr(expr) => {
-                format!("{}{};", ind, self.fmt_expr(*expr))
-            }
-            StmtKind::Assign { lval, rval } => {
-                format!(
-                    "{}{} = {};",
-                    ind,
-                    self.fmt_expr(*lval),
-                    self.fmt_expr(*rval)
-                )
-            }
-            StmtKind::Block(block) => {
-                let mut result = format!("{}{{", ind);
-                for stmt_ref in &block.stmts {
-                    result.push('\n');
-                    result.push_str(&self.fmt_stmt(*stmt_ref, indent + 1));
-                }
-                result.push('\n');
-                result.push_str(&format!("{}}}", ind));
-                result
-            }
-            StmtKind::If {
-                cond,
-                then_stmt,
-                else_stmt,
-            } => {
-                let mut result = format!("{}if ({}) ", ind, self.fmt_expr(*cond));
-                result.push_str(&self.fmt_stmt(*then_stmt, indent));
-                if let Some(else_ref) = else_stmt {
-                    result.push_str(&format!("\n{}else ", ind));
-                    result.push_str(&self.fmt_stmt(*else_ref, indent));
-                }
-                result
-            }
-            StmtKind::While { cond, body } => {
-                format!(
-                    "{}while ({}) {}",
-                    ind,
-                    self.fmt_expr(*cond),
-                    self.fmt_stmt(*body, indent)
-                )
-            }
-            StmtKind::Break => format!("{}break;", ind),
-            StmtKind::Continue => format!("{}continue;", ind),
-            StmtKind::Return(expr_opt) => match expr_opt {
-                Some(expr) => format!("{}return {};", ind, self.fmt_expr(*expr)),
-                None => format!("{}return;", ind),
-            },
-            StmtKind::Decl(decl_ref) => {
-                format!("{}{}", ind, self.fmt_decl(*decl_ref))
-            }
-        }
-    }
-
-    /// 格式化声明为字符串
-    pub fn fmt_decl(&self, decl_ref: DeclRef) -> String {
-        if let Some(decl) = self.get_decl(decl_ref) {
-            self.fmt_decl_inner(decl)
-        } else {
-            "// <invalid_decl>".to_string()
-        }
-    }
-
-    fn fmt_decl_inner(&self, decl: &Decl) -> String {
-        match &decl.kind {
-            DeclKind::Const(const_decl) => {
-                let items_str = const_decl
-                    .items
-                    .iter()
-                    .map(|item| format!("{} = {}", item.name, self.fmt_expr(item.init)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("const {} {};", const_decl.base_type, items_str)
-            }
-            DeclKind::Var(var_decl) => {
-                let items_str = var_decl
-                    .items
-                    .iter()
-                    .map(|item| {
-                        let mut s = item.name.clone();
-                        if let Some(init) = item.init {
-                            s.push_str(&format!(" = {}", self.fmt_expr(init)));
-                        }
-                        s
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{} {};", var_decl.base_type, items_str)
-            }
-            DeclKind::Function(func_decl) => {
-                let params_str = func_decl
-                    .params
-                    .iter()
-                    .map(|p| format!("{} {}", p.ty, p.name))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-
-                let mut result = format!(
-                    "{} {}({})",
-                    func_decl.return_type, func_decl.name, params_str
-                );
-
-                if let Some(body_ref) = func_decl.body {
-                    result.push(' ');
-                    result.push_str(&self.fmt_stmt(body_ref, 0));
-                } else {
-                    result.push(';');
-                }
-                result
-            }
-        }
-    }
-
-    /// 格式化整个编译单元
-    pub fn fmt_comp_unit(&self, comp_unit_ref: CompUnitRef) -> String {
-        if let Some(comp_unit) = self.get_comp_unit(comp_unit_ref) {
-            comp_unit
-                .items
-                .iter()
-                .map(|decl_ref| self.fmt_decl(*decl_ref))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        } else {
-            "// <invalid_comp_unit>".to_string()
         }
     }
 }

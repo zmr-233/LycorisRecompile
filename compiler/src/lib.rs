@@ -5,14 +5,17 @@ pub mod pipeline;
 pub mod ssa;
 pub mod utils;
 
-pub use self::pipeline::*;
+/// 包含pipeline中的核心类型
+pub mod prelude {
+    pub use crate::pipeline::{
+        CompilerContext, CompilerPass, CompilerPipeline, CompilerStage, MainPass, Optimization,
+    };
+    pub use crate::utils::prelude::*;
+}
 
+use crate::{args::CompilerArgs, prelude::*};
 use std::{collections::HashSet, path::PathBuf};
 use strum::IntoEnumIterator;
-
-use args::CompilerArgs;
-use utils::{CompilerError, CompilerMetadata};
-
 /// 编译阶段特定设置
 #[derive(Debug, Default)]
 pub enum StageSettings {

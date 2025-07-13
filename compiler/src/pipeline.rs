@@ -1,10 +1,8 @@
-use super::*;
-use crate::{lexer, parser, utils};
-use enum_dispatch::enum_dispatch;
-
+use crate::{Settings, lexer, parser, utils::prelude::*};
 use clap::ValueEnum;
+use enum_dispatch::enum_dispatch;
+use std::{fs::File, path::PathBuf};
 use strum::{Display, EnumIter, EnumString};
-use utils::{CompilerError, CompilerMetadata, MetadataPass};
 
 /// 编译阶段
 #[derive(
@@ -73,8 +71,9 @@ impl CompilerContext {
 #[enum_dispatch]
 pub trait CompilerPass {
     fn name(&self) -> &'static str;
-    fn run(&mut self, ctx: &mut CompilerContext) -> Result<(), CompilerError>;
+    fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()>;
     fn stage(&self) -> CompilerStage;
+    fn write_output(&self, ctx: &CompilerContext, writer: &mut dyn std::io::Write) -> CEResult<()>;
 }
 
 /// 枚举静态分发 -- 替代动态分发
@@ -113,21 +112,52 @@ impl CompilerPipeline {
     }
 
     pub fn run(&mut self) -> Result<&CompilerContext, CompilerError> {
+        let target_stage = self.ctx.settings.stage;
+        let output_file = self.ctx.settings.target.clone();
+
         for pass in &mut self.passes {
             let stage = pass.stage();
-            if stage > self.ctx.settings.stage {
+            let start_time = self.ctx.metadata.phase_start(stage);
+            if stage > target_stage {
                 break;
             }
+
+            pass.run(&mut self.ctx)?;
+
+            if stage == target_stage {
+                Self::write_output(pass, &self.ctx, output_file.as_ref())?;
+            }
+
             // 跳过不需要计时
             if stage == CompilerStage::None || stage == CompilerStage::Interp {
-                pass.run(&mut self.ctx)?;
                 continue;
+            } else {
+                self.ctx.metadata.phase_end(stage, start_time);
             }
-            let start_time = self.ctx.metadata.phase_start(stage);
-            pass.run(&mut self.ctx)?;
-            self.ctx.metadata.phase_end(stage, start_time);
         }
 
         Ok(&self.ctx)
+    }
+
+    /// 根据output_file输出到文件/stdout
+    fn write_output(
+        pass: &MainPass,
+        ctx: &CompilerContext,
+        output_file: Option<&PathBuf>,
+    ) -> CEResult<()> {
+        use std::io::{BufWriter, stdout};
+
+        if let Some(output_file) = output_file {
+            let file = File::create(output_file)
+                .map_err(|e| CompilerError::argument_error(&format!("Error crate file {}", e)))?;
+            let mut writer = BufWriter::new(file);
+            pass.write_output(ctx, &mut writer)?;
+        } else {
+            let stdout = stdout();
+            let mut writer = BufWriter::new(stdout.lock());
+            pass.write_output(ctx, &mut writer)?;
+        }
+
+        Ok(())
     }
 }
