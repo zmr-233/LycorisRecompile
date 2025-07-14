@@ -3,6 +3,8 @@ pub mod lexer;
 pub mod parser;
 pub mod pipeline;
 pub mod ssa;
+pub mod ssa_analysis;
+pub mod ssa_optimize;
 pub mod utils;
 
 /// 包含pipeline中的核心类型

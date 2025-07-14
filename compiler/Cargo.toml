@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 
+[features]
+default = []
+intern-stats = []
+
 [lib]
 name = "lycoris"
 path = "src/lib.rs"
