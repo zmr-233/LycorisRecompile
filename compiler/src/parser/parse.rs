@@ -193,8 +193,8 @@ impl Parser {
         while self.match_token(TokenType::LBrack) {
             let size_expr = self.parse_expression()?;
             let size_expr_ref = self.ctx.add_expr(size_expr);
-            let size_value = self.eval_const_expr(size_expr_ref);
-            dimensions.push(size_value);
+            
+            dimensions.push(Some(size_expr_ref));
             self.eat(TokenType::RBrack, "Expected ']'")?;
         }
 
@@ -245,17 +245,22 @@ impl Parser {
     }
 
     /// VarDef → Ident { '[' ConstExp ']' } [ '=' InitVal ]
-    fn parse_var_def_item(
+        fn parse_var_def_item(
         &mut self,
         base_type: BaseType,
         name: String,
     ) -> Result<VarDefItem, CompilerError> {
         let mut dimensions = Vec::new();
         while self.match_token(TokenType::LBrack) {
-            let size_expr = self.parse_expression()?;
-            let size_expr_ref = self.ctx.add_expr(size_expr);
-            let size_value = self.eval_const_expr(size_expr_ref);
-            dimensions.push(size_value);
+            // 检查是否是 `[]` (未指定大小)
+            if self.check(TokenType::RBrack) {
+                dimensions.push(None);
+            } else {
+                let size_expr = self.parse_expression()?;
+                let size_expr_ref = self.ctx.add_expr(size_expr);
+                // 不要在这里求值，直接存储表达式引用
+                dimensions.push(Some(size_expr_ref));
+            }
             self.eat(TokenType::RBrack, "Expected ']'")?;
         }
 
@@ -315,14 +320,16 @@ impl Parser {
 
         let mut dimensions = Vec::new();
         if self.match_token(TokenType::LBrack) {
+            // 函数参数中的数组第一维总是未指定的，例如 `int arr[]`
             self.eat(TokenType::RBrack, "Expected ']'")?;
-            dimensions.push(None); // FIX: 第一维为未指定大小?
+            dimensions.push(None);
 
+            // SysY 规范不支持多维数组参数，但这里为了稳健性，我们解析后续维度
             while self.match_token(TokenType::LBrack) {
                 let size_expr = self.parse_expression()?;
                 let size_expr_ref = self.ctx.add_expr(size_expr);
-                let size_value = self.eval_const_expr(size_expr_ref);
-                dimensions.push(size_value);
+                // 错误修复：不再调用 eval_const_expr，直接存储表达式引用
+                dimensions.push(Some(size_expr_ref));
                 self.eat(TokenType::RBrack, "Expected ']'")?;
             }
         }

@@ -1,6 +1,8 @@
 pub mod args;
 pub mod lexer;
+
 pub mod parser;
+pub mod pass;
 pub mod pipeline;
 pub mod ssa;
 pub mod utils;
@@ -11,6 +13,34 @@ pub mod prelude {
         CompilerContext, CompilerPass, CompilerPipeline, CompilerStage, MainPass, Optimization,
     };
     pub use crate::utils::prelude::*;
+
+    // 重新导出所有 refmap 类型，包括 InstRef
+    pub use crate::utils::refmap::{
+        // 参数引用类型
+        BlockParamRef,
+        BlockRef,
+        // AST 引用类型
+        CompUnitRef,
+        DeclRef,
+        ExprRef,
+        FnFreeVarRef,
+        FnParamRef,
+        FnRef,
+        InstRef,
+        Key,
+        MTRef,
+        // 内存引用类型
+        MemRef,
+        RefMap,
+        RefSecMap,
+        StmtRef,
+        SymbolRef,
+        // SSA/IR 引用类型
+        TypeRef,
+    };
+
+    // 重新导出错误处理类型
+    pub use crate::utils::error::{CEResult, CompilerError};
 }
 
 use crate::{args::CompilerArgs, prelude::*};

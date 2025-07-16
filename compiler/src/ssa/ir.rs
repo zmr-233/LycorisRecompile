@@ -115,6 +115,7 @@ pub enum Value {
     /// 符号引用
     Symbol(SymbolRef),
 
+     Aggregate(Vec<Value>),
     // === 闭包特有值 ===
     /// 自由变量
     FreeVar(FnFreeVarRef),
@@ -131,11 +132,12 @@ pub enum Value {
     },
     /// 向量字面值 <1,2,3,4>
     VectorLiteral(Vec<Value>),
+    
 }
 
 /// 值列表
 #[derive(Debug, Clone, Eq, PartialEq)]
-pub struct Values(Vec<Value>);
+pub struct Values(pub Vec<Value>); 
 
 //==============================================================================
 // 操作集
@@ -366,6 +368,7 @@ pub enum Instruction {
     },
     /// GEP地址计算 -- 获取聚合对象中元素的地址
     GetElemPtr {
+        ty: TypeRef,        // 结果指针类型
         base: Value,        // 基地址指针
         path: Vec<GepStep>, // 地址计算路径 -- 字段偏移/数组索引等
     },
@@ -484,7 +487,7 @@ pub struct MemRegion {
 }
 
 /// 地址空间枚举 -- 分类不同的内存区域
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AddressSpace {
     Stack,
     Heap,
@@ -559,8 +562,21 @@ pub struct MemoryLayout {
 pub struct SSAContext {
     /// 类型数据
     pub types: RefMap<TypeRef, TypeData>,
+    /// 函数数据
+    pub functions: RefMap<FnRef, Function>,
+    /// 全局符号
+    pub globals: RefMap<SymbolRef, Symbol>,
     /// 内存模型
     pub mem_regions: RefMap<MemRef, MemRegion>,
+    /// 指针类型缓存
+    pub(super) pointer_cache: std::collections::HashMap<(TypeRef, AddressSpace), TypeRef>,
+
+
+    // 缓存最常见类型
+    pub unit_ty: TypeRef,
+    pub bool_ty: TypeRef,
+    pub int32_ty: TypeRef,
+    pub f32_ty: TypeRef,
 }
 
 /// 函数体
@@ -611,7 +627,7 @@ pub struct BasicBlock {
     // }
     pub params: Vec<TypeRef>,
     pub inst: Vec<InstRef>,
-    pub term: Control,
+    pub term: Option<Control>, // 必须是 Option，以表示一个块是否已被终止
 }
 
 /// 循环块

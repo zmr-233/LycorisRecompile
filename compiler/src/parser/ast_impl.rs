@@ -9,7 +9,7 @@ impl Display for Type {
         write!(f, "{}", self.base)?;
         for dim in &self.dimensions {
             match dim {
-                Some(size) => write!(f, "[{}]", size)?,
+                       Some(expr_ref) => write!(f, "[{:?}]", expr_ref)?,
                 None => write!(f, "[]")?,
             }
         }

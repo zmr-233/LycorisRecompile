@@ -1,4 +1,4 @@
-use crate::{Settings, lexer, parser, utils::prelude::*};
+use crate::{Settings, lexer, parser, pass::ir_gen_pass::SSAGenPass, utils::prelude::*};
 use clap::ValueEnum;
 use enum_dispatch::enum_dispatch;
 use std::{fs::File, path::PathBuf};
@@ -47,12 +47,13 @@ pub enum Optimization {
 /// 中心上下文 -- 保存所有中间IR & 设置
 #[derive(Debug)]
 pub struct CompilerContext {
-    pub settings: Settings, // 不再用OnceLock
+    pub settings: Settings, 
     pub tokens: Option<Vec<lexer::Token>>,
     pub ast_context: Option<parser::ast::AstContext>,
     pub ast_root: Option<parser::ast::CompUnitRef>,
+    pub ssa_context: Option<crate::ssa::ir::SSAContext>, 
     pub cur_stage: CompilerStage,
-    pub metadata: CompilerMetadata,
+    pub metadata: crate::utils::metadata::CompilerMetadata,
 }
 impl CompilerContext {
     pub fn new(settings: Settings) -> Self {
@@ -61,8 +62,9 @@ impl CompilerContext {
             tokens: None,
             ast_context: None,
             ast_root: None,
+            ssa_context: None, 
             cur_stage: CompilerStage::None,
-            metadata: CompilerMetadata::new(),
+            metadata: crate::utils::metadata::CompilerMetadata::new(),
         }
     }
 }
@@ -85,6 +87,7 @@ pub trait CompilerPass {
 pub enum MainPass {
     Lexer(lexer::LexerPass),
     Parser(parser::ParserPass),
+    SSAGen(SSAGenPass),
     Metadata(MetadataPass),
     // SSAOptimizer(SSAOptimizerPass),
     // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
@@ -103,6 +106,7 @@ impl CompilerPipeline {
             // 在这个地方添加管线
             MainPass::Lexer(lexer::LexerPass::new()),
             MainPass::Parser(parser::ParserPass::new()),
+            MainPass::SSAGen(SSAGenPass::new()),
             MainPass::Metadata(MetadataPass::new()), // 专门用来输出编译的元数据的
         ];
         Self {

@@ -24,8 +24,33 @@ pub enum BaseType {
 #[derive(Debug, Clone, PartialEq, Eq, new)]
 pub struct Type {
     pub base: BaseType,
-    /// 数组维度 -- 非数组Vec![] & Vec![None] 是未指定大小的维度
-    pub dimensions: Vec<Option<i32>>,
+    /// 数组维度表达式的引用。
+    /// `None` 代表未指定大小的维度，例如 `int x[]`。
+    /// `Some(expr_ref)` 代表一个需要被求值的表达式，例如 `int x[10]` 或 `int x[N+1]`。
+    pub dimensions: Vec<Option<ExprRef>>,
+}
+
+impl Type {
+    /// 检查此类型是否表示一个具有未指定大小的最外层维度的数组。
+    /// 例如 `int x[]`。
+    pub fn is_unsized_array(&self) -> bool {
+        self.dimensions.get(0).map_or(false, |d| d.is_none())
+    }
+
+    /// 为具有未指定大小的数组设置最外层维度。
+    /// 这用于从初始化列表推断数组大小。
+    /// 注意：此方法现在需要修改AST，这通常不推荐。更好的方法是在FunctionBuilder中处理。
+    /// 为了兼容之前的修复，我们暂时保留一个修改过的版本，但它现在需要一个AstContext。
+    /// 一个更清洁的设计将完全在FunctionBuilder中处理大小推断。
+    pub fn set_outermost_dimension(&mut self, size: i32, ctx: &mut AstContext) {
+        if let Some(dim) = self.dimensions.get_mut(0) {
+            if dim.is_none() {
+                let size_expr = Expr::new(ExprKind::Int(size));
+                let size_expr_ref = ctx.add_expr(size_expr);
+                *dim = Some(size_expr_ref);
+            }
+        }
+    }
 }
 
 // ============================================================================
@@ -185,6 +210,16 @@ pub enum BinOp {
     And,
     #[strum(serialize = "||")]
     Or,
+}
+
+impl BinOp {
+    /// 检查此二元运算符是否为比较运算符。
+    pub fn is_comparison(&self) -> bool {
+        matches!(
+            self,
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne
+        )
+    }
 }
 
 /// 一元运算符

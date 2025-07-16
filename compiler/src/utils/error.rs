@@ -15,8 +15,12 @@ pub enum CompilerError {
         col: usize,
         msg: String,
     },
+    #[error("SSA generation error: {msg}")]
+    SSAGenError { msg: String },
     #[error("Argument error: {msg}")]
     ArgumentError { msg: String },
+    #[error("Constant evaluation error: {msg}")] 
+    ConstEvalError { msg: String },
 }
 
 impl CompilerError {
@@ -36,8 +40,21 @@ impl CompilerError {
         }
     }
 
+    pub fn ssa_gen_error(msg: impl Display) -> Self {
+        Self::SSAGenError {
+            msg: msg.to_string(),
+        }
+    }
+
     pub fn argument_error(msg: impl Display) -> Self {
         Self::ArgumentError {
+            msg: msg.to_string(),
+        }
+    }
+
+    // 添加这个方法
+    pub fn const_eval_error(msg: impl Display) -> Self {
+        Self::ConstEvalError {
             msg: msg.to_string(),
         }
     }

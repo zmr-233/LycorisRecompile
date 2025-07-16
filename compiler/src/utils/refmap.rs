@@ -1,7 +1,7 @@
 //| 一个简单的Id
 
-use slotmap::{Key, SecondaryMap, SlotMap, new_key_type};
-
+use slotmap::{ SecondaryMap, SlotMap, new_key_type};
+pub use slotmap::Key;
 // 使用SlotMap解决enum递归的Box/Rc/Arc装箱麻烦
 new_key_type! {
     pub struct RefKey;

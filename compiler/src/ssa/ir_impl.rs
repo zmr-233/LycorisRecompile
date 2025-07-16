@@ -1,4 +1,244 @@
 use super::ir::*;
+use crate::prelude::*;
+use std::collections::HashMap;
+
+impl SSAContext {
+    pub fn new() -> Self {
+        let mut types = RefMap::with_key();
+        let unit_ty = types.insert(TypeData::Unit);
+        let bool_ty = types.insert(TypeData::Bool);
+        let int32_ty = types.insert(TypeData::Int32);
+        let f32_ty = types.insert(TypeData::Float32);
+
+        Self {
+            types,
+            functions: RefMap::with_key(), 
+            globals: RefMap::with_key(),
+            mem_regions: RefMap::with_key(),
+            pointer_cache: HashMap::new(),
+            unit_ty,
+            bool_ty,
+            int32_ty,
+            f32_ty,
+        }
+    }
+
+    /// 获取或创建一个指向给定类型的指针类型。
+    pub fn get_pointer_type(&mut self, pointee: TypeRef) -> TypeRef {
+        // 默认为栈地址空间
+        let space = AddressSpace::Stack;
+        if let Some(ptr_ty) = self.pointer_cache.get(&(pointee, space.clone())) {
+            return *ptr_ty;
+        }
+
+        let ptr_type_data = TypeData::Ptr {
+            pointee,
+            space: space.clone(),
+        };
+        let ptr_ty_ref = self.types.insert(ptr_type_data);
+        self.pointer_cache.insert((pointee, space), ptr_ty_ref);
+        ptr_ty_ref
+    }
+
+    /// 从指针类型获取其指向的类型。
+    pub fn get_pointee_type(&self, ptr_ty: TypeRef) -> CEResult<TypeRef> {
+        match &self.types[ptr_ty] {
+            TypeData::Ptr { pointee, .. } => Ok(*pointee),
+            _ => Err(CompilerError::ssa_gen_error(format!(
+                "类型 {:?} 不是指针类型",
+                self.types[ptr_ty]
+            ))),
+        }
+    }
+
+    /// 获取一个类型的（对齐后）大小。
+    /// 这是一个简化的实现，假设32位架构。
+    pub fn get_type_size(&self, ty: TypeRef) -> u32 {
+        match &self.types[ty] {
+            TypeData::Unit => 0,
+            TypeData::Bool => 1,
+            TypeData::Int32 | TypeData::UInt32 => 4,
+            TypeData::Float32 => 4,
+            TypeData::Ptr { .. } => 4, // 32-bit pointers
+            TypeData::Aggregate(agg) => match agg.kind {
+                AggKind::Array(ArrayLen::Const(len)) => {
+                    let elem_ty = agg.fields[0];
+                    len * self.get_type_size(elem_ty)
+                }
+                _ => unimplemented!("无法计算动态数组或元组的大小"),
+            },
+            _ => unimplemented!("无法计算类型 {:?} 的大小", self.types[ty]),
+        }
+    }
+
+    /// 格式化输出 SSA IR
+    pub fn format(&self) -> String {
+        let mut output = String::new();
+
+        // 输出类型定义
+        output.push_str("=== Types ===\n");
+        for (type_ref, type_data) in &self.types {
+            output.push_str(&format!("{:?}: {:?}\n", type_ref, type_data));
+        }
+
+        // 输出全局变量
+        output.push_str("\n=== Globals ===\n");
+        for (symbol_ref, symbol) in &self.globals {
+            output.push_str(&format!(
+                "global {:?} @{} = {:?}\n",
+                symbol_ref, symbol.name, symbol.data
+            ));
+        }
+
+        // 输出函数定义
+        output.push_str("\n=== Functions ===\n");
+        for (fn_ref, function) in &self.functions {
+            output.push_str(&format!("fn {} ({:?}) {{\n", function.name, fn_ref));
+
+            // 输出基本块
+            for (block_ref, block) in &function.blocks {
+                if let Some(basic_block) = block.as_basic() {
+                    output.push_str(&format!("  {:?}:\n", block_ref));
+
+                    // 输出指令
+                    for &inst_ref in &basic_block.inst {
+                        if let Some(instruction) = function.instructions.get(inst_ref) {
+                            output.push_str(&format!("    {:?}: {:?}\n", inst_ref, instruction));
+                        }
+                    }
+
+                    // 输出终止指令
+                    if let Some(term) = &basic_block.term {
+                        output.push_str(&format!("    term: {:?}\n", term));
+                    }
+                }
+            }
+
+            output.push_str("}\n\n");
+        }
+
+        output
+    }
+}
+
+impl Function {
+    /// 创建一个新的函数
+    pub fn new(name: String, ty: TypeRef) -> Self {
+        Self {
+            id: FnRef::default(), // 临时值，稍后会被正确设置
+            name,
+            ty,
+            free_vars: Vec::new(),      // 添加这个字段
+            entry: BlockRef::default(), // 临时值
+            blocks: RefMap::with_key(),
+            instructions: RefMap::with_key(),
+            memory_layout: MemoryLayout {
+                // 添加这个字段
+                stack_size: 0,
+                max_align: 1,
+            },
+        }
+    }
+}
+
+// 为 Values 提供公共的构造函数
+impl Values {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl From<Vec<Value>> for Values {
+    fn from(vals: Vec<Value>) -> Self {
+        Self(vals)
+    }
+}
+
+impl TypeData {
+    /// 检查类型是否为任意整数类型。
+    pub fn is_integer(&self) -> bool {
+        matches!(self, TypeData::Int32 | TypeData::UInt32)
+    }
+
+    /// 检查类型是否为任意浮点数类型。
+    pub fn is_float(&self) -> bool {
+        matches!(self, TypeData::Float32)
+    }
+
+    /// 如果此类型是函数类型，则返回其参数和返回类型的引用。
+    pub fn as_function(&self) -> Option<(&Vec<TypeRef>, &TypeRef)> {
+        if let TypeData::Function { params, ret, .. } = self {
+            Some((params, ret))
+        } else {
+            None
+        }
+    }
+
+    /// 检查类型是否为 Unit 类型。
+    pub fn is_unit(&self) -> bool {
+        matches!(self, TypeData::Unit)
+    }
+
+    /// 检查类型是否为聚合类型（数组或元组）。
+    pub fn is_aggregate(&self) -> bool {
+        matches!(self, TypeData::Aggregate(_))
+    }
+
+    /// 如果是聚合类型，则返回其不可变引用。
+    pub fn as_aggregate(&self) -> Option<&AggType> {
+        if let TypeData::Aggregate(agg) = self {
+            Some(agg)
+        } else {
+            None
+        }
+    }
+}
+
+impl Block {
+    /// 如果是基本块，则返回其不可变引用。
+    pub fn as_basic(&self) -> Option<&BasicBlock> {
+        if let Block::BasicBlock(bb) = self {
+            Some(bb)
+        } else {
+            None
+        }
+    }
+
+    /// 如果是基本块，则返回其可变引用。
+    pub fn as_basic_mut(&mut self) -> Option<&mut BasicBlock> {
+        if let Block::BasicBlock(bb) = self {
+            Some(bb)
+        } else {
+            None
+        }
+    }
+}
+
+impl Instruction {
+    /// 获取指令产生的值的类型。
+    /// 对于不产生值的指令（如 Store），返回 None。
+    pub fn result_type(&self) -> Option<TypeRef> {
+        match self {
+            Instruction::Op { ty, .. }
+            | Instruction::CallDirect { ty, .. }
+            | Instruction::CallClosure { ty, .. }
+            | Instruction::CallExtern { ty, .. }
+            | Instruction::Alloc { ty, .. }
+            | Instruction::GetElemPtr { ty, .. }
+            | Instruction::Load { ty, .. }
+            | Instruction::LoadSymbol { ty, .. } => Some(*ty),
+
+            // 不产生值的指令
+            Instruction::Store { .. } => None,
+
+            // TODO: 向量操作待实现 与 SIMD 相关
+            Instruction::VLoad => None,
+            Instruction::VStore => None,
+            Instruction::VGather => None,
+            Instruction::VScatter => None,
+        }
+    }
+}
 
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
@@ -39,5 +279,13 @@ impl Value {
 
     fn float_eq(a: f32, b: f32) -> bool {
         (a - b).abs() < Self::EPSILON
+    }
+
+    /// 如果这个值是函数引用，返回函数引用
+    pub fn as_function(&self) -> Option<FnRef> {
+        match self {
+            Value::Function(fn_ref) => Some(*fn_ref),
+            _ => None,
+        }
     }
 }
