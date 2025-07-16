@@ -17,6 +17,12 @@ pub enum CompilerError {
     },
     #[error("Argument error: {msg}")]
     ArgumentError { msg: String },
+    #[error("Missing input: {0}")]
+    MissingInput(String),
+    #[error("Internal error: {0}")]
+    Internal(String),
+    #[error("IO error: {0}")]
+    IoError(#[from] std::io::Error),
 }
 
 impl CompilerError {

@@ -1,6 +1,6 @@
 use clap::Parser as _;
 use ferris_says::say;
-use lycoris::{Settings, args::CompilerArgs, prelude::*};
+use lycoris::{Settings, args::CompilerArgs, prelude::*, ssa_log};
 use std::io::{BufWriter, stdout};
 
 fn main() {
@@ -32,7 +32,6 @@ fn main() {
     });
     let mut pipeline = CompilerPipeline::new(settings);
     println!("[PIPELINE] {pipeline:#?}");
-
     match pipeline.run() {
         Ok(_ctx) => {
             // 成功执行

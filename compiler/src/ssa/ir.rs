@@ -1,4 +1,5 @@
 //! SSA IR
+//!
 //! 具体设计如下:
 //! - 无显式Phi指令: 使用带参数的 Terminator(args) 和利用 BlockParam 机制自然处理(可以理解为基于参数位置的Phi)
 //! - 无显式VarName: 使用 Value::Inst(InstructionRef) 包装指令生成的值，不再显式定义VarName, 对于Def-use分析非常方便，而且容易打印
@@ -18,9 +19,31 @@
 //!
 //! - ArrayMem 类型: 和LLVM MemorySSA 语义类似，带有内存版本号, 内存位置, 访问模式等完整信息
 //!
+//! 理由如下:
+//! - 无显式 Phi + BlockParam 来源于 Cranelift编译器的设计
+//! - 竞赛编译器无需考虑编译器性能，只考虑目标产物性能，因此可以用高开销的IR
+//! - 使用函数式数组，统一了Memory SSA和普通SSA的语义，甚至能把数组当作普通的Value参与优化
+//!
+//! 构造方式:
+//! - 使用两阶段构造 AST → Partial SSA → Full SSA
+//! - AST → PSSA: 简单的一对一翻译语法转换，不处理任何复杂的数组计算
+//! - PSSA: 进行一系列必要的 ssa_analysis 获得下一步改写的必要信息 (例如支配树分析)
+//! - PSSA → SSA: 类似于LLVM MemorySSA 使用 ssa_analysis 的分析信息逐步改写, 完善 BlockParam (Phi)
+//!
+//! MemorySSA的LLVM原始文档和代码
+//!    - docs/markdown/06-MemorySSA.md
+//!    - docs/others/MemorySSA/MemorySSA.h
+//!    - docs/others/MemorySSA/MemorySSA.cpp
+//!    - docs/others/MemorySSA/MemorySSAUpdater.h
+//!    - docs/others/MemorySSA/MemorySSAUpdater.cpp
+//!
+//! 代码结构如下:
+//! - compiler/src/ssa/ir.rs 核心SSA IR定义
+//! - compiler/src/ssa/ir_impl.rs 存放所有impl实现 (非格式化打印)
+//! - compiler/src/ssa/ir_fmt.rs 格式化打印 (单纯的Display不够，格式化SSA需要完整Module上下文)
+//! - compiler/src/ssa/ir_test.rs SSA相关测试
 
 use crate::prelude::*;
-use std::fmt;
 
 //==============================================================================
 // 类型系统
@@ -31,10 +54,10 @@ use std::fmt;
 pub struct TypePool {
     pub types: RefMap<TypeRef, TypeData>,
     // 缓存最常见类型
-    pub unit_ty: TypeRef,
-    pub bool_ty: TypeRef,
-    pub int32_ty: TypeRef,
-    pub float32_ty: TypeRef,
+    pub unit_t: TypeRef,
+    pub bool_t: TypeRef,
+    pub int32_t: TypeRef,
+    pub float32_t: TypeRef,
 }
 
 /// 类型数据
@@ -44,6 +67,8 @@ pub enum TypeData {
     Bool,
     Int32,
     Float32,
+    // 多维数组平铺为单层 ArrayPtr
+    // 例如 int[2][3] 应该是 ArrayPtr { elem: int32, dims: [Some(2), Some(3)] }
     ArrayPtr {
         elem: TypeRef,          // 元素类型
         dims: Vec<Option<u32>>, // 维度 -- None表示未知维度
@@ -65,38 +90,46 @@ pub struct ArrayDesc {
 // 值系统
 //==============================================================================
 
-/// 值池
-#[derive(Debug, Clone)]
-pub struct ValuePool {
-    /// 常量存储
-    pub constants: RefMap<ConstantRef, (ConstValue, TypeRef)>,
-}
-
 /// 值定义
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub enum Value {
     /// 常量
-    Const(ConstantRef),
+    #[strum(serialize = "c{0}")]
+    Const(ConstValue),
     /// 指令结果
+    #[strum(serialize = "%inst.{0}")]
     Inst(InstructionRef),
     /// 函数参数
+    #[strum(serialize = "arg.{0}")]
     FnParam(u32),
     /// 块参数
+    #[strum(serialize = "%bb{0}.p{1}")]
     BlockParam(BasicBlockRef, u32),
     /// 数组内存版本
+    #[strum(serialize = "#mem.{0}")]
     ArrayMem(ArrayMemRef),
+    /// 全局符号
+    #[strum(serialize = "@{0}")]
+    GlobalSymbol(GlobalRef),
+    /// 全局变量内存版本
+    #[strum(serialize = "#mem.{0}")]
+    GlobalMem(ArrayMemRef),
 }
 
 /// 常量值
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Copy, Clone, strum::Display)] // PartialEq, Eq 在 ir_impl.rs 中 手动实现了
 pub enum ConstValue {
     /// 单元类型
+    #[strum(serialize = "unit")]
     Unit,
     /// 布尔值
+    #[strum(serialize = "{0}")]
     Bool(bool),
     /// 32位整数
+    #[strum(serialize = "{0}")]
     Int32(i32),
     /// 32位浮点数
+    #[strum(serialize = "{0}")]
     Float32(f32),
 }
 
@@ -146,6 +179,7 @@ pub enum AccessPattern {
 /// 内存位置
 #[derive(Debug, Clone)]
 pub enum MemoryLocation {
+    Unknown,
     Stack { offset: u32 },
     Global { symbol: GlobalRef },
     Heap,
@@ -157,8 +191,9 @@ pub enum MemoryLocation {
 
 /// 二元运算符
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
-pub enum BinaryOp {
+pub enum Op {
     // 整数运算
+    // INeg → 0 - val, FNeg → 0.0 - val, Not → val == false
     #[strum(to_string = "iadd")]
     IAdd,
     #[strum(to_string = "isub")]
@@ -244,11 +279,7 @@ pub struct InstMetadata {
 pub enum Instruction {
     // === 算术运算 ===
     /// 二元运算
-    Binary {
-        op: BinaryOp,
-        lhs: Value,
-        rhs: Value,
-    },
+    Binary { op: Op, lhs: Value, rhs: Value },
     /// 一元运算
     Unary { op: UnaryOp, val: Value },
 
@@ -260,35 +291,45 @@ pub enum Instruction {
     /// 类型转换
     Cast { val: Value, to: TypeRef },
 
+    // === 全局变量操作 ===
+    /// 读取全局变量
+    GlobalGet {
+        mem: Value,    // 当前使用的内存版本
+        global: Value, // Value::Global(GlobalRef) 的包装
+    },
+    /// 写入全局变量
+    GlobalSet {
+        mem: Value, // 初始内存版本
+        global: Value,
+        value: Value,
+    },
+
     // === 数组操作（Memory SSA核心） ===
     /// 分配数组
     ArrayAlloc {
-        desc: ArrayDesc, // 内存构造描述
         mem: Value,      // 初始内存版本
+        desc: ArrayDesc, // 内存构造描述
         init: ArrayInit, // 初始化模式
     },
     /// 读取数组元素
     ArrayGet {
+        mem: Value,          // 初始内存版本
         ptr: Value,          // 数组指针 必须是前序ArrayAlloc/Put的结果
         indices: Vec<Value>, // 多维索引
     },
     /// 更新数组元素 -- 产生新版本
     ArrayPut {
-        mem: Value,          // 当前内存版本
-        ptr: Value,          // 数组指针
+        mem: Value, // 注意是当前所使用的内存版本, 而不是新定义的 (新定义的可能在下一个ArrayGet的mem)
+        ptr: Value, // 数组指针
         indices: Vec<Value>, // 多维索引
-        value: Value,        // 要存储的值
+        value: Value, // 要存储的值
     },
-
-    // === 符号加载 ===
-    /// 加载全局符号地址
-    LoadGlobal { global: GlobalRef },
 }
 
 /// 数组初始化模式
 #[derive(Debug, Clone)]
 pub enum ArrayInit {
-    Zero,             // 零初始化
+    Zero,             // 零初始化 -- 全为0/全局数组
     List(Vec<Value>), // 使用初始化列表
     Undef,            // 未定义 -- 局部数组
 }
@@ -361,8 +402,6 @@ pub struct Function {
     pub blocks: RefMap<BasicBlockRef, BasicBlock>,
     /// 指令池
     pub insts: InstPool,
-    /// 值池
-    pub values: ValuePool,
     /// 数组内存池
     pub array_mems: RefMap<ArrayMemRef, ArrayMem>,
     /// 入口块

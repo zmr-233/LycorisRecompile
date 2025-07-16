@@ -6,8 +6,25 @@ source "$(dirname "${BASH_SOURCE[0]}")/../test/"*.sh 2>/dev/null || true
 
 TESTS_DIR="tests/公开样例与运行时库"
 
+suffix_by() {
+    local stage=$1
+    case "$stage" in
+        "parser")
+            echo "ast"
+            ;;
+        "ssa")
+            echo "ssa"
+            ;;
+        *)
+            echo "ast"  # 默认后缀
+            ;;
+    esac
+}
+
 compile_tests() {
     local start_time=$SECONDS
+    local stage=${1:="parser"}
+    local suffix=$(suffix_by "$stage")
     RUSTFLAGS="-A warnings" cargo build || { ERROR "编译器构建失败"; return 1; }
     
     local success_count=0
@@ -18,12 +35,12 @@ compile_tests() {
         if [ -d "$TESTS_DIR/$category" ]; then
             for sy_file in "$TESTS_DIR/$category"/*.sy; do
                 if [ -f "$sy_file" ]; then
-                    local ast_file="${sy_file%.sy}.ast"
+                    local target_file="${sy_file%.sy}.${suffix}"
                     local log_file="${sy_file%.sy}.log"
                     local test_name
                     test_name=$(basename "$sy_file")
-                    
-                    if RUST_LOG=info RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage parser -o "$ast_file" > "$log_file" 2>&1; then
+
+                    if RUST_BACKTRACE=1 RUST_LOG=info RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" > "$log_file" 2>&1; then
                         local timing_line
                         timing_line=$(grep -E "\\e\[90m\[.*ms\]" "$log_file" | tail -1)
                         if [ -n "$timing_line" ]; then
@@ -75,6 +92,29 @@ main() {
         "clean")
             clean_tests
             return $?
+            ;;
+        "parser")
+            compile_tests "parser"
+            return $?
+            ;;
+        "ssa")
+            compile_tests "ssa"
+            return $?
+            ;;
+        "run")
+            local stage=${2:-"parser"}
+            local sy_file="${3:-$TESTS_DIR/functional/00_main.sy}"
+            local suffix=$(suffix_by "$stage")
+
+            local target_file="${sy_file%.sy}.${suffix}"
+            local log_file="${sy_file%.sy}.log"
+            if RUST_BACKTRACE=1 RUST_LOG=debug RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" > "$log_file" 2>&1; then
+                SUCCESS "Run successful: $target_file"
+                return 0
+            else
+                ERROR "Run failed: see $log_file for details"
+                return 1
+            fi
             ;;
         *)
             compile_tests

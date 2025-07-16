@@ -10,6 +10,8 @@ pub struct Parser {
     tokens: Vec<Token>,
     current: usize,
     ctx: AstContext,
+    /// 常量符号表 - 存储常量名到常量值的映射
+    const_table: std::collections::HashMap<String, i32>,
 }
 
 impl Parser {
@@ -18,6 +20,7 @@ impl Parser {
             tokens,
             current: 0,
             ctx: AstContext::new(),
+            const_table: std::collections::HashMap::new(),
         }
     }
 
@@ -36,9 +39,9 @@ impl Parser {
         let expr = self.ctx.exprs.get(expr_ref)?;
         match &expr.kind {
             ExprKind::Int(value) => Some(*value),
-            ExprKind::Ident(_) => {
-                // TODO: 在符号表中查找常量值
-                None
+            ExprKind::Ident(name) => {
+                // 在常量符号表中查找常量值
+                self.const_table.get(name).copied()
             }
             ExprKind::Binary { lhs, op, rhs } => {
                 let lhs_val = self.eval_const_expr(*lhs)?;
@@ -61,7 +64,7 @@ impl Parser {
                             None
                         }
                     }
-                    _ => None, // TODO
+                    _ => None,
                 }
             }
             ExprKind::Unary { op, expr } => {
@@ -202,6 +205,13 @@ impl Parser {
         self.eat(TokenType::Assign, "Expected '=' in const definition")?;
         let init_expr = self.parse_expression()?;
         let init_ref = self.ctx.add_expr(init_expr);
+
+        // 如果是标量常量，计算其值并存入常量表
+        if ty.dimensions.is_empty() {
+            if let Some(value) = self.eval_const_expr(init_ref) {
+                self.const_table.insert(name.clone(), value);
+            }
+        }
 
         Ok(ConstDefItem::new(name, ty, init_ref))
     }

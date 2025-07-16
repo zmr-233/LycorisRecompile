@@ -1,4 +1,4 @@
-use crate::{Settings, lexer, parser, utils::prelude::*};
+use crate::{Settings, lexer, parser, ssa, utils::prelude::*};
 use clap::ValueEnum;
 use enum_dispatch::enum_dispatch;
 use std::{fs::File, path::PathBuf};
@@ -85,6 +85,7 @@ pub trait CompilerPass {
 pub enum MainPass {
     Lexer(lexer::LexerPass),
     Parser(parser::ParserPass),
+    SSA(ssa::SSAPass),
     Metadata(MetadataPass),
     // SSAOptimizer(SSAOptimizerPass),
     // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
@@ -99,10 +100,14 @@ pub struct CompilerPipeline {
 
 impl CompilerPipeline {
     pub fn new(settings: Settings) -> Self {
+        // 初始化日志
+        init_logger();
+
         let passes = vec![
             // 在这个地方添加管线
             MainPass::Lexer(lexer::LexerPass::new()),
             MainPass::Parser(parser::ParserPass::new()),
+            MainPass::SSA(ssa::SSAPass::new()),
             MainPass::Metadata(MetadataPass::new()), // 专门用来输出编译的元数据的
         ];
         Self {

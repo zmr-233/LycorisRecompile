@@ -45,6 +45,7 @@ cat > "$EXCLUDE_FILE" << 'EOF'
 
 # 排除编译生成的文件
 *.ast
+*.ssa
 *.log
 CLAUDE.md
 

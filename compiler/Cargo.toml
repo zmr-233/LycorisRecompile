@@ -28,7 +28,7 @@ strum = { version = "0.27.1", features = ["derive"] }
 thiserror = "2.0.12"
 log = "0.4.27"
 env_logger = "0.11.8"
-
+refkey-utils = { path = "../crates/refkey-utils" }
 [[bin]]
 name = "compiler"
 path = "src/main.rs"

@@ -49,9 +49,9 @@ impl Lexer {
             return Ok(Token::simple(TokenType::Eof, pos));
         }
 
-        let start_pos = self.pos;
-        let start_line = self.line;
-        let start_column = self.column;
+        let _start_pos = self.pos;
+        let _start_line = self.line;
+        let _start_column = self.column;
 
         let byte = self.cur_byte().unwrap();
 

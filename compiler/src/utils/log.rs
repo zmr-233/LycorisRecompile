@@ -32,6 +32,50 @@ macro_rules! compiler_log {
     };
 }
 
+/// 计时宏
+#[macro_export]
+macro_rules! time_phase {
+    ($phase:expr, $name:expr, $block:block) => {{
+        let _timer = $crate::utils::log::Timer::new($phase, $name);
+        $block
+    }};
+}
+
+#[macro_export]
+macro_rules! lexer_log {
+    ($level:ident, $($arg:tt)*) => {
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::Lexer, $($arg)*)
+    };
+}
+
+#[macro_export]
+macro_rules! parser_log {
+    ($level:ident, $($arg:tt)*) => {
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::Parser, $($arg)*)
+    };
+}
+
+#[macro_export]
+macro_rules! ssa_log {
+    ($level:ident, $($arg:tt)*) => {
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::SSA, $($arg)*)
+    };
+}
+
+#[macro_export]
+macro_rules! vasm_log {
+    ($level:ident, $($arg:tt)*) => {
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::VirtualASM, $($arg)*)
+    };
+}
+
+#[macro_export]
+macro_rules! asm_log {
+    ($level:ident, $($arg:tt)*) => {
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::ASM, $($arg)*)
+    };
+}
+
 /// 计时器
 pub struct Timer {
     phase: CompilerStage,
@@ -74,48 +118,4 @@ impl Drop for Timer {
             duration
         );
     }
-}
-
-/// 计时宏
-#[macro_export]
-macro_rules! time_phase {
-    ($phase:expr, $name:expr, $block:block) => {{
-        let _timer = $crate::utils::log::Timer::new($phase, $name);
-        $block
-    }};
-}
-
-#[macro_export]
-macro_rules! lexer_log {
-    ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::Lexer, $($arg)*)
-    };
-}
-
-#[macro_export]
-macro_rules! parser_log {
-    ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::Parser, $($arg)*)
-    };
-}
-
-#[macro_export]
-macro_rules! ssa_log {
-    ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::SSA, $($arg)*)
-    };
-}
-
-#[macro_export]
-macro_rules! vasm_log {
-    ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::VirtualASM, $($arg)*)
-    };
-}
-
-#[macro_export]
-macro_rules! asm_log {
-    ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::ASM, $($arg)*)
-    };
 }

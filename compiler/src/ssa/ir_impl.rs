@@ -9,33 +9,33 @@ use crate::prelude::*;
 impl TypePool {
     pub fn new() -> Self {
         let mut types: RefMap<TypeRef, TypeData> = RefMap::with_key();
-        let unit_ty = types.insert(TypeData::Unit);
-        let bool_ty = types.insert(TypeData::Bool);
-        let int32_ty = types.insert(TypeData::Int32);
-        let float32_ty = types.insert(TypeData::Float32);
+        let unit_t = types.insert(TypeData::Unit);
+        let bool_t = types.insert(TypeData::Bool);
+        let int32_t = types.insert(TypeData::Int32);
+        let float32_t = types.insert(TypeData::Float32);
         Self {
             types,
-            unit_ty,
-            bool_ty,
-            int32_ty,
-            float32_ty,
+            unit_t,
+            bool_t,
+            int32_t,
+            float32_t,
         }
     }
 
     pub fn unit_ty(&self) -> TypeRef {
-        self.unit_ty
+        self.unit_t
     }
 
     pub fn bool_ty(&self) -> TypeRef {
-        self.bool_ty
+        self.bool_t
     }
 
     pub fn int32_ty(&self) -> TypeRef {
-        self.int32_ty
+        self.int32_t
     }
 
     pub fn float32_ty(&self) -> TypeRef {
-        self.float32_ty
+        self.float32_t
     }
 
     // 注意: intern 最坏时间复杂度会达 O(n)
@@ -75,14 +75,6 @@ impl TypePool {
 // 值系统
 //==============================================================================
 
-impl Default for ValuePool {
-    fn default() -> Self {
-        Self {
-            constants: RefMap::with_key(),
-        }
-    }
-}
-
 impl Value {
     /// 判断是否为常量
     pub fn is_const(&self) -> bool {
@@ -101,6 +93,82 @@ impl Value {
             _ => None,
         }
     }
+
+    pub fn unit_val() -> Value {
+        Value::Const(ConstValue::Unit)
+    }
+
+    pub fn bool_val(val: bool) -> Value {
+        Value::Const(ConstValue::Bool(val))
+    }
+
+    pub fn int32_val(val: i32) -> Value {
+        Value::Const(ConstValue::Int32(val))
+    }
+
+    pub fn float32_val(val: f32) -> Value {
+        Value::Const(ConstValue::Float32(val))
+    }
+}
+
+impl ConstValue {
+    const EPSILON: f32 = 1e-6;
+
+    fn float_eq(a: f32, b: f32) -> bool {
+        (a - b).abs() < Self::EPSILON
+    }
+
+    pub fn is_zero(&self) -> bool {
+        match self {
+            ConstValue::Unit => true,
+            ConstValue::Bool(b) => !b,
+            ConstValue::Int32(i) => *i == 0,
+            ConstValue::Float32(f) => f.abs() < Self::EPSILON,
+        }
+    }
+}
+
+impl PartialEq for ConstValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (ConstValue::Unit, ConstValue::Unit) => true,
+            (ConstValue::Bool(a), ConstValue::Bool(b)) => a == b,
+            (ConstValue::Int32(a), ConstValue::Int32(b)) => a == b,
+            (ConstValue::Float32(a), ConstValue::Float32(b)) => Self::float_eq(*a, *b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ConstValue {}
+
+impl std::hash::Hash for ConstValue {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            ConstValue::Unit => {
+                0u8.hash(state);
+            }
+            ConstValue::Bool(b) => {
+                1u8.hash(state);
+                b.hash(state);
+            }
+            ConstValue::Int32(i) => {
+                2u8.hash(state);
+                i.hash(state);
+            }
+            ConstValue::Float32(f) => {
+                3u8.hash(state);
+                // 浮点数的hash需要特殊处理，因为NaN != NaN
+                if f.is_nan() {
+                    // 所有NaN都映射到同一个hash值
+                    0u32.hash(state);
+                } else {
+                    // 使用位表示进行hash，避免-0.0和+0.0的问题
+                    f.to_bits().hash(state);
+                }
+            }
+        }
+    }
 }
 
 //==============================================================================
@@ -112,8 +180,10 @@ impl ArrayDims {
         let mut strides = vec![1; sizes.len()];
 
         // 计算步长 -- 行主序
-        for i in (0..sizes.len() - 1).rev() {
-            strides[i] = strides[i + 1] * sizes[i + 1];
+        if sizes.len() > 1 {
+            for i in (0..sizes.len() - 1).rev() {
+                strides[i] = strides[i + 1] * sizes[i + 1];
+            }
         }
 
         Self { sizes, strides }
@@ -195,9 +265,13 @@ impl Instruction {
             Instruction::Unary { val, .. } => vec![val],
             Instruction::Call { args, .. } => args.iter().collect(),
             Instruction::Cast { val, .. } => vec![val],
+            Instruction::GlobalGet { mem, global } => vec![mem, global],
+            Instruction::GlobalSet { mem, global, value } => vec![mem, global, value],
             Instruction::ArrayAlloc { mem, .. } => vec![mem],
-            Instruction::ArrayGet { ptr, indices, .. } => {
-                let mut uses = vec![ptr];
+            Instruction::ArrayGet {
+                mem, ptr, indices, ..
+            } => {
+                let mut uses = vec![mem, ptr];
                 uses.extend(indices.iter());
                 uses
             }
@@ -213,7 +287,6 @@ impl Instruction {
                 uses.push(value);
                 uses
             }
-            Instruction::LoadGlobal { .. } => vec![],
         }
     }
 
@@ -259,7 +332,7 @@ impl BasicBlock {
 }
 
 impl Function {
-    pub fn new(name: String, signature: FunctionSignature) -> Self {
+    pub fn new(name: String, signature: FunctionSignature, type_pool: &TypePool) -> Self {
         let mut blocks = RefMap::with_key();
         let entry = blocks.insert(BasicBlock::new());
 
@@ -268,9 +341,6 @@ impl Function {
             signature,
             blocks,
             insts: InstPool::default(),
-            values: ValuePool {
-                constants: RefMap::with_key(),
-            },
             array_mems: RefMap::with_key(),
             entry,
             span: None,
@@ -280,6 +350,15 @@ impl Function {
     /// 创建新基本块
     pub fn create_block(&mut self) -> BasicBlockRef {
         self.blocks.insert(BasicBlock::new())
+    }
+
+    /// 获得基本块
+    pub fn get_block(&self, block: BasicBlockRef) -> &BasicBlock {
+        &self.blocks[block]
+    }
+
+    pub fn get_block_mut(&mut self, block: BasicBlockRef) -> &mut BasicBlock {
+        &mut self.blocks[block]
     }
 
     /// 获取函数参数值
@@ -312,99 +391,5 @@ impl Module {
         }
         self.entry = Some(func);
         Ok(())
-    }
-}
-
-//==============================================================================
-// IR Builder
-//==============================================================================
-
-/// 指令构建器（用于简化IR构建）
-pub struct InstBuilder<'a> {
-    pub func: &'a mut Function,
-    pub block: BasicBlockRef,
-}
-
-impl<'a> InstBuilder<'a> {
-    /// 创建二元运算
-    pub fn binary(&mut self, op: BinaryOp, lhs: Value, rhs: Value, ty: TypeRef) -> Value {
-        let inst = Instruction::Binary { op, lhs, rhs };
-        let inst_ref = self.func.insts.create_inst(inst, ty, None);
-        self.func.blocks[self.block].push_inst(inst_ref);
-        Value::Inst(inst_ref)
-    }
-
-    /// 创建数组分配
-    pub fn array_alloc(
-        &mut self,
-        array_type: ArrayDesc,
-        mem: Value,
-        init: ArrayInit,
-        result_ty: TypeRef,
-    ) -> Value {
-        let inst = Instruction::ArrayAlloc {
-            desc: array_type,
-            mem,
-            init,
-        };
-        let inst_ref = self.func.insts.create_inst(inst, result_ty, None);
-        self.func.blocks[self.block].push_inst(inst_ref);
-        Value::Inst(inst_ref)
-    }
-
-    /// 创建数组读取
-    pub fn array_get(&mut self, ptr: Value, indices: Vec<Value>, elem_ty: TypeRef) -> Value {
-        let inst = Instruction::ArrayGet { ptr, indices };
-        let inst_ref = self.func.insts.create_inst(inst, elem_ty, None);
-        self.func.blocks[self.block].push_inst(inst_ref);
-        Value::Inst(inst_ref)
-    }
-
-    /// 创建数组更新
-    pub fn array_put(
-        &mut self,
-        mem: Value,
-        ptr: Value,
-        indices: Vec<Value>,
-        value: Value,
-        result_ty: TypeRef,
-    ) -> Value {
-        let inst = Instruction::ArrayPut {
-            mem,
-            ptr,
-            indices,
-            value,
-        };
-        let inst_ref = self.func.insts.create_inst(inst, result_ty, None);
-        self.func.blocks[self.block].push_inst(inst_ref);
-        Value::Inst(inst_ref)
-    }
-
-    /// 设置跳转
-    pub fn jump(&mut self, target: BasicBlockRef, args: Vec<Value>) {
-        self.func.blocks[self.block].set_terminator(Terminator::Jump { target, args });
-    }
-
-    /// 设置条件分支
-    pub fn branch(
-        &mut self,
-        cond: Value,
-        then_target: BasicBlockRef,
-        then_args: Vec<Value>,
-        else_target: BasicBlockRef,
-        else_args: Vec<Value>,
-    ) {
-        self.func.blocks[self.block].set_terminator(Terminator::Branch {
-            cond,
-            then_target,
-            then_args,
-            else_target,
-            else_args,
-        });
-    }
-
-    /// 设置返回
-    pub fn ret(&mut self, value: Option<Value>) {
-        self.func.blocks[self.block].set_terminator(Terminator::Return { value });
     }
 }
