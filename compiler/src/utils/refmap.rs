@@ -9,7 +9,7 @@ new_key_type! {
     // === AST节点引用 ===
     /// 编译单元引用
     pub struct CompUnitRef;
-    /// 声明引用  
+    /// 声明引用
     pub struct DeclRef;
     /// 语句引用
     pub struct StmtRef;
