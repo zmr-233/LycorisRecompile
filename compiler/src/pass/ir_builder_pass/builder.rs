@@ -75,11 +75,19 @@ impl<'a> FunctionBuilder<'a> {
             let (params, _) = self.ssa_ctx.types[func_ty].as_function().unwrap();
             let param_ssa_ty = params[i];
 
-            // Allocate stack space for the parameter
+            // 为参数分配栈空间
             let alloc_inst_ref = self.append_alloc(param_ssa_ty, &param.name);
             let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
 
-            // The symbol's type is a pointer to its stack slot.
+            // 修复：将传入的参数值存储到其栈分配中。
+            // 这是 mem2reg 正确工作的前提。
+            // 修复：直接使用 prelude 导入的 FnParamRef，而不是通过私有的 ssa:: 路径
+            let fn_param_ref = FnParamRef::from(slotmap::KeyData::from_ffi(i as u64));
+            let param_val = ssa::Value::FnParam(self.func_ref, fn_param_ref);
+            self.append_store(alloc_ptr.clone(), param_val);
+
+
+            // 符号的值是指向其栈槽的指针。
             let symbol_ty = self.ssa_ctx.get_pointer_type(param_ssa_ty);
             let symbol = Symbol {
                 name: param.name.clone(),
@@ -125,6 +133,32 @@ impl<'a> FunctionBuilder<'a> {
                     .as_basic_mut()
                     .unwrap()
                     .term = Some(term);
+            }
+        }
+
+        // --- 最终步骤：同步元数据 ---
+        // 在函数构建完全结束后，将符号表中最终的 `is_address_taken` 状态
+        // 同步回 Function 的 `alloc_meta` 中。
+        // 这是确保后续优化（如 mem2reg）获取正确信息的关键。
+        let mut metadata_updates = Vec::new();
+        for symbol in self.symbol_table.all_symbols() {
+            if let Some(alloc_ref) = symbol.alloc_inst {
+                metadata_updates.push((alloc_ref, symbol.is_address_taken));
+            }
+        }
+
+        // 阶段2：应用收集到的更新。
+        // 现在已经没有对 `self.symbol_table` 的借用，可以安全地可变借用 `self`。
+        let func = self.get_current_function_mut();
+        for (alloc_ref, is_taken) in metadata_updates {
+            if let Some(meta) = func.alloc_meta.get_mut(alloc_ref) {
+                meta.is_address_taken = is_taken;
+            } else {
+                // 对于参数，可能需要在这里插入新的元数据
+                let new_meta = ssa::AllocMeta {
+                    is_address_taken: is_taken,
+                };
+                func.alloc_meta.insert(alloc_ref, new_meta);
             }
         }
 
@@ -294,6 +328,16 @@ impl<'a> FunctionBuilder<'a> {
                         is_address_taken: false,
                         use_count: 0,
                     };
+
+                    if let Some(alloc_ref) = symbol.alloc_inst {
+                        let meta = ssa::AllocMeta {
+                            is_address_taken: symbol.is_address_taken,
+                        };
+                        self.get_current_function_mut()
+                            .alloc_meta
+                            .insert(alloc_ref, meta);
+                    }
+
                     self.symbol_table.define(symbol);
                 }
             }

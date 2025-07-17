@@ -1,4 +1,12 @@
-use crate::{Settings, lexer, parser, pass::ir_gen_pass::SSAGenPass, utils::prelude::*};
+use crate::{
+    Settings, lexer, parser,
+    pass::{
+        ir_builder_pass::SSAGenPass,
+        mem2reg_pass::SSAOptimizerPass,
+        memoryssa_pass::MemorySSAAnalysis, // 导入 Memory SSA Pass
+    },
+    prelude::*,
+};
 use clap::ValueEnum;
 use enum_dispatch::enum_dispatch;
 use std::{fs::File, path::PathBuf};
@@ -22,6 +30,9 @@ pub enum CompilerStage {
     /// SSA stage -- Outputs SSA IR
     #[strum(serialize = "ssa")]
     SSA,
+    /// SSA Optimization stage
+    #[strum(serialize = "ssa-opt")]
+    SSAOpt,
     /// VirtualASM stage -- Outputs virtual register assembly IR
     #[strum(serialize = "virtual-asm")]
     VirtualASM,
@@ -47,11 +58,11 @@ pub enum Optimization {
 /// 中心上下文 -- 保存所有中间IR & 设置
 #[derive(Debug)]
 pub struct CompilerContext {
-    pub settings: Settings, 
+    pub settings: Settings,
     pub tokens: Option<Vec<lexer::Token>>,
     pub ast_context: Option<parser::ast::AstContext>,
     pub ast_root: Option<parser::ast::CompUnitRef>,
-    pub ssa_context: Option<crate::ssa::ir::SSAContext>, 
+    pub ssa_context: Option<crate::ssa::ir::SSAContext>,
     pub cur_stage: CompilerStage,
     pub metadata: crate::utils::metadata::CompilerMetadata,
 }
@@ -62,7 +73,7 @@ impl CompilerContext {
             tokens: None,
             ast_context: None,
             ast_root: None,
-            ssa_context: None, 
+            ssa_context: None,
             cur_stage: CompilerStage::None,
             metadata: crate::utils::metadata::CompilerMetadata::new(),
         }
@@ -88,8 +99,9 @@ pub enum MainPass {
     Lexer(lexer::LexerPass),
     Parser(parser::ParserPass),
     SSAGen(SSAGenPass),
+    SSAOptimizer(SSAOptimizerPass),
+    MemorySSA(MemorySSAAnalysis), // 添加 Memory SSA Pass
     Metadata(MetadataPass),
-    // SSAOptimizer(SSAOptimizerPass),
     // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
 }
 
@@ -107,7 +119,9 @@ impl CompilerPipeline {
             MainPass::Lexer(lexer::LexerPass::new()),
             MainPass::Parser(parser::ParserPass::new()),
             MainPass::SSAGen(SSAGenPass::new()),
-            MainPass::Metadata(MetadataPass::new()), // 专门用来输出编译的元数据的
+            MainPass::SSAOptimizer(SSAOptimizerPass::new()),
+            MainPass::MemorySSA(MemorySSAAnalysis::new()), // 在 mem2reg 之后运行
+            MainPass::Metadata(MetadataPass::new()),       // 专门用来输出编译的元数据的
         ];
         Self {
             passes,

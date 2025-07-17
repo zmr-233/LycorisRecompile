@@ -159,4 +159,11 @@ impl SymbolTable {
     pub fn get_current_scope_depth(&self) -> usize {
         self.current_depth
     }
+
+    /// 返回一个迭代器，遍历所有作用域中的所有符号。
+    ///
+    /// 这是从外部安全访问所有符号的推荐方式，无需暴露内部结构。
+    pub fn all_symbols(&self) -> impl Iterator<Item = &Symbol> {
+        self.scopes.iter().flat_map(|scope| scope.symbols.values())
+    }
 }

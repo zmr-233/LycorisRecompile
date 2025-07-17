@@ -6,10 +6,13 @@ use std::time::Instant;
 pub use log::{debug, error, info, trace, warn};
 
 /// 初始化日志
-pub fn init_logger() {
-    env_logger::Builder::from_default_env()
+pub fn init_logger(log_level: &str) {
+    // 使用 Builder 直接根据传入的 log_level 配置，而不是依赖环境变量
+    env_logger::Builder::new()
+        .parse_filters(log_level)
         .format_timestamp_millis()
-        .init();
+        .try_init() // 使用 try_init 避免因重复初始化导致的 panic
+        .ok(); // 忽略错误，如果日志已经初始化，则什么也不做
 }
 
 /// 日志宏

@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use std::collections::{HashMap, HashSet};
 
 //==============================================================================
 // 类型系统
@@ -115,7 +116,7 @@ pub enum Value {
     /// 符号引用
     Symbol(SymbolRef),
 
-     Aggregate(Vec<Value>),
+    Aggregate(Vec<Value>),
     // === 闭包特有值 ===
     /// 自由变量
     FreeVar(FnFreeVarRef),
@@ -132,12 +133,11 @@ pub enum Value {
     },
     /// 向量字面值 <1,2,3,4>
     VectorLiteral(Vec<Value>),
-    
 }
 
 /// 值列表
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct Values(pub Vec<Value>); 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Values(pub Vec<Value>);
 
 //==============================================================================
 // 操作集
@@ -403,6 +403,11 @@ pub enum Instruction {
 //==============================================================================
 // 基础内存模型
 //==============================================================================
+#[derive(Debug, Clone, Copy)]
+pub struct AllocMeta {
+    /// If true, the address of this allocation was taken and it cannot be promoted.
+    pub is_address_taken: bool,
+}
 
 /// GetElementPtr 地址计算
 /// TODO: 向量化分析
@@ -547,11 +552,50 @@ pub struct MemoryLayout {
 // Memory SSA -- 将内存状态建模为SSA
 //==============================================================================
 
-// 有待完善 -- 因为使用 Value::BlockParam 取代了Phi，使用 Value::InstValue(InstRef) 取代了显式定义的变量
-// 但我希望做成用 SparseSecondaryMap[InstRef, Mem... ]的附加元信息 而不直接在现有SSA中插入
-// 现有SSA仅仅存储MemorySSA优化的直接结果 -- 即 MemRegion 类型
+/// Memory SSA 的内存令牌值
+/// 代表某个时刻的全局内存状态
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum MemoryToken {
+    /// 函数入口的初始内存状态
+    Entry(FnRef),
+    /// 由某条指令定义的内存状态 (例如 Store)
+    Inst(InstRef),
+    /// 块的内存参数 (Phi 节点)
+    BlockParam {
+        block: BlockRef,
+        id: MTRef,
+        /// 修复：为 Phi 节点添加一个字段来存储其输入（来自前驱块）
+        uses: Vec<MTRef>,
+    },
+}
 
-// 包括escape_analysis 等也应该作为附加元信息的结果，并在Opt中直接优化掉
+/// Memory SSA 的指令元数据
+#[derive(Debug, Clone, Default)]
+pub struct MemoryInstMeta {
+    /// 该指令使用的内存状态 (输入)
+    /// 修复：类型应为 MTRef，存储内存状态的引用
+    pub uses: Vec<MTRef>,
+    /// 该指令定义的内存状态 (输出)
+    /// 修复：类型应为 Option<MTRef>，存储新内存状态的引用
+    pub def: Option<MTRef>,
+    /// 该指令是否修改内存
+    pub may_modify_memory: bool,
+    /// 该指令所属的别名集
+    pub alias_set: Option<AliasSetId>,
+}
+
+/// 别名集合ID，用于将可能别名的内存访问分组
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AliasSetId(pub u32);
+
+/// Memory SSA 的基本块元数据
+#[derive(Debug, Clone, Default)]
+pub struct MemoryBlockMeta {
+    /// 该块的内存令牌参数（相当于内存状态的 Phi 节点）
+    /// 映射：别名集 ID -> 该别名集对应的内存参数引用
+    pub memory_params: HashMap<AliasSetId, MTRef>,
+    // 移除 entry_memory 和 exit_memory，这些状态在重命名期间动态追踪
+}
 
 //==============================================================================
 // 核心模块结构
@@ -570,7 +614,6 @@ pub struct SSAContext {
     pub mem_regions: RefMap<MemRef, MemRegion>,
     /// 指针类型缓存
     pub(super) pointer_cache: std::collections::HashMap<(TypeRef, AddressSpace), TypeRef>,
-
 
     // 缓存最常见类型
     pub unit_ty: TypeRef,
@@ -597,6 +640,18 @@ pub struct Function {
     pub instructions: RefMap<InstRef, Instruction>,
     /// 函数内存信息
     pub memory_layout: MemoryLayout,
+
+    pub alloc_meta: RefSecMap<InstRef, AllocMeta>,
+
+    // === Memory SSA 相关字段 ===
+    /// Memory SSA 的指令元数据
+    pub memory_inst_meta: RefSecMap<InstRef, MemoryInstMeta>,
+    /// Memory SSA 的基本块元数据
+    pub memory_block_meta: RefSecMap<BlockRef, MemoryBlockMeta>,
+    /// 内存令牌分配器
+    pub memory_tokens: RefMap<MTRef, MemoryToken>,
+    /// 别名分析结果
+    pub alias_sets: HashMap<AliasSetId, HashSet<InstRef>>,
 }
 
 /// 块

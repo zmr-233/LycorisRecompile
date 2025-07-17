@@ -1,6 +1,7 @@
 use super::ir::*;
 use crate::prelude::*;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher}; // 1. 添加这个导入
 
 impl SSAContext {
     pub fn new() -> Self {
@@ -12,7 +13,7 @@ impl SSAContext {
 
         Self {
             types,
-            functions: RefMap::with_key(), 
+            functions: RefMap::with_key(),
             globals: RefMap::with_key(),
             mem_regions: RefMap::with_key(),
             pointer_cache: HashMap::new(),
@@ -137,6 +138,12 @@ impl Function {
                 stack_size: 0,
                 max_align: 1,
             },
+            alloc_meta: RefSecMap::new(),
+            // === Memory SSA 相关字段 ===
+            memory_inst_meta: RefSecMap::new(),
+            memory_block_meta: RefSecMap::new(),
+            memory_tokens: RefMap::with_key(),
+            alias_sets: HashMap::new(),
         }
     }
 }
@@ -247,13 +254,14 @@ impl PartialEq for Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int32(a), Value::Int32(b)) => a == b,
             (Value::UInt32(a), Value::UInt32(b)) => a == b,
-            (Value::Float32(a), Value::Float32(b)) => Self::float_eq(*a, *b),
+            (Value::Float32(a), Value::Float32(b)) => a.to_bits() == b.to_bits(),
             (Value::InstValue(a), Value::InstValue(b)) => a == b,
             (Value::BlockParam(a1, a2), Value::BlockParam(b1, b2)) => a1 == b1 && a2 == b2,
             (Value::FnParam(a1, a2), Value::FnParam(b1, b2)) => a1 == b1 && a2 == b2,
             (Value::Memory(a), Value::Memory(b)) => a == b,
             (Value::Function(a), Value::Function(b)) => a == b,
             (Value::Symbol(a), Value::Symbol(b)) => a == b,
+            (Value::Aggregate(a), Value::Aggregate(b)) => a == b, // 2. 修复：添加对 Aggregate 的比较
             (Value::FreeVar(a), Value::FreeVar(b)) => a == b,
             (Value::SelfRef(a), Value::SelfRef(b)) => a == b,
             (
@@ -274,10 +282,47 @@ impl PartialEq for Value {
 
 impl Eq for Value {}
 
+// 3. 为 Value 类型手动实现 Hash Trait
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // 首先哈希枚举的变体，这非常重要
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Value::Unit => {}
+            Value::Bool(b) => b.hash(state),
+            Value::Int32(i) => i.hash(state),
+            Value::UInt32(u) => u.hash(state),
+            // 对于 f32，我们哈希它的二进制表示
+            Value::Float32(f) => f.to_bits().hash(state),
+            Value::InstValue(r) => r.hash(state),
+            Value::BlockParam(b, p) => {
+                b.hash(state);
+                p.hash(state);
+            }
+            Value::FnParam(f, p) => {
+                f.hash(state);
+                p.hash(state);
+            }
+            Value::Memory(m) => m.hash(state),
+            Value::Function(f) => f.hash(state),
+            Value::Symbol(s) => s.hash(state),
+            Value::Aggregate(vals) => vals.hash(state),
+            Value::FreeVar(f) => f.hash(state),
+            Value::SelfRef(s) => s.hash(state),
+            Value::VectorSplat { elem, lanes } => {
+                elem.hash(state);
+                lanes.hash(state);
+            }
+            Value::VectorLiteral(vals) => vals.hash(state),
+        }
+    }
+}
+
 impl Value {
     const EPSILON: f32 = 1e-6;
 
     fn float_eq(a: f32, b: f32) -> bool {
+        // This is no longer used for PartialEq, but might be useful elsewhere.
         (a - b).abs() < Self::EPSILON
     }
 

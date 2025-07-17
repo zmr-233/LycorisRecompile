@@ -18,6 +18,10 @@ pub struct CompilerArgs {
     #[arg(short, long)]
     pub verbose: bool,
 
+    /// Set RUST_LOG level. e.g. info, warn, error
+    #[arg(long, default_value = "warn")]
+    pub rust_log: String,
+
     #[command(flatten)]
     pub optimize_arg: OptimizeArg,
 

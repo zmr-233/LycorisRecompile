@@ -1,9 +1,11 @@
 use clap::Parser as _;
 use ferris_says::say;
-use lycoris::{Settings, args::CompilerArgs, prelude::*};
+use lycoris::{Settings, args::CompilerArgs, prelude::*, utils::log::init_logger};
 use std::io::{BufWriter, stdout};
 
 fn main() {
+    // init_logger(); // 不要在这里初始化
+
     let text = vec![
         " 君が持ってきた漫画\n",
         "くれた知らない名前のお花\n",
@@ -30,6 +32,10 @@ fn main() {
         eprintln!("Error initializing settings: {}", e);
         std::process::exit(1)
     });
+
+    // 在获取到配置后，用配置中的日志级别来初始化日志系统
+    init_logger(&settings.rust_log);
+
     let mut pipeline = CompilerPipeline::new(settings);
     println!("[PIPELINE] {pipeline:#?}");
 
