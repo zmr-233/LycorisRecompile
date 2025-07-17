@@ -11,13 +11,15 @@
 //!     因此统一用ArrayPtr描述，能抹平把Array作为参数传递和作为局部值存在的二义性
 //! - 明确数组的Value: 移除Memory等意义不明确的值，新增 ArrayMem(MemRef) , 指向 ArrayMem 的详细内存描述
 //!     ```rust,no-run
-//!     ref_1 = Instruction::ArrayAlloc{..., mem=Value::ArrayMem(ArrayMemRef), ...}
-//!     ref_2 = Instruction::ArrayGet{ptr=Value::Inst(ref_1), ...} // 视作使用 ref_1 定义的新ptr
+//!     ref_1 = Instruction::ArrayAlloc{mem=Value::ArrayMem(ArrayMemRef), ...}
+//!     ref_2 = Instruction::ArrayGet{mem=Value::ArrayMem(ArrayMemRef),ptr=Value::Inst(ref_1), ...} // 视作使用 ref_1 定义的新ptr
 //!     ref_3 = Instruction::ArrayPut{mem=Value::ArrayMem(ArrayMemRef), ptr=Value::Inst(ref_1), ...}
 //!     ```
 //!     意味着所有的数组写入将会被视作生成了"全新的ArrayPtr"(函数式)
 //!
 //! - ArrayMem 类型: 和LLVM MemorySSA 语义类似，带有内存版本号, 内存位置, 访问模式等完整信息
+//! - Value::GlobalSymbol: 直接使用 GlobalRef 包装全局符号(仅标量), 通过 GlobalMem(ArrayMemRef) 来表示全局变量的内存版本
+//!     将全局标量变量视为 ar[1] 的方案
 //!
 //! 理由如下:
 //! - 无显式 Phi + BlockParam 来源于 Cranelift编译器的设计
@@ -108,7 +110,7 @@ pub enum Value {
     /// 数组内存版本
     #[strum(serialize = "#mem.{0}")]
     ArrayMem(ArrayMemRef),
-    /// 全局符号
+    /// 全局符号 -- 仅标量
     #[strum(serialize = "@{0}")]
     GlobalSymbol(GlobalRef),
     /// 全局变量内存版本

@@ -1085,17 +1085,6 @@ impl AstToPSSABuilder {
                     }
                     _ => {}
                 }
-                // // 简单变量赋值
-                // if let Some((value, ty)) = self.symtab_get(name) {
-                //     // 检查是否为全局变量
-                //     if let Value::Global(global_ref) = value {
-                //         // 全局变量：生成 GlobalSet 指令
-                //         self.create_global_set(global_ref, rval_val);
-                //     } else {
-                //         // 局部变量：直接更新符号表
-                //         self.symtab_insert(name.clone(), rval_val, ty);
-                //     }
-                // }
             }
             ast::ExprKind::Index { array, index } => {
                 // 数组元素赋值

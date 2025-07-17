@@ -221,8 +221,7 @@ int main() {
         assert!(error.to_string().contains("Unterminated block comment"));
     }
 
-
-        #[test]
+    #[test]
     fn test_float_literals() {
         let source = r#"
             const float RADIUS = 5.5, PI = 03.141592653589793, EPS = 1e-6;
@@ -263,7 +262,7 @@ int main() {
             (TokenType::Assign, "="),
             (TokenType::FloatLit, "0x.AP-3"),
             (TokenType::Semi, ";"),
-            // const float FACT = -.33E+5, EVAL1 = PI * RADIUS * RADIUS, EVAL2 = 2 * PI_HEX * 
+            // const float FACT = -.33E+5, EVAL1 = PI * RADIUS * RADIUS, EVAL2 = 2 * PI_HEX *
             (TokenType::Const, "const"),
             (TokenType::Float, "float"),
             (TokenType::Ident, "FACT"),
@@ -329,11 +328,7 @@ int main() {
             (TokenType::Semi, ";"),
         ];
 
-        assert_eq!(
-            tokens.len(),
-            expected.len() + 1,
-            "Mismatch in token count"
-        ); // +1 for EOF
+        assert_eq!(tokens.len(), expected.len() + 1, "Mismatch in token count"); // +1 for EOF
         for (i, (expected_type, expected_text)) in expected.iter().enumerate() {
             let token = &tokens[i];
             assert_eq!(
@@ -350,5 +345,3 @@ int main() {
         assert!(tokens.last().unwrap().is_eof());
     }
 }
-
-
