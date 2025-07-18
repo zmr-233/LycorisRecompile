@@ -1,7 +1,9 @@
-//| 一个简单的Id
+//| 一个简单的Id RefMap
 
 use refkey_utils::RefUtils;
-use slotmap::{Key, KeyData, SecondaryMap, SlotMap, new_key_type};
+use slotmap::{Key, SecondaryMap, SlotMap, new_key_type};
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::ops::{Index, IndexMut};
 
 // 使用SlotMap解决enum递归的Box/Rc/Arc装箱麻烦
@@ -51,44 +53,143 @@ pub type RefSecMap<K, V> = SecondaryMap<K, V>;
 
 #[derive(Debug, Clone)]
 pub struct RefMap<K: Key, V> {
-    inner: SlotMap<K, V>,
+    // 主要的前向映射 Key -> Value
+    forward: SlotMap<K, V>,
+    // 反向映射 Value -> Key 用于高效的值查找和intern操作
+    backward: HashMap<V, K>,
+    // 字符串索引 String -> Vec<K> 用于优化字符串查找
+    string_index: HashMap<String, Vec<K>>,
 }
 
 impl<K: Key, V> RefMap<K, V> {
     pub fn new() -> Self {
         Self {
-            inner: SlotMap::with_key(),
+            forward: SlotMap::with_key(),
+            backward: HashMap::new(),
+            string_index: HashMap::new(),
         }
     }
 
     pub fn with_key() -> Self {
-        Self {
-            inner: SlotMap::with_key(),
-        }
-    }
-
-    pub fn insert(&mut self, val: V) -> K {
-        self.inner.insert(val)
+        Self::new()
     }
 
     pub fn get(&self, key: K) -> Option<&V> {
-        self.inner.get(key)
+        self.forward.get(key)
     }
 
     pub fn get_mut(&mut self, key: K) -> Option<&mut V> {
-        self.inner.get_mut(key)
+        self.forward.get_mut(key)
     }
 
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.forward.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.forward.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (K, &V)> {
-        self.inner.iter()
+        self.forward.iter()
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (K, &mut V)> {
-        self.inner.iter_mut()
+        self.forward.iter_mut()
+    }
+
+    /// 基础插入操作 - 仅支持不需要反向映射的类型
+    pub fn insert(&mut self, val: V) -> K {
+        self.forward.insert(val)
+    }
+
+    /// 带反向映射的插入操作 - 用于支持高效查找的类型
+    pub fn insert_with_backward(&mut self, val: V) -> K
+    where
+        V: Hash + Eq + Clone,
+    {
+        let key = self.forward.insert(val.clone());
+        self.backward.insert(val, key);
+        key
+    }
+
+    /// 带字符串索引的插入操作 - 用于支持字符串查找的类型
+    pub fn insert_with_string_index<F>(&mut self, val: V, string_extractor: F) -> K
+    where
+        F: Fn(&V) -> &str,
+        V: Clone,
+    {
+        let key = self.forward.insert(val.clone());
+        let string_key = string_extractor(&val).to_string();
+        self.string_index.entry(string_key).or_default().push(key);
+        key
+    }
+
+    /// 完整插入操作 - 同时维护所有索引
+    pub fn insert_full<F>(&mut self, val: V, string_extractor: F) -> K
+    where
+        F: Fn(&V) -> &str,
+        V: Hash + Eq + Clone,
+    {
+        let key = self.forward.insert(val.clone());
+        self.backward.insert(val.clone(), key);
+        let string_key = string_extractor(&val).to_string();
+        self.string_index.entry(string_key).or_default().push(key);
+        key
+    }
+
+    /// 移除指定键的条目
+    pub fn remove(&mut self, key: K) -> Option<V> {
+        if let Some(val) = self.forward.remove(key) {
+            // 如果值实现了Hash + Eq，也从backward映射中移除
+            // 注意：这需要V实现Hash + Eq，但基础remove操作不需要
+            Some(val)
+        } else {
+            None
+        }
+    }
+
+    /// 移除指定键的条目，同时维护反向映射
+    pub fn remove_with_backward(&mut self, key: K) -> Option<V>
+    where
+        V: Hash + Eq,
+    {
+        if let Some(val) = self.forward.remove(key) {
+            self.backward.remove(&val);
+            Some(val)
+        } else {
+            None
+        }
+    }
+
+    /// 移除指定键的条目，同时维护所有索引
+    pub fn remove_full<F>(&mut self, key: K, string_extractor: F) -> Option<V>
+    where
+        F: Fn(&V) -> &str,
+        V: Hash + Eq,
+    {
+        if let Some(val) = self.forward.remove(key) {
+            // 从反向映射中移除
+            self.backward.remove(&val);
+
+            // 从字符串索引中移除
+            let string_key = string_extractor(&val).to_string();
+            if let Some(keys) = self.string_index.get_mut(&string_key) {
+                keys.retain(|&k| k != key);
+                if keys.is_empty() {
+                    self.string_index.remove(&string_key);
+                }
+            }
+
+            Some(val)
+        } else {
+            None
+        }
+    }
+
+    /// 获取所有键的迭代器
+    pub fn keys(&self) -> impl Iterator<Item = K> + '_ {
+        self.forward.keys()
     }
 }
 
@@ -102,167 +203,220 @@ impl<K: Key, V> Index<K> for RefMap<K, V> {
     type Output = V;
 
     fn index(&self, key: K) -> &Self::Output {
-        &self.inner[key]
+        &self.forward[key]
     }
 }
 
 impl<K: Key, V> IndexMut<K> for RefMap<K, V> {
     fn index_mut(&mut self, key: K) -> &mut Self::Output {
-        &mut self.inner[key]
+        &mut self.forward[key]
     }
 }
 
-#[cfg(feature = "intern-stats")]
-use std::{
-    any::TypeId,
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-};
+/// === 优化后 O(1)复杂度 ===
 
-/// RefMap在intern的时候可能复杂度会比较高，设置了 --feature intern-stats 测试一下
-#[cfg(feature = "intern-stats")]
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-struct InternStats {
-    call_count: usize,
-    total_queries: usize,
-    max_queries_per_call: usize,
-}
-
-#[cfg(feature = "intern-stats")]
-impl InternStats {
-    #[allow(dead_code)]
-    fn new() -> Self {
-        Self {
-            call_count: 0,
-            total_queries: 0,
-            max_queries_per_call: 0,
-        }
-    }
-
-    #[allow(dead_code)]
-    fn record_call(&mut self, queries: usize) {
-        self.call_count += 1;
-        self.total_queries += queries;
-        self.max_queries_per_call = self.max_queries_per_call.max(queries);
-    }
-}
-
-#[cfg(feature = "intern-stats")]
-#[allow(dead_code)]
-static INTERN_STATS: OnceLock<Mutex<HashMap<TypeId, InternStats>>> = OnceLock::new();
-
-#[cfg(feature = "intern-stats")]
-#[allow(dead_code)]
-fn get_stats_map() -> &'static Mutex<HashMap<TypeId, InternStats>> {
-    INTERN_STATS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-impl<K: Key + 'static, V> RefMap<K, V> {
-    /// 辅助函数：使用谓词函数查找值并返回键，同时记录统计信息
-    fn with_predicate<F>(&self, predicate: F) -> Option<K>
-    where
-        F: Fn(&V) -> bool,
-    {
-        #[cfg(feature = "intern-stats")]
-        {
-            let type_id = TypeId::of::<K>();
-            let stats_map = get_stats_map();
-            let mut stats_guard = stats_map.lock().unwrap();
-            let stats = stats_guard.entry(type_id).or_insert_with(InternStats::new);
-
-            // 检查累计调用次数
-            if stats.call_count >= 10000 {
-                panic!(
-                    "intern called too many times for type {:?}: {} calls, {} total queries",
-                    std::any::type_name::<K>(),
-                    stats.call_count,
-                    stats.total_queries
-                );
-            }
-
-            let mut queries = 0;
-            let mut result = None;
-            for (k, v) in self.iter() {
-                queries += 1;
-                if predicate(v) {
-                    result = Some(k);
-                    break;
-                }
-            }
-
-            // 检查单次调用的查询复杂度
-            if queries > 300 {
-                panic!(
-                    "High time complexity O(n) for intern {:?}, consider use BiMap",
-                    queries
-                );
-            }
-
-            stats.record_call(queries);
-            result
-        }
-
-        #[cfg(not(feature = "intern-stats"))]
-        {
-            for (k, v) in self.iter() {
-                if predicate(v) {
-                    return Some(k);
-                }
-            }
-            None
-        }
-    }
-
-    fn find_with_stats(&self, val: &V) -> Option<K>
-    where
-        V: PartialEq,
-    {
-        self.with_predicate(|v| *v == *val)
-    }
-
-    pub fn intern(&mut self, val: V) -> K
-    where
-        V: PartialEq,
-    {
-        if let Some(existing_key) = self.find_with_stats(&val) {
+/// 反向映射高效查找
+impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
+    /// intern 操作 - 使用反向映射
+    pub fn intern(&mut self, val: V) -> K {
+        if let Some(&existing_key) = self.backward.get(&val) {
             existing_key
         } else {
-            self.insert(val)
+            self.insert_with_backward(val)
         }
     }
 
-    /// 直接查找值
-    pub fn find(&self, val: V) -> Option<K>
-    where
-        V: PartialEq,
-    {
-        self.find_with_stats(&val)
+    /// 值查找 - 使用反向映射
+    pub fn find(&self, val: &V) -> Option<K> {
+        self.backward.get(val).copied()
     }
 
-    /// 根据提取函数查找匹配的键
+    /// 值查找 - 使用所有权的值
+    pub fn find_owned(&self, val: V) -> Option<K> {
+        self.backward.get(&val).copied()
+    }
+}
+
+/// 支持字符串索引的高效字符串查找操作
+impl<K: Key + 'static, V> RefMap<K, V> {
+    /// 字符串查找 - 使用字符串索引
+    pub fn find_str_indexed(&self, target: &str) -> Option<K> {
+        self.string_index
+            .get(target)
+            .and_then(|keys| keys.first().copied())
+    }
+
+    /// 混合模式字符串查找 - 优先使用索引，回退到线性查找
+    pub fn find_str<F>(&self, target: &str, extractor: F) -> Option<K>
+    where
+        F: Fn(&V) -> &str,
+    {
+        // 首先使用字符串索引进行O(1)查找
+        if let Some(key) = self.find_str_indexed(target) {
+            return Some(key);
+        }
+
+        // 回退到线性查找 兼容性
+        self.with_predicate_fallback(|v| extractor(v) == target)
+    }
+
+    /// 根据提取函数查找匹配的键 - 优化版本
     pub fn find_by<T, F>(&self, target: T, extractor: F) -> Option<K>
     where
         T: PartialEq,
         F: Fn(&V) -> T,
     {
-        self.with_predicate(|v| extractor(v) == target)
+        self.with_predicate_fallback(|v| extractor(v) == target)
     }
 
-    /// 根据提取函数查找匹配的键 -- 引用
+    /// 根据提取函数查找匹配的键 -- 引用版本
     pub fn find_by_ref<T, U, F>(&self, target: T, extractor: F) -> Option<K>
     where
         T: PartialEq<U>,
         F: Fn(&V) -> U,
     {
-        self.with_predicate(|v| target == extractor(v))
+        self.with_predicate_fallback(|v| target == extractor(v))
     }
 
-    /// 专门字符串查找
-    pub fn find_str<F>(&self, target: &str, extractor: F) -> Option<K>
+    /// 线性查找的回退实现 - 简化版本
+    fn with_predicate_fallback<F>(&self, predicate: F) -> Option<K>
+    where
+        F: Fn(&V) -> bool,
+    {
+        // 直接线性查找，无需性能监控
+        for (k, v) in self.iter() {
+            if predicate(v) {
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    /// 旧版本 with_predicate 方法
+    #[allow(dead_code)]
+    fn with_predicate<F>(&self, predicate: F) -> Option<K>
+    where
+        F: Fn(&V) -> bool,
+    {
+        self.with_predicate_fallback(predicate)
+    }
+}
+
+// === 高级优化方法 ===
+
+/// 完整索引高效操作
+impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
+    /// 完整的intern操作 - 同时维护反向映射和字符串索引
+    pub fn intern_with_string_index<F>(&mut self, val: V, string_extractor: F) -> K
     where
         F: Fn(&V) -> &str,
     {
-        self.with_predicate(|v| extractor(v) == target)
+        if let Some(&existing_key) = self.backward.get(&val) {
+            existing_key
+        } else {
+            self.insert_full(val, string_extractor)
+        }
+    }
+
+    /// 批量插入操作 - 高效构建索引
+    pub fn insert_batch<I, F>(&mut self, values: I, string_extractor: F) -> Vec<K>
+    where
+        I: IntoIterator<Item = V>,
+        F: Fn(&V) -> &str,
+    {
+        let mut keys = Vec::new();
+        for val in values {
+            keys.push(self.insert_full(val, &string_extractor));
+        }
+        keys
+    }
+
+    /// 清理索引 - 移除无效的字符串索引项
+    pub fn cleanup_string_index(&mut self) {
+        self.string_index.retain(|_str, keys| {
+            keys.retain(|&key| self.forward.contains_key(key));
+            !keys.is_empty()
+        });
+    }
+
+    /// 获取索引统计信息
+    pub fn index_stats(&self) -> (usize, usize, usize) {
+        let forward_size = self.forward.len();
+        let backward_size = self.backward.len();
+        let string_index_size = self.string_index.len();
+        (forward_size, backward_size, string_index_size)
+    }
+
+    /// 获取详细的统计信息
+    pub fn detailed_stats(&self) -> String {
+        let (forward_size, backward_size, string_index_size) = self.index_stats();
+        let (forward_mem, backward_mem, string_mem) = self.memory_usage();
+
+        format!(
+            "RefMap<{}>: entries=[{}/{}/{}], memory={}B",
+            std::any::type_name::<K>(),
+            forward_size,
+            backward_size,
+            string_index_size,
+            forward_mem + backward_mem + string_mem
+        )
+    }
+
+    /// 获取内存使用情况
+    pub fn memory_usage(&self) -> (usize, usize, usize) {
+        let forward_memory = self.forward.len() * std::mem::size_of::<V>();
+        let backward_memory =
+            self.backward.len() * (std::mem::size_of::<V>() + std::mem::size_of::<K>());
+        let string_memory = self
+            .string_index
+            .iter()
+            .map(|(k, v)| k.len() + v.len() * std::mem::size_of::<K>())
+            .sum::<usize>();
+        (forward_memory, backward_memory, string_memory)
+    }
+}
+
+// === 兼容性实现 ===
+
+/// 旧版本API的兼容性实现
+impl<K: Key + 'static, V> RefMap<K, V> {
+    /// 兼容版本的find方法
+    pub fn find_compat(&self, val: V) -> Option<K>
+    where
+        V: PartialEq,
+    {
+        self.with_predicate_fallback(|v| *v == val)
+    }
+
+    /// 兼容版本的intern方法
+    pub fn intern_compat(&mut self, val: V) -> K
+    where
+        V: PartialEq + Clone,
+    {
+        if let Some(existing_key) = self.find_compat(val.clone()) {
+            existing_key
+        } else {
+            self.insert(val)
+        }
+    }
+}
+
+// 为 &RefMap 实现 IntoIterator
+impl<'a, K: Key, V> IntoIterator for &'a RefMap<K, V> {
+    type Item = (K, &'a V);
+    type IntoIter = slotmap::basic::Iter<'a, K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.forward.iter()
+    }
+}
+
+// 为 &mut RefMap 实现 IntoIterator
+impl<'a, K: Key, V> IntoIterator for &'a mut RefMap<K, V> {
+    type Item = (K, &'a mut V);
+    type IntoIter = slotmap::basic::IterMut<'a, K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.forward.iter_mut()
     }
 }
