@@ -1,27 +1,51 @@
 //! 第一阶段 AST -> PSSA
 //!
-//! 具体设计如下:
-//! - 该阶段仅仅简单一对一翻译，不进行SSA构造
-//! - 创建基本块但不插入 BlockParam (Phi节点)
-//! - 数组转换为 ArrayAlloc/Get/Put，但不进行Memory SSA分析
-//! - 所有复杂SSA构造保留至第二阶段 PSSA → SSA
+//! 主要改进:
+//! - 使用 variables 变量-块映射 替代单一符号表
+//! - 使用 def_var/use_var 机制，正确追踪变量定义和使用
+//! - 延迟 BlockParam 插入到第二阶段，本阶段仅记录必要信息
 
 use super::ir::*;
+use super::runtime::create_runtime_functions;
 use crate::parser::ast::{self, AstContext};
 use crate::parser::ast_impl::AstVisitor;
 use crate::prelude::*;
-use std::collections::HashMap;
+use core::panic;
+use std::collections::{HashMap, HashSet};
 
+/// PSSA构建器 - 参考Cranelift的SSABuilder设计
 pub struct AstToPSSABuilder {
     /// 生成的模块
     pub module: Module,
 
-    /// 局部符号表 -- 变量名 → (Value, TypeRef)
-    /// 注意是具有作用域的符号表, 进入新函数就会清空
-    local_symtab: HashMap<String, (Value, TypeRef)>,
+    /// 变量定义映射: 变量名 -> (块 -> 值)
+    /// 核心改进：每个变量在每个块中最多一个定义
+    variables: HashMap<String, HashMap<BasicBlockRef, Value>>,
 
-    /// 全局符号表 -- 变量名 -> (Value, TypeRef)
-    global_symtab: HashMap<String, (Value, TypeRef)>,
+    /// 变量类型映射: 变量名 -> 类型
+    variable_types: HashMap<String, TypeRef>,
+
+    /// 全局变量集合
+    global_variables: HashSet<String>,
+
+    /// 块管理
+    filled_blocks: HashSet<BasicBlockRef>,
+    /// 块前驱映射: 块 -> 前驱块列表
+    block_predecessors: HashMap<BasicBlockRef, Vec<BasicBlockRef>>,
+
+    /// 未定义变量追踪: 块 -> [(变量名, 类型)]
+    /// 当use_var找不到定义时记录，供第二阶段插入BlockParam
+    undef_vars: HashMap<BasicBlockRef, Vec<(String, TypeRef)>>,
+
+    /// 占位符值映射: (块, 值) -> (变量名, 类型)
+    placeholder_values: HashMap<(BasicBlockRef, Value), (String, TypeRef)>,
+
+    /// 占位符计数器，用于生成唯一的占位符值
+    placeholder_counter: i32,
+
+    /// 占位符缓存: (块, 变量名) -> 占位符ID
+    /// 用于避免同一变量在同一块中创建多个占位符
+    placeholder_cache: HashMap<(BasicBlockRef, String), i32>,
 
     /// 当前函数
     cur_func: Option<FunctionRef>,
@@ -38,11 +62,25 @@ pub struct AstToPSSABuilder {
 
 impl AstToPSSABuilder {
     pub fn new(module_name: String) -> Self {
-        let module = Module::new(module_name);
+        let mut module = Module::new(module_name);
+
+        // 预加载SysY2022运行时库函数
+        let external_functions = create_runtime_functions(&mut module.types);
+        for func in external_functions {
+            module.functions.insert(func);
+        }
+
         Self {
             module,
-            local_symtab: HashMap::new(),
-            global_symtab: HashMap::new(),
+            variables: HashMap::new(),
+            variable_types: HashMap::new(),
+            global_variables: HashSet::new(),
+            filled_blocks: HashSet::new(),
+            block_predecessors: HashMap::new(),
+            undef_vars: HashMap::new(),
+            placeholder_values: HashMap::new(),
+            placeholder_counter: 0,
+            placeholder_cache: HashMap::new(),
             cur_func: None,
             cur_block: None,
             loop_stack: Vec::new(),
@@ -50,31 +88,164 @@ impl AstToPSSABuilder {
         }
     }
 
-    /// 核心构建
+    /// 核心构建方法
     pub fn build(mut self, ast_ctx: &AstContext, root: ast::CompUnitRef) -> Result<Module, String> {
-        // 全局声明
+        // 第一遍：收集全局声明
         self.collect_globals(ast_ctx, root);
 
-        // 访问编译单元
+        // 第二遍：访问编译单元，构建PSSA
         self.visit_comp_unit(ast_ctx, root);
 
         if !self.errors.is_empty() {
             return Err(self.errors.join("\n"));
         }
 
+        // 将收集的信息存储到Module中供第二阶段使用
+        self.finalize_module();
+
         Ok(self.module)
+    }
+
+    /// 将构建器中的信息存储到Module中
+    fn finalize_module(&mut self) {
+        // SSA构造信息已经在每个函数处理完成后通过save_function_ssa_info保存
+        // 这里可以进行一些全局的后处理或验证
+
+        // 例如：验证所有函数都有SSA构造信息
+        let errors: Vec<_> = self
+            .module
+            .functions
+            .iter()
+            .filter_map(|(_func_ref, func)| {
+                if func.ssa_construction_info.is_none() && func.blocks.len() > 0 {
+                    Some(format!(
+                        "Function '{}' missing SSA construction info",
+                        func.name
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        for error in errors {
+            self.add_error(error);
+        }
+    }
+
+    //==============================================================================
+    // 核心SSA构造
+    //==============================================================================
+
+    /// 定义变量 - 记录变量在特定块中的定义
+    fn def_var(&mut self, var: String, val: Value, block: BasicBlockRef, ty: TypeRef) {
+        log::debug!("def_var: {} = {:?} in block {}", var, val, block);
+        self.variables
+            .entry(var.clone())
+            .or_default()
+            .insert(block, val);
+        self.variable_types.insert(var, ty);
+    }
+
+    /// 使用变量 -- 查找变量在当前块的定义
+    /// 找不到，就记录为未定义变量供第二阶段处理
+    fn use_var(&mut self, var: &str, block: BasicBlockRef) -> Option<Value> {
+        // 1. 查找本地定义
+        if let Some(block_defs) = self.variables.get(var) {
+            if let Some(&val) = block_defs.get(&block) {
+                return Some(val);
+            }
+        }
+
+        // 2. 尝试沿单前驱查找 -- 避免循环
+        let mut visited = HashSet::new();
+        let mut current = block;
+
+        while visited.insert(current) {
+            if let Some(preds) = self.block_predecessors.get(&current) {
+                if preds.len() == 1 {
+                    let pred = preds[0];
+                    if let Some(block_defs) = self.variables.get(var) {
+                        if let Some(&val) = block_defs.get(&pred) {
+                            // 检查找到的定义是否是placeholder
+                            // 如果是placeholder，不应该传播，而是让其第二阶段处理
+                            if !matches!(val, Value::Placeholder(_)) {
+                                // 找到有效定义 -- 记录到当前路径上的所有块
+                                self.def_var(var.to_string(), val, block, self.variable_types[var]);
+                                return Some(val);
+                            }
+                        }
+                    }
+                    current = pred;
+                    continue;
+                }
+            }
+            break;
+        }
+
+        // 3. 未找到定义
+        if let Some(&ty) = self.variable_types.get(var) {
+            // 检查是否已经为这个(block, var)创建过占位符
+            let cache_key = (block, var.to_string());
+            if let Some(&placeholder_id) = self.placeholder_cache.get(&cache_key) {
+                // 返回已存在的占位符
+                return Some(Value::Placeholder(placeholder_id));
+            }
+
+            // 记录为未定义变量
+            self.undef_vars
+                .entry(block)
+                .or_default()
+                .push((var.to_string(), ty));
+
+            // 继续第一阶段，创建新的占位符值
+            let placeholder = self.make_placeholder_value();
+
+            // 提取占位符ID并缓存
+            if let Value::Placeholder(id) = placeholder {
+                self.placeholder_cache.insert(cache_key, id);
+            }
+
+            // 记录占位符值对应的变量名
+            self.placeholder_values
+                .insert((block, placeholder), (var.to_string(), ty));
+
+            // 注意: 不调用def_var，因为这不是真正的定义
+            return Some(placeholder);
+        }
+
+        None
+    }
+
+    /// 声明块
+    fn declare_block(&mut self, block: BasicBlockRef) {
+        self.block_predecessors.entry(block).or_default();
+    }
+
+    /// 添加块前驱
+    fn declare_block_predecessor(&mut self, block: BasicBlockRef, pred: BasicBlockRef) {
+        self.block_predecessors.entry(block).or_default().push(pred);
+    }
+
+    /// 标记块已填充
+    fn mark_block_filled(&mut self, block: BasicBlockRef) {
+        self.filled_blocks.insert(block);
+    }
+
+    /// 检查块是否已填充
+    #[allow(dead_code)]
+    fn is_block_filled(&self, block: BasicBlockRef) -> bool {
+        self.filled_blocks.contains(&block)
     }
 
     //==============================================================================
     // 辅助函数
     //==============================================================================
 
-    /// 添加错误
     fn add_error(&mut self, msg: String) {
         self.errors.push(msg);
     }
 
-    /// 获取 & 设置当前块
     fn current_function(&self) -> &Function {
         let func_ref = self.cur_func.expect("No current function");
         &self.module.functions[func_ref]
@@ -86,18 +257,36 @@ impl AstToPSSABuilder {
     }
 
     fn set_current_function(&mut self, func: FunctionRef) {
-        self.cur_func = Some(func)
+        self.cur_func = Some(func);
+        // 清理函数级状态
+        self.variables.clear();
+        self.variable_types.clear();
+        self.filled_blocks.clear();
+        self.block_predecessors.clear();
+        self.undef_vars.clear();
+        self.placeholder_values.clear();
+        self.placeholder_cache.clear();
     }
 
-    fn unset_current_function(&mut self) {
-        self.cur_func = None;
+    /// 保存当前函数的SSA构造信息
+    fn save_function_ssa_info(&mut self, func_ref: FunctionRef) {
+        let construction_info = SSAConstructionInfo {
+            undef_vars: self.undef_vars.clone(),
+            block_predecessors: self.block_predecessors.clone(),
+            variables: self.variables.clone(),
+            filled_blocks: self.filled_blocks.clone(),
+            placeholder_values: self
+                .placeholder_values
+                .iter()
+                .map(|(k, (name, ty))| (*k, (name.clone(), *ty)))
+                .collect(),
+        };
+
+        self.module.functions[func_ref].ssa_construction_info = Some(construction_info);
     }
 
-    /// 获取 & 设置当前块
-    // #[allow(dead_code)]
-    fn current_block(&self) -> &BasicBlock {
-        let block = self.cur_block.expect("No current block");
-        self.current_function().get_block(block)
+    fn set_current_block(&mut self, block: BasicBlockRef) {
+        self.cur_block = Some(block);
     }
 
     fn current_block_mut(&mut self) -> &mut BasicBlock {
@@ -105,28 +294,66 @@ impl AstToPSSABuilder {
         self.current_function_mut().get_block_mut(block)
     }
 
-    fn set_current_block(&mut self, block: BasicBlockRef) {
-        self.cur_block = Some(block);
+    /// 获取值的类型
+    #[allow(dead_code)]
+    fn value_type(&self, val: Value) -> TypeRef {
+        match val {
+            Value::Const(const_val) => match const_val {
+                ConstValue::Unit => self.module.types.unit_ty(),
+                ConstValue::Bool(_) => self.module.types.bool_ty(),
+                ConstValue::Int32(_) => self.module.types.int32_ty(),
+                ConstValue::Float32(_) => self.module.types.float32_ty(),
+            },
+            Value::Inst(inst_ref) => {
+                let func = self.current_function();
+                func.insts.type_of(inst_ref)
+            }
+            Value::FnParam(idx) => {
+                let func = self.current_function();
+                func.param_type(idx)
+            }
+            Value::BlockParam(block, idx) => {
+                let func = self.current_function();
+                let block_data = &func.blocks[block];
+                block_data.params[idx as usize]
+            }
+            Value::GlobalSymbol(global_ref) => self.module.globals[global_ref].ty,
+            Value::GlobalMem(_) => {
+                // 全局内存引用的类型需要特殊处理
+                self.module.types.unit_ty() // 临时返回unit类型
+            }
+            Value::ArrayMem(_) => {
+                // 数组内存引用的类型需要特殊处理
+                self.module.types.unit_ty() // 临时返回unit类型
+            }
+            placeholder @ Value::Placeholder(_) => {
+                // 占位符值的类型是根据记录的变量类型来确定
+                if let Some((_, ty)) = self
+                    .placeholder_values
+                    .get(&(self.cur_block.unwrap(), placeholder))
+                {
+                    *ty
+                } else {
+                    panic!("Placeholder value not found in placeholder_values");
+                }
+            }
+        }
     }
 
-    fn unset_current_block(&mut self) {
-        self.cur_block = None;
-    }
-
-    /// 新的内存版本 -- 占位使用
+    /// 新的内存版本占位
     fn mem_placeholder(&mut self) -> ArrayMemRef {
         let mem = ArrayMem {
-            version: 0,                             // 占位使用
-            base_type: self.module.types.unit_ty(), // 占位
+            version: 0,
+            base_type: self.module.types.unit_ty(),
             dims: ArrayDims::new(vec![]),
             total_size: 0,
             access_pattern: AccessPattern::Unknown,
             location: MemoryLocation::Unknown,
+            is_const: false, // 占位符默认非常量
         };
         self.current_function_mut().array_mems.insert(mem)
     }
 
-    /// 查找函数
     fn find_function(&self, name: &str) -> Option<FunctionRef> {
         self.module
             .functions
@@ -137,7 +364,6 @@ impl AstToPSSABuilder {
     // 类型系统
     //==============================================================================
 
-    /// 转换基本类型
     fn convert_base_type(&mut self, base_ty: ast::BaseType) -> TypeRef {
         match base_ty {
             ast::BaseType::Int => self.module.types.int32_ty(),
@@ -146,121 +372,514 @@ impl AstToPSSABuilder {
         }
     }
 
-    /// 转换完整类型
     fn convert_type(&mut self, ty: &ast::Type) -> TypeRef {
         if ty.dimensions.is_empty() {
             self.convert_base_type(ty.base)
         } else {
-            // 多维数组平铺为单层 ArrayPtr
-            // 例如 int[2][3] 应该是 ArrayPtr { elem: int32, dims: [Some(2), Some(3)] }
             let elem_ty = self.convert_base_type(ty.base);
             let dims = ty.dimensions.iter().map(|d| d.map(|v| v as u32)).collect();
             self.module.types.arptr_ty(elem_ty, dims)
         }
     }
 
-    /// 计算二元运算结果类型
     fn binary_result_type(&self, op: Op, lhs_ty: TypeRef, _rhs_ty: TypeRef) -> TypeRef {
         match op {
             Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::And | Op::Or => {
                 self.module.types.bool_ty()
             }
-            _ => lhs_ty, // 算术运算保持操作数类型
+            _ => lhs_ty,
         }
     }
 
     //==============================================================================
-    // 值系统 / 常量
+    // 指令创建
     //==============================================================================
 
-    /// 创建默认值
+    fn create_push_inst(&mut self, inst: Instruction, ty: TypeRef, span: Option<Span>) -> Value {
+        let block = self.cur_block.expect("No current block");
+        let func = self.current_function_mut();
+        let inst_ref = func.insts.create_inst(inst, ty, span);
+        func.blocks[block].push_inst(inst_ref);
+        Value::Inst(inst_ref)
+    }
+
+    fn create_block(&mut self) -> BasicBlockRef {
+        let block = self.current_function_mut().create_block();
+        self.declare_block(block);
+        block
+    }
+
+    fn create_binary(&mut self, op: Op, lhs: Value, rhs: Value, ty: TypeRef) -> Value {
+        let inst = Instruction::Binary { op, lhs, rhs };
+        self.create_push_inst(inst, ty, None)
+    }
+
+    fn create_jump(&mut self, target: BasicBlockRef, args: Vec<Value>) {
+        let cur_block = self.cur_block.unwrap();
+        self.current_block_mut()
+            .set_terminator(Terminator::Jump { target, args });
+        self.declare_block_predecessor(target, cur_block);
+        self.mark_block_filled(cur_block);
+    }
+
+    fn create_branch(
+        &mut self,
+        cond: Value,
+        then_target: BasicBlockRef,
+        then_args: Vec<Value>,
+        else_target: BasicBlockRef,
+        else_args: Vec<Value>,
+    ) {
+        let cur_block = self.cur_block.unwrap();
+        self.current_block_mut().set_terminator(Terminator::Branch {
+            cond,
+            then_target,
+            then_args,
+            else_target,
+            else_args,
+        });
+        self.declare_block_predecessor(then_target, cur_block);
+        self.declare_block_predecessor(else_target, cur_block);
+        self.mark_block_filled(cur_block);
+    }
+
+    fn create_return(&mut self, value: Option<Value>) {
+        let cur_block = self.cur_block.unwrap();
+        self.current_block_mut()
+            .set_terminator(Terminator::Return { value });
+        self.mark_block_filled(cur_block);
+    }
+
+    /// 获取数组元素类型
+    fn get_array_elem_type(&self, array_ty: TypeRef) -> TypeRef {
+        match &self.module.types.types[array_ty] {
+            TypeData::ArrayPtr { elem, .. } => *elem,
+            _ => panic!("Expected array type"),
+        }
+    }
+
+    /// 解析数组初始化 -- 将其展平为一维值列表
+    fn parse_array_init(
+        &mut self,
+        ctx: &AstContext,
+        init_expr: ast::ExprRef,
+        array_ty: &ast::Type,
+    ) -> ArrayInit {
+        // 计算数组总大小
+        let dims: Vec<usize> = array_ty
+            .dimensions
+            .iter()
+            .filter_map(|d| d.map(|v| v as usize))
+            .collect();
+
+        if dims.is_empty() {
+            return ArrayInit::Zero;
+        }
+
+        let total_size: usize = dims.iter().product();
+        if total_size == 0 {
+            return ArrayInit::Zero;
+        }
+
+        // 收集初始化值
+        let mut values = Vec::new();
+        if let Some(expr_data) = ctx.get_expr(init_expr) {
+            match &expr_data.kind {
+                ast::ExprKind::InitList(items) => {
+                    if items.is_empty() {
+                        // 空初始化列表 {} -> 全部零初始化
+                        return ArrayInit::Zero;
+                    }
+                    // 处理多维数组初始化
+                    self.parse_array_init_list(ctx, items, &dims, 0, &mut values);
+                }
+                _ => {
+                    // 单个值初始化整个数组 -- 不应该发生
+                    if let Some((val, _)) = self.convert_expr(ctx, init_expr) {
+                        values.push(val);
+                    }
+                }
+            }
+        }
+
+        // 填充剩余的元素为零
+        let _elem_ty = self.convert_base_type(array_ty.base);
+        while values.len() < total_size {
+            values.push(Value::int32_val(0));
+        }
+
+        // 截断多余的元素
+        values.truncate(total_size);
+
+        ArrayInit::List(values)
+    }
+
+    /// 解析多维数组初始化列表
+    fn parse_array_init_list(
+        &mut self,
+        ctx: &AstContext,
+        items: &[ast::ExprRef],
+        dims: &[usize],
+        dim_idx: usize,
+        values: &mut Vec<Value>,
+    ) {
+        if dim_idx >= dims.len() {
+            return;
+        }
+
+        // 计算当前维度的元素大小 -- 剩余维度的乘积
+        let elem_size: usize = if dim_idx + 1 < dims.len() {
+            dims[dim_idx + 1..].iter().product()
+        } else {
+            1
+        };
+
+        for &item in items {
+            if let Some(expr_data) = ctx.get_expr(item) {
+                match &expr_data.kind {
+                    ast::ExprKind::InitList(sub_items) => {
+                        if dim_idx + 1 < dims.len() {
+                            // 嵌套初始化列表，递归处理下一维度
+                            let old_len = values.len();
+                            self.parse_array_init_list(ctx, sub_items, dims, dim_idx + 1, values);
+                            // 填充当前子数组剩余元素
+                            let expected_len = old_len + elem_size;
+                            while values.len() < expected_len {
+                                values.push(Value::int32_val(0));
+                            }
+                        } else {
+                            // 最内层仍然是初始化列表，展开处理
+                            for &sub_item in sub_items {
+                                if let Some((val, _)) = self.convert_expr(ctx, sub_item) {
+                                    values.push(val);
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        // 非初始化列表，作为单个元素处理
+                        if let Some((val, _)) = self.convert_expr(ctx, item) {
+                            values.push(val);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 解析全局数组初始化，转换为GlobalInit列表
+    fn parse_array_init_to_global(
+        &mut self,
+        ctx: &AstContext,
+        init_expr: ast::ExprRef,
+        array_ty: &ast::Type,
+    ) -> Vec<GlobalInit> {
+        // 计算数组总大小
+        let dims: Vec<usize> = array_ty
+            .dimensions
+            .iter()
+            .filter_map(|d| d.map(|v| v as usize))
+            .collect();
+
+        if dims.is_empty() {
+            return vec![];
+        }
+
+        let total_size: usize = dims.iter().product();
+        if total_size == 0 {
+            return vec![];
+        }
+
+        // 收集初始化值
+        let mut values = Vec::new();
+        if let Some(expr_data) = ctx.get_expr(init_expr) {
+            match &expr_data.kind {
+                ast::ExprKind::InitList(items) => {
+                    if items.is_empty() {
+                        // 空初始化列表 {} -> 全部零初始化
+                        return vec![GlobalInit::Zero; total_size];
+                    }
+                    // 处理多维数组初始化
+                    self.parse_global_array_init_list(ctx, items, &dims, 0, &mut values);
+                }
+                _ => {
+                    // 单个值初始化整个数组 --> 不应该发生
+                    if let Some((val, _)) = self.convert_expr(ctx, init_expr) {
+                        match val {
+                            Value::Const(const_val) => values.push(GlobalInit::Const(const_val)),
+                            _ => values.push(GlobalInit::Zero),
+                        }
+                    }
+                }
+            }
+        }
+
+        // 填充剩余的元素为零
+        while values.len() < total_size {
+            values.push(GlobalInit::Zero);
+        }
+
+        // 截断多余的元素
+        values.truncate(total_size);
+
+        values
+    }
+
+    /// 解析全局多维数组初始化列表
+    fn parse_global_array_init_list(
+        &mut self,
+        ctx: &AstContext,
+        items: &[ast::ExprRef],
+        dims: &[usize],
+        dim_idx: usize,
+        values: &mut Vec<GlobalInit>,
+    ) {
+        if dim_idx >= dims.len() {
+            return;
+        }
+
+        // 计算当前维度的元素大小 -- 剩余维度的乘积
+        let elem_size: usize = if dim_idx + 1 < dims.len() {
+            dims[dim_idx + 1..].iter().product()
+        } else {
+            1
+        };
+
+        for &item in items {
+            if let Some(expr_data) = ctx.get_expr(item) {
+                match &expr_data.kind {
+                    ast::ExprKind::InitList(sub_items) => {
+                        if dim_idx + 1 < dims.len() {
+                            // 嵌套初始化列表，递归处理下一维度
+                            let old_len = values.len();
+                            self.parse_global_array_init_list(
+                                ctx,
+                                sub_items,
+                                dims,
+                                dim_idx + 1,
+                                values,
+                            );
+                            // 填充当前子数组剩余元素
+                            let expected_len = old_len + elem_size;
+                            while values.len() < expected_len {
+                                values.push(GlobalInit::Zero);
+                            }
+                        } else {
+                            // 最内层仍然是初始化列表，展开处理
+                            for &sub_item in sub_items {
+                                if let Some(const_val) = self.eval_const_expr(ctx, sub_item) {
+                                    values.push(GlobalInit::Const(const_val))
+                                } else {
+                                    values.push(GlobalInit::Zero)
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        // 非初始化列表，作为单个元素处理
+                        if let Some(const_val) = self.eval_const_expr(ctx, item) {
+                            values.push(GlobalInit::Const(const_val))
+                        } else {
+                            values.push(GlobalInit::Zero)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 直接常量求值表达式 --- 用于常量初始化
+    fn eval_const_expr(&self, ctx: &AstContext, expr: ast::ExprRef) -> Option<ConstValue> {
+        if let Some(expr_data) = ctx.get_expr(expr) {
+            match &expr_data.kind {
+                ast::ExprKind::Int(val) => Some(ConstValue::Int32(*val)),
+                ast::ExprKind::Float(val) => Some(ConstValue::Float32(*val)),
+                ast::ExprKind::Ident(name) => {
+                    // 查找全局常量
+                    if let Some(global_ref) =
+                        self.module.globals.find_str(name, |g| g.name.as_str())
+                    {
+                        let global = &self.module.globals[global_ref];
+                        if global.is_const {
+                            match &global.init {
+                                GlobalInit::Const(const_val) => Some(const_val.clone()),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+                ast::ExprKind::Unary { op, expr } => {
+                    self.eval_const_expr(ctx, *expr)
+                        .and_then(|val| match (op, val) {
+                            (ast::UnaryOp::Minus, ConstValue::Int32(v)) => {
+                                Some(ConstValue::Int32(-v))
+                            }
+                            (ast::UnaryOp::Minus, ConstValue::Float32(v)) => {
+                                Some(ConstValue::Float32(-v))
+                            }
+                            (ast::UnaryOp::Not, ConstValue::Int32(v)) => {
+                                Some(ConstValue::Int32(if v == 0 { 1 } else { 0 }))
+                            }
+                            _ => None,
+                        })
+                }
+                ast::ExprKind::Binary { lhs, op, rhs } => {
+                    let lhs_val = self.eval_const_expr(ctx, *lhs)?;
+                    let rhs_val = self.eval_const_expr(ctx, *rhs)?;
+                    match (lhs_val, rhs_val) {
+                        (ConstValue::Int32(l), ConstValue::Int32(r)) => match op {
+                            ast::BinOp::Add => Some(ConstValue::Int32(l + r)),
+                            ast::BinOp::Sub => Some(ConstValue::Int32(l - r)),
+                            ast::BinOp::Mul => Some(ConstValue::Int32(l * r)),
+                            ast::BinOp::Div => {
+                                if r != 0 {
+                                    Some(ConstValue::Int32(l / r))
+                                } else {
+                                    None
+                                }
+                            }
+                            ast::BinOp::Mod => {
+                                if r != 0 {
+                                    Some(ConstValue::Int32(l % r))
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        },
+                        (ConstValue::Float32(l), ConstValue::Float32(r)) => match op {
+                            ast::BinOp::Add => Some(ConstValue::Float32(l + r)),
+                            ast::BinOp::Sub => Some(ConstValue::Float32(l - r)),
+                            ast::BinOp::Mul => Some(ConstValue::Float32(l * r)),
+                            ast::BinOp::Div => {
+                                if r != 0.0 {
+                                    Some(ConstValue::Float32(l / r))
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        },
+                        // Mixed integer and float operations - promote to float
+                        (ConstValue::Int32(l), ConstValue::Float32(r)) => match op {
+                            ast::BinOp::Add => Some(ConstValue::Float32(l as f32 + r)),
+                            ast::BinOp::Sub => Some(ConstValue::Float32(l as f32 - r)),
+                            ast::BinOp::Mul => Some(ConstValue::Float32(l as f32 * r)),
+                            ast::BinOp::Div => {
+                                if r != 0.0 {
+                                    Some(ConstValue::Float32(l as f32 / r))
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        },
+                        (ConstValue::Float32(l), ConstValue::Int32(r)) => match op {
+                            ast::BinOp::Add => Some(ConstValue::Float32(l + r as f32)),
+                            ast::BinOp::Sub => Some(ConstValue::Float32(l - r as f32)),
+                            ast::BinOp::Mul => Some(ConstValue::Float32(l * r as f32)),
+                            ast::BinOp::Div => {
+                                if r != 0 {
+                                    Some(ConstValue::Float32(l / r as f32))
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    /// 创建默认值 - 零值
     fn make_default_value(&mut self, ty: TypeRef) -> Value {
         match self.module.types.get_ty(ty) {
             TypeData::Unit => Value::unit_val(),
             TypeData::Bool => Value::bool_val(false),
             TypeData::Int32 => Value::int32_val(0),
             TypeData::Float32 => Value::float32_val(0.0),
-            TypeData::ArrayPtr { .. } => {
-                panic!("Cannot create default value for array type")
+            TypeData::ArrayPtr { elem, dims } => {
+                panic!(
+                    "Cannot create default value for array type: {:?}: {:?}",
+                    elem, dims
+                );
             }
         }
     }
 
-    /// 检查表达式是否为简单常量 -- 在 RISC-V 层面有性能收益
-    fn is_simple_constant(&self, ctx: &AstContext, expr: ast::ExprRef) -> bool {
-        if let Some(ast_expr) = ctx.get_expr(expr) {
-            match &ast_expr.kind {
-                // 字面量常量
-                ast::ExprKind::Int(_) | ast::ExprKind::Float(_) => true,
+    /// 创建占位符
+    fn make_placeholder_value(&mut self) -> Value {
+        let cur_cnt = self.placeholder_counter;
+        self.placeholder_counter += 1;
+        Value::Placeholder(cur_cnt)
+    }
 
-                // 常量标识符（已在符号表中的标量常量）
-                ast::ExprKind::Ident(name) => {
-                    if let Some((val, _)) = self.local_symtab.get(name) {
-                        matches!(val, Value::Const(_))
-                    } else {
-                        false
-                    }
-                }
+    //==============================================================================
+    // 符号表管理
+    //==============================================================================
 
-                // 简单的常量表达式（如 1+2）
-                ast::ExprKind::Binary { lhs, op: _, rhs } => {
-                    self.is_simple_constant(ctx, *lhs) && self.is_simple_constant(ctx, *rhs)
-                }
+    /// 查找变量
+    fn lookup_var(&mut self, name: &str) -> Option<(Value, TypeRef, bool)> {
+        let cur_block = self.cur_block.unwrap();
 
-                ast::ExprKind::Unary { op: _, expr } => self.is_simple_constant(ctx, *expr),
-
-                // 其他都是复杂表达式
-                _ => false,
+        // 先尝试查找局部变量 -- 使用 use_var 会处理前驱查找
+        if let Some(val) = self.use_var(name, cur_block) {
+            if let Some(&ty) = self.variable_types.get(name) {
+                return Some((val, ty, false));
             }
-        } else {
-            false
         }
+
+        // 查找全局变量
+        if self.global_variables.contains(name) {
+            if let Some(global_ref) = self.module.globals.find_str(name, |g| g.name.as_str()) {
+                let global = &self.module.globals[global_ref];
+                let ty = global.ty;
+                let global_val = Value::GlobalSymbol(global_ref);
+
+                // 对于全局变量，生成GlobalGet指令
+                let mem_ref = self.mem_placeholder();
+                let mem_val = Value::GlobalMem(mem_ref);
+                let result = self.create_push_inst(
+                    Instruction::GlobalGet {
+                        mem: mem_val,
+                        global: global_val,
+                    },
+                    ty,
+                    None,
+                );
+                return Some((result, ty, true));
+            } else {
+                log::error!(
+                    "Global variable '{}' is in global_variables but not in module.globals!",
+                    name
+                );
+            }
+        }
+
+        self.add_error(format!("Undefined variable: {}", name));
+        None
+    }
+
+    /// 定义变量
+    fn define_var(&mut self, name: String, val: Value, ty: TypeRef) {
+        let cur_block = self.cur_block.unwrap();
+        self.def_var(name, val, cur_block, ty);
     }
 
     //==============================================================================
-    // 符号信息
+    // 全局声明收集
     //==============================================================================
 
-    /// 获得符号信息
-    fn symtab_get(&mut self, name: &String) -> Option<(Value, TypeRef)> {
-        if let Some(&(value, ty)) = self.local_symtab.get(name) {
-            // 局部作用域符号表
-            Some((value, ty))
-        } else if let Some(&(value, ty)) = self.global_symtab.get(name) {
-            // 全局作用域符号表
-            Some((value, ty))
-        } else {
-            self.add_error(format!("Undefined variable: {}", name));
-            None
-        }
-    }
-
-    /// 带有判断是否是全局符号
-    fn symtab_check_global(&mut self, name: &String) -> Option<(Value, TypeRef, bool)> {
-        if let Some(&(value, ty)) = self.local_symtab.get(name) {
-            // 局部作用域符号表
-            Some((value, ty, false))
-        } else if let Some(&(value, ty)) = self.global_symtab.get(name) {
-            // 全局作用域符号表
-            Some((value, ty, true))
-        } else {
-            self.add_error(format!("Undefined variable: {}", name));
-            None
-        }
-    }
-
-    /// 插入符号到正确的符号表：根据 cur_func 判断是否在函数内
-    fn symtab_insert(&mut self, name: String, value: Value, ty: TypeRef) {
-        if self.cur_func.is_some() {
-            // 在函数内，插入到局部符号表
-            self.local_symtab.insert(name, (value, ty));
-        } else {
-            // 在全局作用域，插入到全局符号表
-            self.global_symtab.insert(name, (value, ty));
-        }
-    }
-
-    /// 收集全局符号 -- 第一遍扫描
     fn collect_globals(&mut self, ast_ctx: &AstContext, root: ast::CompUnitRef) {
         if let Some(comp_unit) = ast_ctx.get_comp_unit(root) {
             for decl_ref in &comp_unit.items {
@@ -269,11 +888,16 @@ impl AstToPSSABuilder {
                         ast::DeclKind::Function(func_decl) => {
                             self.declare_function(func_decl);
                         }
-                        ast::DeclKind::Const(_const_decl) => {
-                            // 全局常量将在第二遍处理
+                        ast::DeclKind::Const(const_decl) => {
+                            for item in &const_decl.items {
+                                // 所有全局常量都需要注册，包括数组
+                                self.global_variables.insert(item.name.clone());
+                            }
                         }
-                        ast::DeclKind::Var(_var_decl) => {
-                            // 全局变量将在第二遍处理
+                        ast::DeclKind::Var(var_decl) => {
+                            for item in &var_decl.items {
+                                self.global_variables.insert(item.name.clone());
+                            }
                         }
                     }
                 }
@@ -281,7 +905,6 @@ impl AstToPSSABuilder {
         }
     }
 
-    /// 声明函数 -- 第一遍扫描
     fn declare_function(&mut self, func_decl: &ast::FuncDecl) {
         let ret_ty = self.convert_base_type(func_decl.return_type);
         let mut param_types = Vec::new();
@@ -305,358 +928,154 @@ impl AstToPSSABuilder {
     }
 
     //==============================================================================
-    // 数组处理辅助函数
+    // 表达式转换
     //==============================================================================
 
-    /// 计算数组的总元素个数
-    fn calculate_array_size(&self, array_ty: TypeRef) -> usize {
-        match self.module.types.get_ty(array_ty) {
-            TypeData::ArrayPtr { dims, .. } => dims
-                .iter()
-                .fold(1, |acc, dim| acc * dim.unwrap_or(1) as usize),
-            _ => 1,
-        }
-    }
-
-    /// 获取数组的元素类型
-    fn get_array_elem_type(&self, array_ty: TypeRef) -> TypeRef {
-        match self.module.types.get_ty(array_ty) {
-            TypeData::ArrayPtr { elem, .. } => *elem,
-            _ => array_ty,
-        }
-    }
-
-    /// 收集数组访问的所有索引
-    /// 返回: (最内层数组表达式, 索引列表)
-    fn collect_array_indices(
-        &self,
-        ctx: &AstContext,
-        array_expr: ast::ExprRef,
-        index_expr: ast::ExprRef,
-    ) -> Option<(ast::ExprRef, Vec<ast::ExprRef>)> {
-        // 检查 array_expr 是否也是一个 Index 表达式
-        if let Some(expr) = ctx.get_expr(array_expr) {
-            if let ast::ExprKind::Index {
-                array: inner_array,
-                index: inner_index,
-            } = &expr.kind
-            {
-                // 递归收集内层索引
-                let (base, mut indices) =
-                    self.collect_array_indices(ctx, *inner_array, *inner_index)?;
-                // 添加当前索引
-                indices.push(index_expr);
-                return Some((base, indices));
-            }
-        }
-
-        // 这是最内层的数组，返回它和当前索引
-        Some((array_expr, vec![index_expr]))
-    }
-
-    /// 按照数组结构处理初始化列表
-    fn process_init_list_with_structure(
+    fn convert_expr(
         &mut self,
         ctx: &AstContext,
-        exprs: &[ast::ExprRef],
-        dims: &[Option<u32>],
-        linear_pos: &mut usize,
-        const_values: &mut Vec<(usize, Value)>,
-        complex_exprs: &mut Vec<(usize, ast::ExprRef)>,
-    ) {
-        if dims.is_empty() {
-            return;
-        }
+        expr_ref: ast::ExprRef,
+    ) -> Option<(Value, TypeRef)> {
+        let expr = ctx.get_expr(expr_ref)?;
 
-        // 计算子数组的大小
-        let sub_size = if dims.len() > 1 {
-            dims[1..]
-                .iter()
-                .fold(1, |acc, d| acc * d.unwrap_or(1) as usize)
-        } else {
-            1
-        };
+        match &expr.kind {
+            ast::ExprKind::Int(val) => {
+                let const_val = ConstValue::Int32(*val);
+                let ty = self.module.types.int32_ty();
+                Some((Value::Const(const_val), ty))
+            }
 
-        let mut i = 0;
-        while i < exprs.len() {
-            if let Some(ast_expr) = ctx.get_expr(exprs[i]) {
-                match &ast_expr.kind {
-                    ast::ExprKind::InitList(_) => {
-                        // 子初始化列表，处理一个完整的子数组
-                        // 调整到下一个子数组的边界
-                        let current_subarray = *linear_pos / sub_size;
-                        let start_pos = current_subarray * sub_size;
-                        *linear_pos = start_pos;
+            ast::ExprKind::Float(val) => {
+                let const_val = ConstValue::Float32(*val);
+                let ty = self.module.types.float32_ty();
+                Some((Value::Const(const_val), ty))
+            }
 
-                        self.analyze_init_list_recursive(
-                            ctx,
-                            exprs[i],
-                            &dims[1..],
-                            linear_pos,
-                            const_values,
-                            complex_exprs,
-                        );
+            ast::ExprKind::Ident(name) => self.lookup_var(name).map(|(val, ty, _)| (val, ty)),
 
-                        // 移动到下一个子数组
-                        *linear_pos = (current_subarray + 1) * sub_size;
-                        i += 1;
+            ast::ExprKind::Binary { lhs, op, rhs } => {
+                let (lhs_val, lhs_ty) = self.convert_expr(ctx, *lhs)?;
+                let (rhs_val, rhs_ty) = self.convert_expr(ctx, *rhs)?;
+
+                let binary_op = self.convert_binary_op(*op, lhs_ty);
+                let result_ty = self.binary_result_type(binary_op, lhs_ty, rhs_ty);
+
+                let result = self.create_binary(binary_op, lhs_val, rhs_val, result_ty);
+                Some((result, result_ty))
+            }
+
+            ast::ExprKind::Unary { op, expr } => {
+                let ret @ (val, ty) = self.convert_expr(ctx, *expr)?;
+                let is_float = self.module.types.is_float32(ty);
+                match op {
+                    ast::UnaryOp::Plus => Some(ret),
+                    ast::UnaryOp::Minus if is_float => {
+                        let zero = Value::float32_val(0.0);
+                        let result = self.create_binary(Op::FSub, zero, val, ty);
+                        Some((result, ty))
+                    }
+                    ast::UnaryOp::Minus => {
+                        let zero = Value::int32_val(0);
+                        let result = self.create_binary(Op::ISub, zero, val, ty);
+                        Some((result, ty))
+                    }
+                    ast::UnaryOp::Not => {
+                        let false_val = Value::bool_val(false);
+                        let bool_ty = self.module.types.bool_ty();
+                        let result = self.create_binary(Op::Eq, val, false_val, bool_ty);
+                        Some((result, bool_ty))
+                    }
+                }
+            }
+
+            ast::ExprKind::Call { func, args } => {
+                // 查找函数 -- 所有外部函数已在初始化时预加载
+                let func_ref = if let Some(func_ref) = self.find_function(func) {
+                    func_ref
+                } else {
+                    self.add_error(format!("Unknown function: {}", func));
+                    return None;
+                };
+
+                let result_ty = self.module.functions[func_ref].signature.ret;
+
+                // 转换参数
+                let mut arg_vals = Vec::new();
+                for arg in args {
+                    let (val, _) = self.convert_expr(ctx, *arg)?;
+                    arg_vals.push(val);
+                }
+
+                // 创建函数调用指令
+                let inst = Instruction::Call {
+                    func: func_ref,
+                    args: arg_vals,
+                };
+                let result = self.create_push_inst(inst, result_ty, None);
+                Some((result, result_ty))
+            }
+
+            ast::ExprKind::Index { array, index } => {
+                // 递归收集所有索引
+                let (base_array, indices) = self.collect_array_indices(ctx, *array, *index)?;
+                let (array_val, array_ty) = self.convert_expr(ctx, base_array)?;
+
+                match self.module.types.get_ty(array_ty) {
+                    TypeData::ArrayPtr { elem, dims } => {
+                        if indices.len() > dims.len() {
+                            self.add_error(format!(
+                                "Too many indices: array has {} dimensions but {} indices provided",
+                                dims.len(),
+                                indices.len()
+                            ));
+                            return None;
+                        }
+
+                        let elem_ty = if indices.len() == dims.len() {
+                            // 完全访问，返回元素类型
+                            *elem
+                        } else {
+                            // 部分访问，返回子数组指针类型 -- 注意也是展平的
+                            let remaining_dims = dims[indices.len()..].to_vec();
+                            self.module.types.arptr_ty(*elem, remaining_dims)
+                        };
+
+                        let mut index_values = Vec::new();
+                        for idx_expr in indices {
+                            let (idx_val, _) = self.convert_expr(ctx, idx_expr)?;
+                            index_values.push(idx_val);
+                        }
+
+                        let mem_ref = self.mem_placeholder();
+                        let mem = Value::ArrayMem(mem_ref);
+                        let inst = Instruction::ArrayGet {
+                            mem,
+                            ptr: array_val,
+                            indices: index_values,
+                        };
+                        let result = self.create_push_inst(inst, elem_ty, None);
+                        Some((result, elem_ty))
                     }
                     _ => {
-                        // 标量元素，继续填充当前子数组
-                        if self.is_simple_constant(ctx, exprs[i]) {
-                            if let Some((val, _)) = self.convert_expr(ctx, exprs[i]) {
-                                const_values.push((*linear_pos, val));
-                            }
-                        } else {
-                            complex_exprs.push((*linear_pos, exprs[i]));
-                        }
-
-                        *linear_pos += 1;
-                        i += 1;
+                        self.add_error(format!("Invalid array access"));
+                        None
                     }
                 }
-            } else {
-                i += 1;
             }
-        }
-    }
 
-    /// 将线性索引转换为多维数组索引
-    fn linearize_array_index(&mut self, linear_index: usize, dims: &[Option<u32>]) -> Vec<Value> {
-        let mut indices = Vec::new();
-        let mut remaining = linear_index;
-
-        for i in 0..dims.len() {
-            let dim_size = dims[i].unwrap_or(1) as usize;
-            if i == dims.len() - 1 {
-                // 最后一个维度
-                indices.push(Value::int32_val(remaining as i32));
-            } else {
-                // 计算后续维度的总大小
-                let stride: usize = dims[i + 1..]
-                    .iter()
-                    .map(|d| d.unwrap_or(1) as usize)
-                    .product();
-                let index = remaining / stride;
-                indices.push(Value::int32_val(index as i32));
-                remaining %= stride;
-            }
-        }
-
-        indices
-    }
-
-    /// 分析初始化列表，区分常量和复杂表达式
-    /// 返回：(常量值列表, 复杂表达式列表)
-    fn analyze_init_list(
-        &mut self,
-        ctx: &AstContext,
-        expr: ast::ExprRef,
-        array_ty: TypeRef,
-    ) -> (Vec<(usize, Value)>, Vec<(usize, ast::ExprRef)>) {
-        let mut const_values = Vec::new();
-        let mut complex_exprs = Vec::new();
-
-        // 获取数组维度信息
-        let dims = match self.module.types.get_ty(array_ty) {
-            TypeData::ArrayPtr { dims, .. } => dims.clone(),
-            _ => vec![None],
-        };
-
-        let mut linear_pos = 0;
-        self.analyze_init_list_recursive(
-            ctx,
-            expr,
-            &dims,
-            &mut linear_pos,
-            &mut const_values,
-            &mut complex_exprs,
-        );
-
-        (const_values, complex_exprs)
-    }
-
-    /// 递归分析初始化列表
-    /// 正确处理 C 语言的初始化列表语义
-    fn analyze_init_list_recursive(
-        &mut self,
-        ctx: &AstContext,
-        expr: ast::ExprRef,
-        dims: &[Option<u32>],
-        linear_pos: &mut usize,
-        const_values: &mut Vec<(usize, Value)>,
-        complex_exprs: &mut Vec<(usize, ast::ExprRef)>,
-    ) {
-        if let Some(ast_expr) = ctx.get_expr(expr) {
-            match &ast_expr.kind {
-                ast::ExprKind::InitList(exprs) => {
-                    // 初始化列表需要按照数组的结构进行处理
-                    self.process_init_list_with_structure(
-                        ctx,
-                        exprs,
-                        dims,
-                        linear_pos,
-                        const_values,
-                        complex_exprs,
-                    );
-                }
-                _ => {
-                    // 单个标量元素
-                    if self.is_simple_constant(ctx, expr) {
-                        if let Some((val, _)) = self.convert_expr(ctx, expr) {
-                            const_values.push((*linear_pos, val));
-                        }
-                    } else {
-                        // 复杂表达式，需要后续赋值
-                        complex_exprs.push((*linear_pos, expr));
-                    }
-
-                    // 移动到下一个位置
-                    *linear_pos += 1;
+            ast::ExprKind::InitList(exprs) => {
+                if let Some(first_expr) = exprs.first() {
+                    self.convert_expr(ctx, *first_expr)
+                } else {
+                    let int32_ty = self.module.types.int32_ty();
+                    Some((Value::int32_val(0), int32_ty))
                 }
             }
+
+            ast::ExprKind::Paren(inner) => self.convert_expr(ctx, *inner),
         }
     }
 
-    //==============================================================================
-    // 节点创建
-    //==============================================================================
-
-    /// 创建 & 推送指令
-    pub fn create_push_inst(
-        &mut self,
-        inst: Instruction,
-        ty: TypeRef,
-        span: Option<Span>,
-    ) -> Value {
-        let block = self.cur_block.expect("No current block");
-        let func = self.current_function_mut();
-        let inst_ref = func.insts.create_inst(inst, ty, span);
-        func.blocks[block].push_inst(inst_ref);
-        Value::Inst(inst_ref)
-    }
-
-    /// 创建新基本块
-    fn create_block(&mut self) -> BasicBlockRef {
-        self.current_function_mut().create_block()
-    }
-
-    /// 创建二元运算
-    fn create_binary(&mut self, op: Op, lhs: Value, rhs: Value, ty: TypeRef) -> Value {
-        let inst = Instruction::Binary { op, lhs, rhs };
-        self.create_push_inst(inst, ty, None)
-    }
-
-    /// 创建全局符号
-    fn create_global(
-        &mut self,
-        name: String,
-        ty: TypeRef,
-        init: GlobalInit,
-        is_const: bool,
-    ) -> Value {
-        let global = Global {
-            name,
-            ty,
-            init,
-            is_const,
-            span: None,
-        };
-        Value::GlobalSymbol(self.module.globals.insert(global))
-    }
-
-    /// 创建全局变量读取指令
-    fn create_global_get(&mut self, mem: Value, global: Value, ty: TypeRef) -> Value {
-        let inst = Instruction::GlobalGet { mem, global };
-        self.create_push_inst(inst, ty, None)
-    }
-
-    /// 创建全局变量写入指令
-    fn create_global_set(&mut self, mem: Value, global: Value, value: Value) -> Value {
-        let inst = Instruction::GlobalSet { mem, global, value };
-        let unit_ty = self.module.types.unit_ty();
-        self.create_push_inst(inst, unit_ty, None)
-    }
-
-    /// 创建数组分配
-    fn create_array_alloc(
-        &mut self,
-        mem: Value,
-        desc: ArrayDesc,
-        init: ArrayInit,
-        ty: TypeRef,
-    ) -> Value {
-        let inst = Instruction::ArrayAlloc { mem, desc, init };
-        self.create_push_inst(inst, ty, None)
-    }
-
-    /// 创建数组读取
-    fn create_array_get(
-        &mut self,
-        mem: Value,
-        ptr: Value,
-        indices: Vec<Value>,
-        elem_ty: TypeRef,
-    ) -> Value {
-        let inst = Instruction::ArrayGet { mem, ptr, indices };
-        self.create_push_inst(inst, elem_ty, None)
-    }
-
-    /// 创建数组更新
-    fn create_array_put(
-        &mut self,
-        mem: Value,
-        ptr: Value,
-        indices: Vec<Value>,
-        value: Value,
-        result_ty: TypeRef,
-    ) -> Value {
-        let inst = Instruction::ArrayPut {
-            mem,
-            ptr,
-            indices,
-            value,
-        };
-        self.create_push_inst(inst, result_ty, None)
-    }
-
-    /// 创建跳转
-    fn create_jump(&mut self, target: BasicBlockRef, args: Vec<Value>) {
-        self.current_block_mut()
-            .set_terminator(Terminator::Jump { target, args });
-    }
-
-    /// 创建条件分支
-    fn create_branch(
-        &mut self,
-        cond: Value,
-        then_target: BasicBlockRef,
-        then_args: Vec<Value>,
-        else_target: BasicBlockRef,
-        else_args: Vec<Value>,
-    ) {
-        self.current_block_mut().set_terminator(Terminator::Branch {
-            cond,
-            then_target,
-            then_args,
-            else_target,
-            else_args,
-        });
-    }
-
-    /// 创建返回
-    fn create_return(&mut self, value: Option<Value>) {
-        self.current_block_mut()
-            .set_terminator(Terminator::Return { value });
-    }
-}
-
-//==============================================================================
-// 节点转换
-//==============================================================================
-
-impl AstToPSSABuilder {
-    /// 转换二元运算符
     fn convert_binary_op(&self, op: ast::BinOp, lhs_ty: TypeRef) -> Op {
         let is_float = self.module.types.is_float32(lhs_ty);
 
@@ -681,434 +1100,34 @@ impl AstToPSSABuilder {
         }
     }
 
-    /// 转换表达式
-    fn convert_expr(
-        &mut self,
-        ast_ctx: &AstContext,
-        expr_ref: ast::ExprRef,
-    ) -> Option<(Value, TypeRef)> {
-        let expr = ast_ctx.get_expr(expr_ref)?;
-
-        match &expr.kind {
-            ast::ExprKind::Int(val) => {
-                let const_val = ConstValue::Int32(*val);
-                let ty = self.module.types.int32_ty();
-                Some((Value::Const(const_val), ty))
-            }
-
-            ast::ExprKind::Float(val) => {
-                let const_val = ConstValue::Float32(*val);
-                let ty = self.module.types.float32_ty();
-                Some((Value::Const(const_val), ty))
-            }
-
-            ast::ExprKind::Ident(name) => {
-                match self.symtab_check_global(name) {
-                    Some((value, ty, is_global)) if is_global => {
-                        // 全局变量：生成 GlobalGet 指令
-                        let mem_ref = self.mem_placeholder();
-                        let mem_val = Value::GlobalMem(mem_ref);
-                        let result = self.create_global_get(mem_val, value, ty);
-                        Some((result, ty))
-                    }
-                    Some((value, ty, _)) => {
-                        // 局部变量：直接返回值
-                        Some((value, ty))
-                    }
-                    None => None, // 已经添加过错误
-                }
-            }
-
-            ast::ExprKind::Binary { lhs, op, rhs } => {
-                let (lhs_val, lhs_ty) = self.convert_expr(ast_ctx, *lhs)?;
-                let (rhs_val, rhs_ty) = self.convert_expr(ast_ctx, *rhs)?;
-
-                let binary_op = self.convert_binary_op(*op, lhs_ty);
-                let result_ty = self.binary_result_type(binary_op, lhs_ty, rhs_ty);
-
-                let result = self.create_binary(binary_op, lhs_val, rhs_val, result_ty);
-                Some((result, result_ty))
-            }
-
-            ast::ExprKind::Unary { op, expr } => {
-                let ret @ (val, ty) = self.convert_expr(ast_ctx, *expr)?;
-                let is_float = self.module.types.is_float32(ty);
-                match op {
-                    ast::UnaryOp::Plus => {
-                        // UnaryOp::Plus 不做任何操作
-                        Some(ret)
-                    }
-                    ast::UnaryOp::Minus if is_float => {
-                        // UnaryOp::FNeg
-                        let zero = Value::float32_val(0.0);
-                        let result = self.create_binary(Op::FSub, zero, val, ty);
-                        Some((result, ty))
-                    }
-                    ast::UnaryOp::Minus => {
-                        //UnaryOp::INeg
-                        let zero = Value::int32_val(0);
-                        let result = self.create_binary(Op::ISub, zero, val, ty);
-                        Some((result, ty))
-                    }
-                    ast::UnaryOp::Not => {
-                        let false_val = Value::bool_val(false);
-                        let bool_ty = self.module.types.bool_ty();
-                        let result = self.create_binary(Op::Eq, val, false_val, bool_ty);
-                        Some((result, bool_ty))
-                    }
-                }
-            }
-
-            ast::ExprKind::Call { func, args } => {
-                // 查找函数
-                let func_ref = self.find_function(func)?;
-                let result_ty = self.module.functions[func_ref].signature.ret;
-
-                // 转换参数
-                let mut arg_vals = Vec::new();
-                for arg in args {
-                    let (val, _) = self.convert_expr(ast_ctx, *arg)?;
-                    arg_vals.push(val);
-                }
-
-                // 创建调用指令
-                let inst = Instruction::Call {
-                    func: func_ref,
-                    args: arg_vals,
-                };
-                let result = self.create_push_inst(inst, result_ty, None);
-                Some((result, result_ty))
-            }
-
-            ast::ExprKind::Index { array, index } => {
-                // 处理数组访问
-                // 对于多维数组 a[i][j]，AST 结构是 Index{Index{a, i}, j}
-                // 需要收集所有索引并一次性传递给 array.get
-
-                // 递归收集所有索引和最内层的数组
-                let (base_array, indices) = self.collect_array_indices(ast_ctx, *array, *index)?;
-
-                // 获取数组的值和类型
-                let (array_val, array_ty) = self.convert_expr(ast_ctx, base_array)?;
-
-                // 检查数组类型
-                match self.module.types.get_ty(array_ty) {
-                    TypeData::ArrayPtr { elem, dims } => {
-                        // 检查索引数量是否匹配
-                        if indices.len() > dims.len() {
-                            self.add_error(format!(
-                                "Too many indices: array has {} dimensions but {} indices provided",
-                                dims.len(),
-                                indices.len()
-                            ));
-                            return None;
-                        }
-
-                        // 计算结果类型
-                        let elem_ty = if indices.len() == dims.len() {
-                            // 完全索引，返回元素类型
-                            *elem
-                        } else {
-                            // 部分索引，返回子数组
-                            panic!("Partial array access not supported yet");
-                            // let remaining_dims = dims[indices.len()..].to_vec();
-                            // self.module.types.arptr_ty(*elem, remaining_dims)
-                        };
-
-                        // 转换所有索引
-                        let mut index_values = Vec::new();
-                        for idx_expr in indices {
-                            let (idx_val, _) = self.convert_expr(ast_ctx, idx_expr)?;
-                            index_values.push(idx_val);
-                        }
-
-                        // 创建数组访问指令
-                        let mem_ref = self.mem_placeholder();
-                        let mem = Value::ArrayMem(mem_ref);
-                        let result = self.create_array_get(mem, array_val, index_values, elem_ty);
-                        Some((result, elem_ty))
-                    }
-                    _ => {
-                        self.add_error(format!(
-                            "Invalid array access: expected array type, got {:?}",
-                            array_ty
-                        ));
-                        None
-                    }
-                }
-            }
-
-            ast::ExprKind::InitList(exprs) => {
-                // 初始化列表只在数组初始化时使用，这里不应该出现
-                // 但为了完整性，我们还是处理一下
-                // 返回第一个元素的值和类型（如果有的话）
-                if let Some(first_expr) = exprs.first() {
-                    self.convert_expr(ast_ctx, *first_expr)
-                } else {
-                    // 空的初始化列表，返回默认值
-                    let int32_ty = self.module.types.int32_ty();
-                    Some((Value::int32_val(0), int32_ty))
-                }
-            }
-
-            ast::ExprKind::Paren(inner) => self.convert_expr(ast_ctx, *inner),
-        }
-    }
-
-    /// 转换函数定义
-    fn convert_function(&mut self, ctx: &AstContext, func_decl: &ast::FuncDecl) {
-        // 查找已声明的函数
-        let func_ref = self
-            .find_function(&func_decl.name)
-            .expect("Function not declared");
-        self.set_current_function(func_ref);
-
-        // 清空符号表 -- 新作用域
-        self.local_symtab.clear();
-
-        // 设置入口块
-        let entry = self.current_function().entry;
-        self.set_current_block(entry);
-
-        // 添加参数到符号表
-        for (idx, param) in func_decl.params.iter().enumerate() {
-            let param_val = Value::FnParam(idx as u32);
-            let param_ty = self.convert_type(&param.ty);
-            self.symtab_insert(param.name.clone(), param_val, param_ty);
-        }
-
-        // 转换函数体
-        if let Some(body) = func_decl.body {
-            self.visit_stmt(ctx, body);
-        }
-
-        // 确保有终结指令
-        let cur_block = self.cur_block.unwrap();
-        let need_return = {
-            let func = self.current_function();
-            matches!(func.blocks[cur_block].terminator, Terminator::Unreachable)
-        };
-
-        if need_return {
-            let ret_ty = self.current_function().signature.ret;
-            let ret_val = if ret_ty == self.module.types.unit_ty() {
-                None
-            } else {
-                Some(self.make_default_value(ret_ty))
-            };
-            self.current_function_mut().blocks[cur_block]
-                .set_terminator(Terminator::Return { value: ret_val });
-        }
-
-        self.unset_current_function();
-        self.unset_current_block();
-    }
-
-    /// 转换常量声明
-    fn convert_const_decl(&mut self, ctx: &AstContext, const_decl: &ast::ConstDecl) {
-        for item in &const_decl.items {
-            let ty = self.convert_type(&item.ty);
-
-            if item.ty.dimensions.is_empty() {
-                // 标量常量
-                if let Some((val, _)) = self.convert_expr(ctx, item.init) {
-                    self.symtab_insert(item.name.clone(), val, ty);
-                }
-            } else {
-                // 常量数组 -- 像普通数组一样处理, 而不是
-                let mem_ref = self.mem_placeholder();
-                let mem = Value::ArrayMem(mem_ref);
-
-                let desc = ArrayDesc {
-                    elem: self.convert_base_type(item.ty.base),
-                    dims: item
-                        .ty
-                        .dimensions
-                        .iter()
-                        .map(|d| d.map(|v| v as u32))
-                        .collect(),
-                    is_param: false,
-                };
-
-                let (init, complex_exprs) = self.convert_array_init(ctx, item.init, ty);
-
-                let array_val = self.create_array_alloc(mem, desc.clone(), init, ty);
-                self.symtab_insert(item.name.clone(), array_val, ty);
-
-                // 处理复杂表达式，生成赋值指令
-                for (index, expr) in complex_exprs {
-                    if let Some((val, _)) = self.convert_expr(ctx, expr) {
-                        let indices = self.linearize_array_index(index, &desc.dims);
-                        let mem_ref = self.mem_placeholder();
-                        let mem = Value::ArrayMem(mem_ref);
-                        let new_array = self.create_array_put(mem, array_val, indices, val, ty);
-                        self.symtab_insert(item.name.clone(), new_array, ty);
-                    }
-                }
-            }
-        }
-    }
-
-    /// 将初始化表达式转换为数组初始化
-    /// 返回：(ArrayInit, 需要后续赋值的复杂表达式列表)
-    fn convert_array_init(
-        &mut self,
+    /// 处理数组访问
+    /// 对于多维数组 a[i][j]，AST 结构是 Index{Index{a, i}, j}
+    /// 需要收集所有索引并一次性传递为 (a, [i, j])
+    fn collect_array_indices(
+        &self,
         ctx: &AstContext,
-        init_expr: ast::ExprRef,
-        array_ty: TypeRef,
-    ) -> (ArrayInit, Vec<(usize, ast::ExprRef)>) {
-        // 计算数组的总元素个数
-        let total_size = self.calculate_array_size(array_ty);
-        let elem_ty = self.get_array_elem_type(array_ty);
-
-        // 分析初始化列表，区分常量和复杂表达式
-        let (const_values, complex_exprs) = self.analyze_init_list(ctx, init_expr, array_ty);
-
-        // 创建初始化值数组
-        let mut init_values = vec![self.make_default_value(elem_ty); total_size];
-
-        // 填入常量值
-        for (index, value) in const_values {
-            if index < total_size {
-                init_values[index] = value;
+        array_expr: ast::ExprRef,
+        index_expr: ast::ExprRef,
+    ) -> Option<(ast::ExprRef, Vec<ast::ExprRef>)> {
+        if let Some(expr) = ctx.get_expr(array_expr) {
+            if let ast::ExprKind::Index {
+                array: inner_array,
+                index: inner_index,
+            } = &expr.kind
+            {
+                let (base, mut indices) =
+                    self.collect_array_indices(ctx, *inner_array, *inner_index)?;
+                indices.push(index_expr);
+                return Some((base, indices));
             }
         }
-
-        // 检查是否全部为零值
-        let all_zero = init_values.iter().all(|v| {
-            matches!(v, Value::Const(const_val) if {
-                const_val.is_zero()
-            })
-        });
-
-        let array_init = if all_zero {
-            ArrayInit::Zero
-        } else {
-            ArrayInit::List(init_values)
-        };
-
-        (array_init, complex_exprs)
+        Some((array_expr, vec![index_expr]))
     }
 
-    /// 转换变量声明
-    fn convert_var_decl(&mut self, ctx: &AstContext, var_decl: &ast::VarDecl) {
-        for item in &var_decl.items {
-            let ty = self.convert_type(&item.ty);
+    //==============================================================================
+    // 语句转换
+    //==============================================================================
 
-            if item.ty.dimensions.is_empty() {
-                // 标量变量
-                if self.cur_func.is_none() {
-                    // 全局标量变量：创建全局符号
-                    let init = if let Some(init_expr) = item.init {
-                        if let Some((init_val, _)) = self.convert_expr(ctx, init_expr) {
-                            if let Value::Const(const_val) = init_val {
-                                GlobalInit::Const(const_val)
-                            } else {
-                                GlobalInit::Zero
-                            }
-                        } else {
-                            GlobalInit::Zero
-                        }
-                    } else {
-                        GlobalInit::Zero
-                    };
-
-                    let global_ref = self.create_global(item.name.clone(), ty, init, false);
-                    self.symtab_insert(item.name.clone(), global_ref, ty);
-                } else {
-                    // 局部标量变量：保持原有逻辑（虚拟寄存器）
-                    let val = if let Some(init_expr) = item.init {
-                        self.convert_expr(ctx, init_expr)
-                            .map(|(v, _)| v)
-                            .unwrap_or_else(|| self.make_default_value(ty))
-                    } else {
-                        self.make_default_value(ty)
-                    };
-                    self.symtab_insert(item.name.clone(), val, ty);
-                }
-            } else {
-                // 数组变量
-                let mem_ref = self.mem_placeholder();
-                let mem = Value::ArrayMem(mem_ref);
-
-                let desc = ArrayDesc {
-                    elem: self.convert_base_type(item.ty.base),
-                    dims: item
-                        .ty
-                        .dimensions
-                        .iter()
-                        .map(|d| d.map(|v| v as u32))
-                        .collect(),
-                    is_param: false,
-                };
-
-                let (init, complex_exprs) = if let Some(init_expr) = item.init {
-                    self.convert_array_init(ctx, init_expr, ty)
-                } else {
-                    (ArrayInit::Undef, Vec::new())
-                };
-
-                let array_val = self.create_array_alloc(mem, desc.clone(), init, ty);
-                self.symtab_insert(item.name.clone(), array_val, ty);
-
-                // 处理复杂表达式，生成赋值指令
-                for (index, expr) in complex_exprs {
-                    if let Some((val, _)) = self.convert_expr(ctx, expr) {
-                        let indices = self.linearize_array_index(index, &desc.dims);
-                        let mem_ref = self.mem_placeholder();
-                        let mem_val = Value::ArrayMem(mem_ref);
-                        let new_array = self.create_array_put(mem_val, array_val, indices, val, ty);
-                        self.symtab_insert(item.name.clone(), new_array, ty);
-                    }
-                }
-            }
-        }
-    }
-
-    /// 转换赋值语句
-    fn convert_assign(&mut self, ctx: &AstContext, lval: ast::ExprRef, rval: ast::ExprRef) {
-        let lval_expr = ctx.get_expr(lval).unwrap();
-        let (rval_val, _) = self.convert_expr(ctx, rval).unwrap();
-
-        match &lval_expr.kind {
-            ast::ExprKind::Ident(name) => {
-                match self.symtab_check_global(name) {
-                    Some((global, ty, is_global)) if is_global => {
-                        // 全局变量：生成 GlobalGet 指令
-                        let mem_ref = self.mem_placeholder();
-                        let mem_val = Value::GlobalMem(mem_ref);
-                        self.create_global_set(mem_val, global, rval_val);
-                    }
-                    Some((_, ty, _)) => {
-                        // 局部变量：直接更新符号表
-                        self.symtab_insert(name.clone(), rval_val, ty);
-                    }
-                    _ => {}
-                }
-            }
-            ast::ExprKind::Index { array, index } => {
-                // 数组元素赋值
-                let (array_val, array_ty) = self.convert_expr(ctx, *array).unwrap();
-                let (index_val, _) = self.convert_expr(ctx, *index).unwrap();
-
-                let mem_ref = self.mem_placeholder();
-                let mem_val = Value::ArrayMem(mem_ref);
-
-                let new_array =
-                    self.create_array_put(mem_val, array_val, vec![index_val], rval_val, array_ty);
-
-                // 更新符号表中的数组引用
-                if let ast::ExprKind::Ident(name) = &ctx.get_expr(*array).unwrap().kind {
-                    self.symtab_insert(name.clone(), new_array, array_ty);
-                }
-            }
-            _ => {
-                self.add_error("Invalid lvalue".to_string());
-            }
-        }
-    }
-
-    /// 转换if语句
     fn convert_if(
         &mut self,
         ctx: &AstContext,
@@ -1116,13 +1135,15 @@ impl AstToPSSABuilder {
         then_stmt: ast::StmtRef,
         else_stmt: Option<ast::StmtRef>,
     ) {
+        // 当前块是cond_block
+
         let (cond_val, _) = self.convert_expr(ctx, cond).unwrap();
 
         let then_block = self.create_block();
         let else_block = self.create_block();
         let merge_block = self.create_block();
 
-        // 条件分支
+        // 条件分支 -- 前驱关系已经自动声明
         self.create_branch(cond_val, then_block, vec![], else_block, vec![]);
 
         // then分支
@@ -1145,8 +1166,9 @@ impl AstToPSSABuilder {
         self.set_current_block(merge_block);
     }
 
-    /// 转换while循环
     fn convert_while(&mut self, ctx: &AstContext, cond: ast::ExprRef, body: ast::StmtRef) {
+        // 当前块是pred
+
         let cond_block = self.create_block();
         let body_block = self.create_block();
         let exit_block = self.create_block();
@@ -1163,7 +1185,9 @@ impl AstToPSSABuilder {
         self.loop_stack.push((cond_block, exit_block));
         self.set_current_block(body_block);
         self.visit_stmt(ctx, body);
-        if !self.block_has_terminator(body_block) {
+        // 检查当前块（可能已经不是原始的body_block了，比如if语句的merge_block）
+        let current_block = self.cur_block.unwrap();
+        if !self.block_has_terminator(current_block) {
             self.create_jump(cond_block, vec![]);
         }
         self.loop_stack.pop();
@@ -1172,8 +1196,342 @@ impl AstToPSSABuilder {
         self.set_current_block(exit_block);
     }
 
-    /// 检查基本块是否有终结指令
-    fn block_has_terminator(&mut self, block: BasicBlockRef) -> bool {
+    fn convert_assign(&mut self, ctx: &AstContext, lval: ast::ExprRef, rval: ast::ExprRef) {
+        let lval_expr = ctx.get_expr(lval).unwrap();
+        let (rval_val, _) = match self.convert_expr(ctx, rval) {
+            Some(result) => result,
+            None => {
+                self.add_error(format!("Failed to convert assignment value"));
+                return;
+            }
+        };
+
+        match &lval_expr.kind {
+            ast::ExprKind::Ident(name) => {
+                if let Some((_, ty, is_global)) = self.lookup_var(name) {
+                    if is_global {
+                        // 全局变量赋值
+                        let global_ref = self
+                            .module
+                            .globals
+                            .find_str(name, |g| g.name.as_str())
+                            .unwrap();
+                        let global_val = Value::GlobalSymbol(global_ref);
+                        let mem_ref = self.mem_placeholder();
+                        let mem_val = Value::GlobalMem(mem_ref);
+                        self.create_push_inst(
+                            Instruction::GlobalSet {
+                                mem: mem_val,
+                                global: global_val,
+                                value: rval_val,
+                            },
+                            self.module.types.unit_ty(),
+                            None,
+                        );
+                    } else {
+                        // 局部变量赋值：检查右值是否为占位符
+                        let final_val = match rval_val {
+                            Value::Placeholder(_) => {
+                                // 右值是占位符，为左值生成新的占位符
+                                let cur_block = self.cur_block.unwrap();
+                                let cache_key = (cur_block, name.clone());
+
+                                // 检查是否已有缓存的占位符
+                                if let Some(&existing_id) = self.placeholder_cache.get(&cache_key) {
+                                    Value::Placeholder(existing_id)
+                                } else {
+                                    // 创建新的占位符
+                                    let new_placeholder = self.make_placeholder_value();
+                                    if let Value::Placeholder(id) = new_placeholder {
+                                        self.placeholder_cache.insert(cache_key, id);
+                                        self.placeholder_values.insert(
+                                            (cur_block, new_placeholder),
+                                            (name.clone(), ty),
+                                        );
+                                    }
+                                    new_placeholder
+                                }
+                            }
+                            _ => rval_val, // 非占位符值，直接使用
+                        };
+
+                        // 更新符号表
+                        self.define_var(name.clone(), final_val, ty);
+                    }
+                }
+            }
+            ast::ExprKind::Index { array, index } => {
+                // 数组元素赋值 - 递归收集所有索引与 convert_expr 一致
+                let (base_array, indices) =
+                    self.collect_array_indices(ctx, *array, *index).unwrap();
+                // log::debug!("Array base: {}", ctx.format_expr(base_array, 4));
+                // log::debug!(
+                //     "Array indices: {}",
+                //     indices
+                //         .iter()
+                //         .map(|idx| ctx.format_expr(*idx, 4))
+                //         .collect::<Vec<_>>()
+                //         .join(", ")
+                // );
+                let (array_val, array_ty) = self.convert_expr(ctx, base_array).unwrap();
+
+                // 转换所有索引
+                let mut index_values = Vec::new();
+                for idx in indices {
+                    let (idx_val, _) = self.convert_expr(ctx, idx).unwrap();
+                    index_values.push(idx_val);
+                }
+
+                let mem_ref = self.mem_placeholder();
+                let mem_val = Value::ArrayMem(mem_ref);
+
+                let new_array = self.create_push_inst(
+                    Instruction::ArrayPut {
+                        mem: mem_val,
+                        ptr: array_val,
+                        indices: index_values,
+                        value: rval_val,
+                    },
+                    array_ty,
+                    None,
+                );
+
+                // 更新符号表中的数组引用
+                if let ast::ExprKind::Ident(name) = &ctx.get_expr(base_array).unwrap().kind {
+                    self.define_var(name.clone(), new_array, array_ty);
+                } else {
+                    panic!("Expected array base to be an identifier");
+                }
+            }
+            _ => {
+                self.add_error("Invalid lvalue".to_string());
+            }
+        }
+    }
+
+    fn convert_var_decl(&mut self, ctx: &AstContext, var_decl: &ast::VarDecl) {
+        log::debug!("convert_var_decl called, cur_func: {:?}", self.cur_func);
+        for item in &var_decl.items {
+            log::debug!(
+                "Processing var decl item: {}, dimensions: {:?}",
+                item.name,
+                item.ty.dimensions
+            );
+            let ty = self.convert_type(&item.ty);
+
+            if item.ty.dimensions.is_empty() {
+                // 标量变量
+                if self.cur_func.is_none() {
+                    // 全局标量变量
+                    let init: GlobalInit = if let Some(init_expr) = item.init {
+                        if let Some(const_val) = self.eval_const_expr(ctx, init_expr) {
+                            GlobalInit::Const(const_val)
+                        } else {
+                            GlobalInit::Zero
+                        }
+                    } else {
+                        GlobalInit::Zero
+                    };
+
+                    let global = Global {
+                        name: item.name.clone(),
+                        ty,
+                        init,
+                        is_const: false,
+                        span: None,
+                    };
+                    self.module.globals.insert(global);
+                } else {
+                    // 局部标量变量
+                    let val = if let Some(init_expr) = item.init {
+                        self.convert_expr(ctx, init_expr)
+                            .map(|(v, _)| v)
+                            .unwrap_or_else(|| self.make_default_value(ty))
+                    } else {
+                        // 未初始化的局部变量 -- 使用默认值0
+                        self.make_default_value(ty)
+                    };
+                    // 定义变量
+                    self.define_var(item.name.clone(), val, ty);
+                }
+            } else {
+                // 数组变量处理
+                if self.cur_func.is_none() {
+                    // 全局数组
+                    let init = if let Some(init_expr) = item.init {
+                        // 解析全局数组初始化列表
+                        let init_values = self.parse_array_init_to_global(ctx, init_expr, &item.ty);
+                        GlobalInit::Array(init_values)
+                    } else {
+                        GlobalInit::Zero // 没有初始化时使用零初始化
+                    };
+
+                    let global = Global {
+                        name: item.name.clone(),
+                        ty,
+                        init,
+                        is_const: false,
+                        span: None,
+                    };
+                    log::debug!("Creating global array: {}, type: {:?}", item.name, ty);
+                    self.module.globals.insert(global);
+                } else {
+                    // 局部数组
+                    let mem_ref = self.mem_placeholder();
+                    let mem = Value::ArrayMem(mem_ref);
+
+                    let desc = ArrayDesc {
+                        elem: self.convert_base_type(item.ty.base),
+                        dims: item
+                            .ty
+                            .dimensions
+                            .iter()
+                            .map(|d| d.map(|v| v as u32))
+                            .collect(),
+                        is_param: false,
+                        is_const: false, // 普通数组变量
+                    };
+
+                    // 解析数组初始化
+                    let init = if let Some(init_expr) = item.init {
+                        self.parse_array_init(ctx, init_expr, &item.ty)
+                    } else {
+                        ArrayInit::Undef // 没有初始化表达式时使用未定义
+                    };
+
+                    let array_val = self.create_push_inst(
+                        Instruction::ArrayAlloc { mem, desc, init },
+                        ty,
+                        None,
+                    );
+                    // 定义变量
+                    self.define_var(item.name.clone(), array_val, ty);
+                }
+            }
+        }
+    }
+
+    fn convert_const_decl(&mut self, ctx: &AstContext, const_decl: &ast::ConstDecl) {
+        for item in &const_decl.items {
+            let ty = self.convert_type(&item.ty);
+
+            if item.ty.dimensions.is_empty() {
+                // 标量常量
+                if self.cur_func.is_none() {
+                    // 全局常量 - 直接常量求值
+                    if let Some(const_val) = self.eval_const_expr(ctx, item.init) {
+                        let global = Global {
+                            name: item.name.clone(),
+                            ty,
+                            init: GlobalInit::Const(const_val),
+                            is_const: true,
+                            span: None,
+                        };
+                        self.module.globals.insert(global);
+                    }
+                } else {
+                    // TODO: 局部常量 - 直接常量求值 ?
+                    if let Some((val, _)) = self.convert_expr(ctx, item.init) {
+                        self.define_var(item.name.clone(), val, ty);
+                    }
+                    // if let Some(const_val) = self.eval_const_expr(ctx, item.init) {
+                    //     let val = Value::Const(const_val);
+                    //     self.define_var(item.name.clone(), val, ty);
+                    // } else {
+                    //     self.add_error(format!(
+                    //         "Invalid constant initialization for {}",
+                    //         item.name
+                    //     ));
+                    // }
+                }
+            } else {
+                // 数组常量 - 当作普通数组处理
+                if self.cur_func.is_some() {
+                    // 局部数组常量
+                    let elem_ty = self.get_array_elem_type(ty);
+                    let desc = ArrayDesc {
+                        elem: elem_ty,
+                        dims: item
+                            .ty
+                            .dimensions
+                            .iter()
+                            .map(|d| d.map(|v| v as u32))
+                            .collect(),
+                        is_param: false,
+                        is_const: true, // const flag
+                    };
+
+                    // 解析数组初始化 -- 常量数组必须有初始化
+                    let init = self.parse_array_init(ctx, item.init, &item.ty);
+
+                    let mem = Value::ArrayMem(self.mem_placeholder());
+                    let array_val = self.create_push_inst(
+                        Instruction::ArrayAlloc { mem, desc, init },
+                        ty,
+                        None,
+                    );
+                    self.define_var(item.name.clone(), array_val, ty);
+                } else {
+                    // 全局常量数组
+                    // 解析初始化列表 -- 常量数组必须有初始化
+                    let init_values = self.parse_array_init_to_global(ctx, item.init, &item.ty);
+                    let global = Global {
+                        name: item.name.clone(),
+                        ty,
+                        init: GlobalInit::Array(init_values),
+                        is_const: true,
+                        span: None,
+                    };
+                    self.module.globals.insert(global);
+                }
+            }
+        }
+    }
+
+    fn convert_function(&mut self, ctx: &AstContext, func_decl: &ast::FuncDecl) {
+        let func_ref = self
+            .find_function(&func_decl.name)
+            .expect("Function not declared");
+        self.set_current_function(func_ref);
+
+        // 设置入口块
+        let entry = self.current_function().entry;
+        self.declare_block(entry); // 声明入口块
+        self.set_current_block(entry);
+
+        // 添加参数到符号表
+        for (idx, param) in func_decl.params.iter().enumerate() {
+            let param_val = Value::FnParam(idx as u32);
+            let param_ty = self.convert_type(&param.ty);
+            self.define_var(param.name.clone(), param_val, param_ty);
+        }
+
+        // 转换函数体
+        if let Some(body) = func_decl.body {
+            self.visit_stmt(ctx, body);
+        }
+
+        // 确保有终结指令
+        let cur_block = self.cur_block.unwrap();
+        if !self.block_has_terminator(cur_block) {
+            let ret_ty = self.current_function().signature.ret;
+            let ret_val = if ret_ty == self.module.types.unit_ty() {
+                None
+            } else {
+                // 函数返回值只有基本类型 Void/Int/Float
+                Some(self.make_default_value(ret_ty))
+            };
+            self.create_return(ret_val);
+        }
+
+        // 函数处理后保存SSA构造信息
+        self.save_function_ssa_info(func_ref);
+
+        // 重置当前函数为None，确保后续的全局声明被正确处理 -- 易错
+        self.cur_func = None;
+    }
+
+    fn block_has_terminator(&self, block: BasicBlockRef) -> bool {
         let func = self.current_function();
         !matches!(func.blocks[block].terminator, Terminator::Unreachable)
     }
@@ -1183,8 +1541,6 @@ impl AstToPSSABuilder {
 // AST Visitor 实现
 //==============================================================================
 
-// 这不是标准的Visitor, 绕过了 walk_* 方法，直接在 visit_* 中进行了遍历
-// 是由于需要在遍历过程中维护复杂的状态的权衡设计
 impl AstVisitor for AstToPSSABuilder {
     fn visit_comp_unit(&mut self, ctx: &AstContext, comp_unit_ref: ast::CompUnitRef) {
         self.walk_comp_unit(ctx, comp_unit_ref);
@@ -1222,6 +1578,7 @@ impl AstVisitor for AstToPSSABuilder {
                 }
 
                 ast::StmtKind::Block(block) => {
+                    // 变量遮蔽已在AST完全重命名, 词法Block作用域不会被考虑
                     for stmt in &block.stmts {
                         self.visit_stmt(ctx, *stmt);
                     }
@@ -1256,7 +1613,11 @@ impl AstVisitor for AstToPSSABuilder {
                 }
 
                 ast::StmtKind::Return(expr_opt) => {
-                    let value = expr_opt.and_then(|e| self.convert_expr(ctx, e).map(|(v, _)| v));
+                    let value = if let Some(expr) = expr_opt {
+                        self.convert_expr(ctx, *expr).map(|(v, _)| v)
+                    } else {
+                        None
+                    };
                     self.create_return(value);
                 }
 
@@ -1268,7 +1629,7 @@ impl AstVisitor for AstToPSSABuilder {
     }
 }
 
-/// 转换AST到PSSA
+/// AST => PSSA 入口函数
 pub fn ast_to_pssa(
     ast_ctx: &AstContext,
     module_name: String,

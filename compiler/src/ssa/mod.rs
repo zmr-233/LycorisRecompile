@@ -3,12 +3,17 @@ pub mod ir;
 pub mod ir_fmt;
 pub mod ir_impl;
 pub mod pssa_to_ssa;
+pub mod runtime;
+pub mod ssa_analysis;
+pub mod ssa_optimize;
 
 // #[cfg(test)]
 // mod ir_test;
 
 use self::ast_to_pssa::ast_to_pssa;
 use self::ir::Module;
+use self::pssa_to_ssa::pssa_to_ssa;
+use self::ssa_optimize::DeadCodeEliminator;
 // use self::ir_fmt::ModulePrinter;
 use crate::prelude::*;
 
@@ -34,28 +39,37 @@ impl CompilerPass for SSAPass {
             .ast_root
             .ok_or_else(|| CompilerError::MissingInput("No AST root available".to_string()))?;
 
-        // 获取模块名称
-        let module_name = ctx
-            .settings
-            .target
-            .as_ref()
-            .and_then(|p| p.file_name())
+        // 获取模块名称 -- 从源文件名获取
+        let module_name = std::path::Path::new(&ctx.settings.sources)
+            .file_stem()
             .and_then(|os| os.to_str())
-            .unwrap_or("<UNKNOWN>")
+            .unwrap_or("main")
             .to_string();
 
-        // 第一阶段：AST → PSSA
+        // 第一阶段 AST → PSSA
         log::info!("Converting AST to PSSA...");
-        let pssa_module = ast_to_pssa(ast_ctx, module_name, ast_root).map_err(|e| {
+        let mut pssa_module = ast_to_pssa(ast_ctx, module_name, ast_root).map_err(|e| {
             CompilerError::Internal(format!("AST to PSSA conversion failed: {}", e))
         })?;
 
-        // TODO: 第二阶段：PSSA → SSA（完整SSA构造）
-        // 目前直接使用PSSA作为结果
-        log::info!("PSSA conversion completed");
+        // 注意: 在PSSA上必须执行死代码消除，否则会有无法消除的 @placeholder
+        log::info!("Eliminating dead code in PSSA...");
+        if DeadCodeEliminator::eliminate_module(&mut pssa_module)
+            .map_err(|e| CompilerError::Internal(format!("Dead code elimination failed: {}", e)))?
+        {
+            log::info!("Dead code elimination removed unreachable blocks");
+        }
+
+        // 第二阶段 PSSA → SSA
+        log::info!("Converting PSSA to full SSA...");
+        let ssa_module = pssa_to_ssa(pssa_module).map_err(|e| {
+            CompilerError::Internal(format!("PSSA to SSA conversion failed: {}", e))
+        })?;
+
+        log::info!("SSA conversion completed");
 
         // 保存结果
-        self.module = Some(pssa_module);
+        self.module = Some(ssa_module);
         ctx.cur_stage = CompilerStage::SSA;
 
         Ok(())
@@ -66,14 +80,13 @@ impl CompilerPass for SSAPass {
     }
 
     fn write_output(&self, ctx: &CompilerContext, writer: &mut dyn std::io::Write) -> CEResult<()> {
-        // if let Some(module) = &self.module {
-        //     let printer = ModulePrinter::new(module);
-        //     write!(writer, "{}", printer)?;
-        // } else {
-        //     return Err(CompilerError::Internal(
-        //         "No SSA module to output".to_string(),
-        //     ));
-        // }
+        if let Some(module) = &self.module {
+            write!(writer, "{}", module)?;
+        } else {
+            return Err(CompilerError::Internal(
+                "No SSA module to output".to_string(),
+            ));
+        }
         Ok(())
     }
 }

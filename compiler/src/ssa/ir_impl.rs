@@ -251,12 +251,6 @@ impl InstPool {
     }
 }
 
-impl Default for InstMetadata {
-    fn default() -> Self {
-        Self {}
-    }
-}
-
 impl Instruction {
     /// 获取指令使用的值
     pub fn uses(&self) -> Vec<&Value> {
@@ -332,7 +326,7 @@ impl BasicBlock {
 }
 
 impl Function {
-    pub fn new(name: String, signature: FunctionSignature, type_pool: &TypePool) -> Self {
+    pub fn new(name: String, signature: FunctionSignature, _type_pool: &TypePool) -> Self {
         let mut blocks = RefMap::with_key();
         let entry = blocks.insert(BasicBlock::new());
 
@@ -344,6 +338,23 @@ impl Function {
             array_mems: RefMap::with_key(),
             entry,
             span: None,
+            ssa_construction_info: None,
+            is_external: false,
+        }
+    }
+
+    /// 创建外部函数（没有函数体）
+    pub fn new_external(name: String, signature: FunctionSignature) -> Self {
+        Self {
+            name,
+            signature,
+            blocks: RefMap::with_key(),
+            insts: InstPool::default(),
+            array_mems: RefMap::with_key(),
+            entry: BasicBlockRef::default(), // 没有入口块
+            span: None,
+            ssa_construction_info: None,
+            is_external: true,
         }
     }
 
@@ -371,6 +382,57 @@ impl Function {
     pub fn param_type(&self, idx: u32) -> TypeRef {
         self.signature.params[idx as usize]
     }
+
+    /// 判断是否为外部函数
+    pub fn is_external(&self) -> bool {
+        self.is_external
+    }
+
+    /// 删除基本块及其所有指令
+    /// 返回是否成功删除
+    pub fn remove_block(&mut self, block_ref: BasicBlockRef) -> bool {
+        if let Some(block) = self.blocks.remove(block_ref) {
+            // 删除块中的所有指令
+            for inst_ref in &block.insts {
+                self.insts.insts.remove(*inst_ref);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 批量删除基本块
+    /// 返回实际删除的块数
+    pub fn remove_blocks(&mut self, blocks: &[BasicBlockRef]) -> usize {
+        let mut removed = 0;
+        for &block_ref in blocks {
+            if self.remove_block(block_ref) {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// 删除单个指令
+    pub fn remove_instruction(&mut self, inst_ref: InstructionRef) -> Option<InstData> {
+        self.insts.insts.remove(inst_ref)
+    }
+
+    /// 从基本块中移除指令引用（不删除指令本身）
+    pub fn remove_instruction_from_block(
+        &mut self,
+        block_ref: BasicBlockRef,
+        inst_ref: InstructionRef,
+    ) -> bool {
+        if let Some(block) = self.blocks.get_mut(block_ref) {
+            if let Some(pos) = block.insts.iter().position(|&r| r == inst_ref) {
+                block.insts.remove(pos);
+                return true;
+            }
+        }
+        false
+    }
 }
 
 impl Module {
@@ -390,6 +452,209 @@ impl Module {
             return Err("Entry function must be named 'main'".to_string());
         }
         self.entry = Some(func);
+        Ok(())
+    }
+
+    /// 验证模块中不存在占位符 -- 发现占位符说明SSA构造有严重问题
+    pub fn validate_no_placeholders(&self) -> Result<(), String> {
+        for (_func_ref, func) in &self.functions {
+            // 跳过外部函数
+            if func.is_external {
+                continue;
+            }
+
+            for (block_ref, block) in &func.blocks {
+                // 检查终结指令中的值
+                match &block.terminator {
+                    Terminator::Jump { args, .. } => {
+                        for arg in args {
+                            if let Value::Placeholder(id) = arg {
+                                return Err(format!(
+                                    "Found placeholder @placeholder.{} in jump args of block {} in function '{}'",
+                                    id, block_ref, func.name
+                                ));
+                            }
+                        }
+                    }
+                    Terminator::Branch {
+                        cond,
+                        then_args,
+                        else_args,
+                        ..
+                    } => {
+                        if let Value::Placeholder(id) = cond {
+                            return Err(format!(
+                                "Found placeholder @placeholder.{} in branch condition of block {} in function '{}'",
+                                id, block_ref, func.name
+                            ));
+                        }
+                        for arg in then_args {
+                            if let Value::Placeholder(id) = arg {
+                                return Err(format!(
+                                    "Found placeholder @placeholder.{} in branch then args of block {} in function '{}'",
+                                    id, block_ref, func.name
+                                ));
+                            }
+                        }
+                        for arg in else_args {
+                            if let Value::Placeholder(id) = arg {
+                                return Err(format!(
+                                    "Found placeholder @placeholder.{} in branch else args of block {} in function '{}'",
+                                    id, block_ref, func.name
+                                ));
+                            }
+                        }
+                    }
+                    Terminator::Return { value: Some(val) } => {
+                        if let Value::Placeholder(id) = val {
+                            return Err(format!(
+                                "Found placeholder @placeholder.{} in return value of block {} in function '{}'",
+                                id, block_ref, func.name
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+
+                // 检查普通指令中的值
+                for inst_ref in &block.insts {
+                    if let Some(inst_data) = func.insts.insts.get(*inst_ref) {
+                        self.validate_instruction_values(
+                            &inst_data.inst,
+                            *inst_ref,
+                            func.name.as_str(),
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 验证指令中的值不包含占位符
+    fn validate_instruction_values(
+        &self,
+        inst: &Instruction,
+        inst_ref: InstructionRef,
+        func_name: &str,
+    ) -> Result<(), String> {
+        let check_value = |val: &Value| -> Result<(), String> {
+            if let Value::Placeholder(id) = val {
+                return Err(format!(
+                    "Found placeholder @placeholder.{} in instruction %inst.{} in function '{}'",
+                    id, inst_ref, func_name
+                ));
+            }
+            Ok(())
+        };
+
+        match inst {
+            Instruction::Binary { lhs, rhs, .. } => {
+                check_value(lhs)?;
+                check_value(rhs)?;
+            }
+            Instruction::Unary { val, .. } => {
+                check_value(val)?;
+            }
+            Instruction::Call { args, .. } => {
+                for arg in args {
+                    check_value(arg)?;
+                }
+            }
+            Instruction::Cast { val, .. } => {
+                check_value(val)?;
+            }
+            Instruction::GlobalGet { mem, global } => {
+                check_value(mem)?;
+                check_value(global)?;
+            }
+            Instruction::GlobalSet { mem, global, value } => {
+                check_value(mem)?;
+                check_value(global)?;
+                check_value(value)?;
+            }
+            Instruction::ArrayAlloc { mem, init, .. } => {
+                check_value(mem)?;
+                if let ArrayInit::List(vals) = init {
+                    for val in vals {
+                        check_value(val)?;
+                    }
+                }
+            }
+            Instruction::ArrayGet { mem, ptr, indices } => {
+                check_value(mem)?;
+                check_value(ptr)?;
+                for idx in indices {
+                    check_value(idx)?;
+                }
+            }
+            Instruction::ArrayPut {
+                mem,
+                ptr,
+                indices,
+                value,
+            } => {
+                check_value(mem)?;
+                check_value(ptr)?;
+                for idx in indices {
+                    check_value(idx)?;
+                }
+                check_value(value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 完成模块的最终化
+    /// 进行最终的验证和优化准备
+    pub fn finalize(&mut self) -> Result<(), String> {
+        // 1. 确保有入口函数
+        if self.entry.is_none() {
+            // 尝试自动查找main函数
+            for (func_ref, func) in &self.functions {
+                if func.name == "main" {
+                    self.entry = Some(func_ref);
+                    break;
+                }
+            }
+            if self.entry.is_none() {
+                return Err("No entry function (main) found".to_string());
+            }
+        }
+
+        // 2. 验证所有函数的SSA性质
+        for (_, func) in &self.functions {
+            // 确保所有基本块都有终结指令
+            for (_block_ref, block) in &func.blocks {
+                match &block.terminator {
+                    Terminator::Unreachable => {
+                        // Unreachable块是允许的
+                    }
+                    Terminator::Jump { .. }
+                    | Terminator::Branch { .. }
+                    | Terminator::Return { .. } => {
+                        // 正常的终结指令
+                    }
+                }
+            }
+        }
+
+        // 3. 验证 @placeholder 占位符残留
+        // 最终的SSA IR中不应该有任何占位符残留
+        // 注意: 不可达块中的 @placeholder 通过死代码消除解决
+
+        // 严格placeholder检查 -- 直接panic
+        self.validate_no_placeholders()?;
+
+        // 警告模式 -- 只WARN但允许输出
+        // if let Err(e) = self.validate_no_placeholders() {
+        //     log::warn!(
+        //         "SSA contains placeholders (this indicates potential bugs): {}",
+        //         e
+        //     );
+        //     // 继续执行，生成带placeholder的SSA以便调试
+        // }
+
         Ok(())
     }
 }

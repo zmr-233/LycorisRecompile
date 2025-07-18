@@ -46,6 +46,7 @@
 //! - compiler/src/ssa/ir_test.rs SSA相关测试
 
 use crate::prelude::*;
+use std::collections::{HashMap, HashSet};
 
 //==============================================================================
 // 类型系统
@@ -63,7 +64,7 @@ pub struct TypePool {
 }
 
 /// 类型数据
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TypeData {
     Unit,
     Bool,
@@ -86,6 +87,8 @@ pub struct ArrayDesc {
     pub dims: Vec<Option<u32>>,
     /// 是否为参数
     pub is_param: bool,
+    /// 是否为常量数组
+    pub is_const: bool,
 }
 
 //==============================================================================
@@ -96,7 +99,7 @@ pub struct ArrayDesc {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub enum Value {
     /// 常量
-    #[strum(serialize = "c{0}")]
+    #[strum(serialize = "{0}")]
     Const(ConstValue),
     /// 指令结果
     #[strum(serialize = "%inst.{0}")]
@@ -116,6 +119,9 @@ pub enum Value {
     /// 全局变量内存版本
     #[strum(serialize = "#mem.{0}")]
     GlobalMem(ArrayMemRef),
+    // 仅仅用于AST -> PSSA 构造时占位符
+    #[strum(serialize = "@placeholder.{0}")]
+    Placeholder(i32),
 }
 
 /// 常量值
@@ -154,6 +160,8 @@ pub struct ArrayMem {
     pub access_pattern: AccessPattern,
     /// 内存位置
     pub location: MemoryLocation,
+    /// 是否为常量数组
+    pub is_const: bool,
 }
 
 /// 数组维度信息
@@ -271,9 +279,20 @@ pub struct InstData {
 }
 
 /// 指令元数据
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct InstMetadata {
-    // TODO
+    /// 是否有副作用
+    pub has_side_effect: bool,
+    /// 是否可以被消除
+    pub can_eliminate: bool,
+    /// 是否可以被移动 -- 重排序
+    pub can_move: bool,
+    /// 是否是纯函数
+    pub is_pure: bool,
+    /// 调试信息 -- 原始源代码行
+    pub source_line: Option<u32>,
+    /// 优化标记 -- 是否已被pass处理过
+    pub optimized: bool,
 }
 
 /// 指令定义
@@ -393,6 +412,30 @@ pub enum Terminator {
     Unreachable,
 }
 
+/// SSA构造信息 - 用于两阶段SSA构造
+#[derive(Debug, Clone, Default)]
+pub struct SSAConstructionInfo {
+    /// 未定义变量追踪: 块 -> [(变量名, 类型)]
+    /// 记录use_var时找不到定义的变量 -- 供插入BlockParam使用
+    pub undef_vars: HashMap<BasicBlockRef, Vec<(String, TypeRef)>>,
+
+    /// 块前驱关系: 块 -> 前驱列表
+    /// 用于计算支配关系和插入Phi节点
+    pub block_predecessors: HashMap<BasicBlockRef, Vec<BasicBlockRef>>,
+
+    /// 变量定义映射: 变量名 -> (块 -> 值)
+    /// 记录每个变量在各块中定义 -- 用于SSA重命名
+    pub variables: HashMap<String, HashMap<BasicBlockRef, Value>>,
+
+    /// 已填充块集合
+    /// 标记哪些块已经完成指令填充
+    pub filled_blocks: HashSet<BasicBlockRef>,
+
+    /// 占位符值映射: (块, 值) -> (变量名, 类型)
+    /// 记录哪些值是占位符，以及变量名和类型
+    pub placeholder_values: HashMap<(BasicBlockRef, Value), (String, TypeRef)>,
+}
+
 /// 函数定义
 #[derive(Debug, Clone)]
 pub struct Function {
@@ -410,6 +453,10 @@ pub struct Function {
     pub entry: BasicBlockRef,
     /// 源码位置
     pub span: Option<Span>,
+    /// SSA构造信息 (第一阶段AST->PSSA产生，第二阶段PSSA->SSA消费)
+    pub ssa_construction_info: Option<SSAConstructionInfo>,
+    /// 是否为外部函数（运行时库函数）
+    pub is_external: bool,
 }
 
 /// 函数签名

@@ -1,1 +1,829 @@
+//! 第二阶段 PSSA -> SSA
+//!
+//! 基于第一阶段收集的信息，完成SSA构造:
+//! - 插入BlockParam -- Phi节点
+//! - SSA重命名
+//! - 填充跳转指令的参数
 
+use crate::prelude::*;
+use crate::ssa::ir::*;
+use crate::ssa::ssa_analysis::SSAAnalysisContext;
+use std::collections::{HashMap, HashSet};
+
+pub struct PSSAToSSAConverter {
+    /// 分析上下文缓存
+    analysis_cache: HashMap<FunctionRef, SSAAnalysisContext>,
+}
+
+impl PSSAToSSAConverter {
+    pub fn new() -> Self {
+        Self {
+            analysis_cache: HashMap::new(),
+        }
+    }
+
+    /// 转换整个模块
+    pub fn convert(&mut self, mut module: Module) -> Result<Module, String> {
+        // 处理每个函数
+        let func_refs: Vec<_> = module
+            .functions
+            .iter()
+            .filter(|(_, f)| {
+                let has_blocks = !f.blocks.is_empty();
+                // log::debug!("Function '{}' has blocks: {}", f.name, has_blocks);
+                // 外部函数也没有块
+                has_blocks
+            }) // 只处理有函数体的函数
+            .map(|(k, _)| k)
+            .collect();
+
+        for func_ref in func_refs {
+            self.convert_function(&mut module, func_ref)?;
+        }
+
+        // 完成模块的最终化
+        module.finalize()?;
+
+        Ok(module)
+    }
+
+    /// 转换单个函数
+    fn convert_function(
+        &mut self,
+        module: &mut Module,
+        func_ref: FunctionRef,
+    ) -> Result<(), String> {
+        // 跳过外部函数 -- 没有函数体的函数
+        let func = &module.functions[func_ref];
+        if func.blocks.is_empty() {
+            // 外部函数没有函数体
+            return Ok(());
+        }
+
+        // 获取SSA构造信息
+        let construction_info = {
+            let func = &module.functions[func_ref];
+            func.ssa_construction_info.clone().ok_or_else(|| {
+                format!("Missing SSA construction info for function {}", func.name)
+            })?
+        };
+
+        // Debug: 打印变量定义信息
+        log::debug!(
+            "SSA construction info for function {}:",
+            module.functions[func_ref].name
+        );
+        // for (var, defs) in &construction_info.variables {
+        //     log::debug!("  Variable '{}' definitions:", var);
+        //     for (block, val) in defs {
+        //         log::debug!("    Block {}: {:?}", block, val);
+        //     }
+        // }
+
+        // Debug: 打印placeholder_values映射
+        log::debug!("Placeholder values mapping:");
+        for ((block, val), (var_name, ty)) in &construction_info.placeholder_values {
+            log::debug!(
+                "  Block {}, Value {:?} -> Variable '{}' (type {:?})",
+                block,
+                val,
+                var_name,
+                ty
+            );
+        }
+
+        // 注意: 不要清理第一阶段创建的BlockParam
+
+        // 1. 计算需要插入Phi的位置
+        let phi_locations = {
+            if !self.analysis_cache.contains_key(&func_ref) {
+                self.analysis_cache
+                    .insert(func_ref, SSAAnalysisContext::new(func_ref));
+            }
+
+            // 构建支配树
+            let analysis_ctx = self.analysis_cache.get_mut(&func_ref).unwrap();
+            analysis_ctx.dominator_tree(module);
+
+            Self::compute_phi_locations_static(module, func_ref, &construction_info, analysis_ctx)?
+        };
+
+        // 2. 插入BlockParam并记录映射
+        let block_param_map =
+            self.insert_block_params(module, func_ref, &phi_locations, &construction_info)?;
+
+        // 3. SSA重命名
+        {
+            let analysis_ctx = self.analysis_cache.get_mut(&func_ref).unwrap();
+            Self::rename_variables_static(
+                module,
+                func_ref,
+                &construction_info,
+                &block_param_map,
+                analysis_ctx,
+            )?;
+        }
+
+        // 清理构造信息
+        module.functions[func_ref].ssa_construction_info = None;
+
+        Ok(())
+    }
+
+    /// 计算需要插入Phi的位置
+    fn compute_phi_locations_static(
+        module: &Module,
+        func_ref: FunctionRef,
+        construction_info: &SSAConstructionInfo,
+        analysis_ctx: &mut SSAAnalysisContext,
+    ) -> Result<HashMap<String, HashSet<BasicBlockRef>>, String> {
+        let mut phi_locations: HashMap<String, HashSet<BasicBlockRef>> = HashMap::new();
+
+        // 对每个变量计算需要Phi的位置
+        for (var, defs) in &construction_info.variables {
+            let mut def_blocks: HashSet<BasicBlockRef> = defs.keys().copied().collect();
+
+            // 🔴 删除错误逻辑: 不应该将未定义变量的块当作定义块
+            // 未定义变量的块表示需要Phi节点的位置，而不是定义位置
+            // 这个逻辑会导致支配边界计算错误
+            //
+            // 原错误:
+            // for (block, undef_vars) in &construction_info.undef_vars {
+            //     if undef_vars.iter().any(|(v, _)| v == var) {
+            //         def_blocks.insert(*block);
+            //     }
+            // }
+
+            // 计算支配边界
+            let mut phi_blocks = HashSet::new();
+            let mut worklist: Vec<_> = def_blocks.iter().copied().collect();
+            let mut processed = HashSet::new();
+
+            while let Some(block) = worklist.pop() {
+                if !processed.insert(block) {
+                    continue;
+                }
+
+                // 获取支配边界
+                if let Some(df) = analysis_ctx
+                    .dominance_frontiers(module)
+                    .frontiers
+                    .get(&block)
+                {
+                    for &df_block in df {
+                        if phi_blocks.insert(df_block) {
+                            // 如果这个块还没有定义这个变量，继续迭代
+                            if !def_blocks.contains(&df_block) {
+                                worklist.push(df_block);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !phi_blocks.is_empty() {
+                phi_locations.insert(var.clone(), phi_blocks);
+            }
+        }
+
+        // 额外处理未定义变量: 确保使用占位符的块能找到对应的Phi节点
+        // 修复占位符问题的关键:
+        for (block, undef_vars) in &construction_info.undef_vars {
+            for (var, _ty) in undef_vars {
+                // 检查这个变量是否有定义
+                if let Some(defs) = construction_info.variables.get(var) {
+                    if !defs.is_empty() {
+                        // 1. 这个变量有定义，但在当前块中是未定义的
+                        // 2. 需要确保当前块能够通过Phi节点获得这个变量的值
+                        let phi_blocks = phi_locations.entry(var.clone()).or_default();
+
+                        // 3. 如果当前块还没有这个变量的Phi节点，可能需要添加
+                        // 4. 但这里不直接添加，而是通过支配边界来确定
+                        // 5. 需要从使用点向上查找，确保路径上有合适的Phi节点
+
+                        // #简单策略: 如果一个块使用了未定义的变量，
+                        // 并且该变量在其他块有定义，那么块很可能需要Phi节点
+                        if !phi_blocks.contains(block) {
+                            // 检查是否需要在当前块插入Phi节点
+                            // #使用更宽松的策略: 只要有未定义变量，就尝试插入Phi节点
+                            if let Some(predecessors) =
+                                construction_info.block_predecessors.get(block)
+                            {
+                                if predecessors.len() > 1 {
+                                    phi_blocks.insert(*block);
+                                    log::debug!(
+                                        "Added Phi location for variable '{}' in block {} due to undef_vars (multiple predecessors)",
+                                        var,
+                                        block
+                                    );
+                                } else if predecessors.len() == 1 {
+                                    // 即使只有一个前驱，也可能需要Phi节点
+                                    // 这种情况下，变量可能沿着不同路径传播
+                                    phi_blocks.insert(*block);
+                                    log::debug!(
+                                        "Added Phi location for variable '{}' in block {} due to undef_vars (single predecessor)",
+                                        var,
+                                        block
+                                    );
+                                } else {
+                                    // 没有前驱的块 -- 可能是入口块或不可达块
+                                    log::warn!(
+                                        "Block {} has no predecessors but uses undefined variable '{}'",
+                                        block,
+                                        var
+                                    );
+                                }
+                            } else {
+                                // 没有前驱信息 -- 可能是入口块或不可达块
+                                log::warn!(
+                                    "Block {} has no predecessor info but uses undefined variable '{}'",
+                                    block,
+                                    var
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(phi_locations)
+    }
+
+    /// 插入BlockParam，返回变量到BlockParam的映射
+    fn insert_block_params(
+        &self,
+        module: &mut Module,
+        func_ref: FunctionRef,
+        phi_locations: &HashMap<String, HashSet<BasicBlockRef>>,
+        construction_info: &SSAConstructionInfo,
+    ) -> Result<HashMap<(BasicBlockRef, String), u32>, String> {
+        let func = &mut module.functions[func_ref];
+
+        // 记录每个变量在每个块的BlockParam索引
+        let mut block_param_map: HashMap<(BasicBlockRef, String), u32> = HashMap::new();
+
+        // 1. 扫描所有块，找出第一阶段已经添加的块参数
+        // 2. 这些参数是在ast_to_pssa阶段为了处理变量作用域而手动添加的
+        for (block_ref, block) in &func.blocks {
+            if !block.params.is_empty() {
+                // 3. 这个块已经有参数，需要找出对应的变量
+                // 4. 查找哪些变量在这个块中有BlockParam定义
+                for (var_name, var_defs) in &construction_info.variables {
+                    if let Some(val) = var_defs.get(&block_ref) {
+                        if let Value::BlockParam(param_block, param_idx) = val {
+                            if *param_block == block_ref {
+                                // 这个变量在当前块有BlockParam定义
+                                block_param_map.insert((block_ref, var_name.clone()), *param_idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 对每个需要Phi的块 :
+        for (var, blocks) in phi_locations {
+            for &block in blocks {
+                // 检查是否已经为这个变量在这个块添加了参数
+                if block_param_map.contains_key(&(block, var.clone())) {
+                    log::debug!(
+                        "Block {}: Skipping duplicate BlockParam for variable '{}'",
+                        block,
+                        var
+                    );
+                    continue;
+                }
+
+                // 获取变量类型
+                let var_ty = self.determine_variable_type(
+                    &module.types,
+                    func,
+                    var,
+                    block,
+                    construction_info,
+                )?;
+
+                // 添加BlockParam
+                let param_idx = func.blocks[block].params.len() as u32;
+                func.blocks[block].params.push(var_ty);
+
+                // 记录映射
+                block_param_map.insert((block, var.clone()), param_idx);
+            }
+        }
+
+        Ok(block_param_map)
+    }
+
+    /// 确定变量类型
+    fn determine_variable_type(
+        &self,
+        types: &TypePool,
+        func: &Function,
+        var: &str,
+        block: BasicBlockRef,
+        construction_info: &SSAConstructionInfo,
+    ) -> Result<TypeRef, String> {
+        // 首先检查undef_vars
+        if let Some(undef_vars) = construction_info.undef_vars.get(&block) {
+            if let Some((_, ty)) = undef_vars.iter().find(|(v, _)| v == var) {
+                return Ok(*ty);
+            }
+        }
+
+        // 然后从变量定义中查找类型
+        if let Some(defs) = construction_info.variables.get(var) {
+            for val in defs.values() {
+                match val {
+                    Value::Inst(inst_ref) => {
+                        if let Some(inst_data) = func.insts.insts.get(*inst_ref) {
+                            return Ok(inst_data.ty);
+                        }
+                    }
+                    Value::FnParam(idx) => {
+                        if let Some(&ty) = func.signature.params.get(*idx as usize) {
+                            return Ok(ty);
+                        }
+                    }
+                    Value::Const(c) => {
+                        return Ok(match c {
+                            ConstValue::Unit => types.unit_ty(),
+                            ConstValue::Bool(_) => types.bool_ty(),
+                            ConstValue::Int32(_) => types.int32_ty(),
+                            ConstValue::Float32(_) => types.float32_ty(),
+                        });
+                    }
+                    Value::Placeholder(_) => {
+                        // 查找placeholder_values映射获取类型信息
+                        for (
+                            (_placeholder_block, placeholder_val),
+                            (placeholder_var, placeholder_ty),
+                        ) in &construction_info.placeholder_values
+                        {
+                            if placeholder_var == var && val == placeholder_val {
+                                return Ok(*placeholder_ty);
+                            }
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                }
+            }
+        }
+
+        Err(format!("Cannot determine type for variable '{}'", var))
+    }
+
+    /// SSA重命名
+    fn rename_variables_static(
+        module: &mut Module,
+        func_ref: FunctionRef,
+        construction_info: &SSAConstructionInfo,
+        block_param_map: &HashMap<(BasicBlockRef, String), u32>,
+        analysis_ctx: &mut SSAAnalysisContext,
+    ) -> Result<(), String> {
+        // 变量的值栈: 变量名 -> 值栈
+        let mut var_stacks: HashMap<String, Vec<Value>> = HashMap::new();
+
+        // 初始化全局变量到变量栈
+        // 占位符问题关键: 确保全局变量在重命名开始时就在栈中
+        for (global_ref, global) in module.globals.iter() {
+            var_stacks.insert(global.name.clone(), vec![Value::GlobalSymbol(global_ref)]);
+        }
+
+        // 记录变量到参数的映射 -- 用于填充跳转参数
+        let mut var_to_param: HashMap<(BasicBlockRef, String), Vec<(BasicBlockRef, u32)>> =
+            HashMap::new();
+
+        // 初始化映射
+        for ((block, var), &param_idx) in block_param_map {
+            var_to_param
+                .entry((*block, var.clone()))
+                .or_default()
+                .push((*block, param_idx));
+        }
+
+        // 获取支配树
+        let dom_tree = analysis_ctx.dominator_tree(module);
+        let entry_block = module.functions[func_ref].entry;
+
+        // 从入口块开始，按支配树顺序遍历
+        Self::rename_block_static(
+            &mut module.functions[func_ref],
+            &module.types,
+            construction_info,
+            dom_tree,
+            entry_block,
+            &mut var_stacks,
+            block_param_map,
+            &mut HashMap::new(), // 跳转参数记录
+        )?;
+
+        Ok(())
+    }
+
+    /// 递归重命名块
+    fn rename_block_static(
+        func: &mut Function,
+        types: &TypePool,
+        construction_info: &SSAConstructionInfo,
+        dom_tree: &crate::ssa::ssa_analysis::DominatorTree,
+        block: BasicBlockRef,
+        var_stacks: &mut HashMap<String, Vec<Value>>,
+        block_param_map: &HashMap<(BasicBlockRef, String), u32>,
+        jump_args: &mut HashMap<(BasicBlockRef, BasicBlockRef), Vec<Value>>,
+    ) -> Result<(), String> {
+        let mut stack_pops: Vec<String> = Vec::new();
+
+        // 1. 处理BlockParam -- Phi节点
+        // 将BlockParam推入对应变量的值栈
+        for ((param_block, var), &param_idx) in block_param_map {
+            if *param_block == block {
+                let param_val = Value::BlockParam(block, param_idx);
+                var_stacks.entry(var.clone()).or_default().push(param_val);
+                stack_pops.push(var.clone());
+            }
+        }
+
+        // 同时处理undef_vars中记录的变量
+        // 这些变量在当前块中使用了占位符值
+        if let Some(undef_vars) = construction_info.undef_vars.get(&block) {
+            log::debug!(
+                "Block {}: Processing {} undefined variables: {:?}",
+                block,
+                undef_vars.len(),
+                undef_vars
+            );
+            for (var, _ty) in undef_vars {
+                // 如果这个变量有对应的BlockParam，确保它在值栈中
+                if let Some(&param_idx) = block_param_map.get(&(block, var.clone())) {
+                    let param_val = Value::BlockParam(block, param_idx);
+                    // 无论如何都推入值栈，确保占位符能找到对应的块参数
+                    var_stacks.entry(var.clone()).or_default().push(param_val);
+                    if !stack_pops.contains(var) {
+                        stack_pops.push(var.clone());
+                    }
+                    log::debug!(
+                        "Block {}: Added BlockParam {} for undefined variable '{}' with index {}",
+                        block,
+                        param_val,
+                        var,
+                        param_idx
+                    );
+                } else {
+                    log::error!(
+                        "Block {}: No BlockParam found for undefined variable '{}' in block_param_map: {:?}",
+                        block,
+                        var,
+                        block_param_map
+                    );
+                }
+            }
+        }
+
+        // 2. 处理当前块的变量定义 -- 包括常量和指令结果
+        // 将当前块定义的变量推入值栈
+        for (var_name, var_defs) in &construction_info.variables {
+            if let Some(&defined_value) = var_defs.get(&block) {
+                // 跳过占位符值，不推入栈
+                if matches!(defined_value, Value::Placeholder(_)) {
+                    log::debug!(
+                        "Block {}: Skipping placeholder value {} = {:?}",
+                        block,
+                        var_name,
+                        defined_value
+                    );
+                    continue;
+                }
+
+                // 如果这个变量在当前块有定义，推入值栈
+                // 注意: 这里不检查是否已经作为BlockParam推入，因为局部定义应该覆盖BlockParam
+                var_stacks
+                    .entry(var_name.clone())
+                    .or_default()
+                    .push(defined_value);
+                if !stack_pops.contains(var_name) {
+                    stack_pops.push(var_name.clone());
+                }
+                log::debug!(
+                    "Block {}: Pushed {} = {:?} onto stack",
+                    block,
+                    var_name,
+                    defined_value
+                );
+            }
+        }
+
+        // Debug: 打印当前块的变量栈状态
+        log::debug!("Block {}: Current variable stack after processing:", block);
+        for (var_name, stack) in var_stacks.iter() {
+            log::debug!("  Variable '{}': {:?}", var_name, stack);
+        }
+
+        // 3. 处理块内的指令
+        // 遍历指令，更新使用和定义
+        for &inst_ref in &func.blocks[block].insts {
+            if let Some(inst_data) = func.insts.insts.get_mut(inst_ref) {
+                match &mut inst_data.inst {
+                    Instruction::Binary { lhs, rhs, .. } => {
+                        *lhs =
+                            Self::lookup_value_static(lhs, var_stacks, block, construction_info)?;
+                        *rhs =
+                            Self::lookup_value_static(rhs, var_stacks, block, construction_info)?;
+                    }
+                    Instruction::Unary { val, .. } => {
+                        *val =
+                            Self::lookup_value_static(val, var_stacks, block, construction_info)?;
+                    }
+                    Instruction::Call { args, .. } => {
+                        for arg in args {
+                            *arg = Self::lookup_value_static(
+                                arg,
+                                var_stacks,
+                                block,
+                                construction_info,
+                            )?;
+                        }
+                    }
+                    Instruction::Cast { val, .. } => {
+                        *val =
+                            Self::lookup_value_static(val, var_stacks, block, construction_info)?;
+                    }
+                    Instruction::GlobalGet { mem, global } => {
+                        *mem =
+                            Self::lookup_value_static(mem, var_stacks, block, construction_info)?;
+                        *global = Self::lookup_value_static(
+                            global,
+                            var_stacks,
+                            block,
+                            construction_info,
+                        )?;
+                    }
+                    Instruction::GlobalSet { mem, global, value } => {
+                        *mem =
+                            Self::lookup_value_static(mem, var_stacks, block, construction_info)?;
+                        *global = Self::lookup_value_static(
+                            global,
+                            var_stacks,
+                            block,
+                            construction_info,
+                        )?;
+                        *value =
+                            Self::lookup_value_static(value, var_stacks, block, construction_info)?;
+                    }
+                    Instruction::ArrayGet { mem, ptr, indices } => {
+                        *mem =
+                            Self::lookup_value_static(mem, var_stacks, block, construction_info)?;
+                        *ptr =
+                            Self::lookup_value_static(ptr, var_stacks, block, construction_info)?;
+                        for idx in indices {
+                            *idx = Self::lookup_value_static(
+                                idx,
+                                var_stacks,
+                                block,
+                                construction_info,
+                            )?;
+                        }
+                    }
+                    Instruction::ArrayPut {
+                        mem,
+                        ptr,
+                        indices,
+                        value,
+                    } => {
+                        *mem =
+                            Self::lookup_value_static(mem, var_stacks, block, construction_info)?;
+                        *ptr =
+                            Self::lookup_value_static(ptr, var_stacks, block, construction_info)?;
+                        for idx in indices {
+                            *idx = Self::lookup_value_static(
+                                idx,
+                                var_stacks,
+                                block,
+                                construction_info,
+                            )?;
+                        }
+                        *value =
+                            Self::lookup_value_static(value, var_stacks, block, construction_info)?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // 4. 处理后继块的参数
+        let successors = match &func.blocks[block].terminator {
+            Terminator::Jump { target, .. } => vec![*target],
+            Terminator::Branch {
+                then_target,
+                else_target,
+                ..
+            } => {
+                vec![*then_target, *else_target]
+            }
+            _ => vec![],
+        };
+
+        for succ in &successors {
+            let mut args = Vec::new();
+
+            // 对每个后继块的BlockParam，找到对应的值
+            for ((param_block, var), &param_idx) in block_param_map {
+                if param_block == succ {
+                    // 查找变量的当前值
+                    if let Some(stack) = var_stacks.get(var) {
+                        if let Some(&val) = stack.last() {
+                            // 确保参数索引对应正确的位置
+                            while args.len() <= param_idx as usize {
+                                args.push(Value::Const(ConstValue::Unit));
+                            }
+                            args[param_idx as usize] = val;
+                        }
+                    }
+                }
+            }
+
+            // 记录跳转参数
+            if !args.is_empty() {
+                log::debug!(
+                    "Recording jump args from block {} to block {}: {:?}",
+                    block,
+                    succ,
+                    args
+                );
+            }
+            jump_args.insert((block, *succ), args);
+        }
+
+        // 更新终结指令的参数
+        // 克隆终结指令以避免借用冲突
+        let terminator_clone = func.blocks[block].terminator.clone();
+        match terminator_clone {
+            Terminator::Jump { target, .. } => {
+                if let Some(jump_args_for_target) = jump_args.get(&(block, target)) {
+                    log::debug!(
+                        "Updating jump from block {} to block {} with args: {:?}",
+                        block,
+                        target,
+                        jump_args_for_target
+                    );
+                    func.blocks[block].terminator = Terminator::Jump {
+                        target,
+                        args: jump_args_for_target.clone(),
+                    };
+                } else {
+                    log::debug!("No jump args found for block {} to block {}", block, target);
+                }
+            }
+            Terminator::Branch {
+                cond,
+                then_target,
+                else_target,
+                ..
+            } => {
+                // 解析条件中的占位符
+                let new_cond =
+                    Self::lookup_value_static(&cond, var_stacks, block, construction_info)?;
+
+                let then_args_new = jump_args
+                    .get(&(block, then_target))
+                    .cloned()
+                    .unwrap_or_default();
+                let else_args_new = jump_args
+                    .get(&(block, else_target))
+                    .cloned()
+                    .unwrap_or_default();
+
+                func.blocks[block].terminator = Terminator::Branch {
+                    cond: new_cond,
+                    then_target,
+                    then_args: then_args_new,
+                    else_target,
+                    else_args: else_args_new,
+                };
+            }
+            Terminator::Return { value } => {
+                // 处理返回语句中的值
+                if let Some(val) = value {
+                    let new_val =
+                        Self::lookup_value_static(&val, var_stacks, block, construction_info)?;
+                    func.blocks[block].terminator = Terminator::Return {
+                        value: Some(new_val),
+                    };
+                }
+            }
+            _ => {}
+        }
+
+        // 5. 递归处理被支配的块
+        if let Some(children) = dom_tree.children.get(&block) {
+            for &child in children {
+                Self::rename_block_static(
+                    func,
+                    types,
+                    construction_info,
+                    dom_tree,
+                    child,
+                    var_stacks,
+                    block_param_map,
+                    jump_args,
+                )?;
+            }
+        }
+
+        // 6. 弹出这个块定义的变量
+        for var in stack_pops {
+            if let Some(stack) = var_stacks.get_mut(&var) {
+                stack.pop();
+            }
+        }
+
+        Ok(())
+    }
+
+    /// 查找值 -- 处理变量引用和占位符
+    fn lookup_value_static(
+        val: &Value,
+        var_stacks: &HashMap<String, Vec<Value>>,
+        block: BasicBlockRef,
+        construction_info: &SSAConstructionInfo,
+    ) -> Result<Value, String> {
+        // 检查这个值是否是占位符
+        if let Some((var_name, _ty)) = construction_info.placeholder_values.get(&(block, *val)) {
+            log::debug!(
+                "Trying to resolve placeholder {:?} for variable '{}' in block {}",
+                val,
+                var_name,
+                block
+            );
+
+            // 这是一个占位符，查找变量的当前值
+            if let Some(stack) = var_stacks.get(var_name) {
+                log::debug!(
+                    "Found variable '{}' in stack with {} values: {:?}",
+                    var_name,
+                    stack.len(),
+                    stack
+                );
+                // 从后向前查找第一个非占位符值
+                for &current_val in stack.iter().rev() {
+                    if !matches!(current_val, Value::Placeholder(_)) {
+                        log::debug!(
+                            "Resolved placeholder for variable '{}' in block {} to {:?}",
+                            var_name,
+                            block,
+                            current_val
+                        );
+                        return Ok(current_val);
+                    }
+                }
+                log::debug!(
+                    "All values in stack for variable '{}' are placeholders",
+                    var_name
+                );
+            } else {
+                log::debug!(
+                    "Variable '{}' not found in variable stack. Available variables: {:?}",
+                    var_name,
+                    var_stacks.keys().collect::<Vec<_>>()
+                );
+            }
+
+            // 如果在当前块的变量栈中找不到，尝试在全局变量中查找
+            // 这可能是一个全局变量引用，需要特殊处理
+            log::debug!(
+                "Placeholder for variable '{}' has no current value in block {} variable stack, attempting fallback resolution",
+                var_name,
+                block
+            );
+
+            // 检查是否是全局变量
+            // 在这种情况下，应该使用全局符号或全局内存
+            // 这里先使用一个Unit值作为占位符，让第二阶段处理
+            // 更好的方法是在第一阶段就正确处理全局变量
+            log::error!(
+                "Placeholder for variable '{}' in block {} could not be resolved - this indicates incomplete SSA construction. Available variables in stack: {:?}",
+                var_name,
+                block,
+                var_stacks.keys().collect::<Vec<_>>()
+            );
+
+            // 对于无法解析的占位符，返回错误而不是继续
+            // 这样可以更好地发现问题
+            return Err(format!(
+                "Failed to resolve placeholder for variable '{}' in block {} - this indicates a bug in SSA construction",
+                var_name, block
+            ));
+        }
+
+        // 对于非占位符值，直接返回
+        Ok(*val)
+    }
+}
+
+/// PSSA => SSA 入口函数
+pub fn pssa_to_ssa(module: Module) -> Result<Module, String> {
+    let mut converter = PSSAToSSAConverter::new();
+    converter.convert(module)
+}
