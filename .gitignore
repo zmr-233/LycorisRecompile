@@ -33,3 +33,6 @@ pushMyBranch.sh
 merge-to-main.sh
 sync-with-main.sh
 
+*.ast
+*.log
+*.ssa
