@@ -2,6 +2,7 @@
 
 pub mod ast;
 pub mod ast_impl;
+pub mod ast_rename;
 pub mod parse;
 
 #[cfg(test)]
@@ -29,7 +30,11 @@ impl CompilerPass for ParserPass {
             .clone();
 
         let parser = Parser::new(tokens);
-        let (ast_context, ast_root) = parser.parse()?;
+        let (mut ast_context, ast_root) = parser.parse()?;
+
+        // 变量重命名 -- 处理变量遮蔽
+        let mut renamer = ast_rename::VarRenamer::new();
+        renamer.rename_variables(&mut ast_context, ast_root)?;
 
         // 存储AST ctx & root
         ctx.cur_stage = CompilerStage::Parser;

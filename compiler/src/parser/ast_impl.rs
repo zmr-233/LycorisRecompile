@@ -24,22 +24,22 @@ impl AstContext {
         if let Some(comp_unit) = self.get_comp_unit(root) {
             output.push_str("CompUnit {\n");
             for (i, &decl_ref) in comp_unit.items.iter().enumerate() {
-                output.push_str(&format!("  [{}] {}\n", i, self.format_decl(decl_ref, 1)));
+                output.push_str(&format!("    [{}] {}\n", i, self.format_decl(decl_ref, 1)));
             }
             output.push_str("}\n");
         }
         output
     }
 
-    fn format_decl(&self, decl_ref: DeclRef, indent: usize) -> String {
-        let indent_str = "  ".repeat(indent);
+    pub fn format_decl(&self, decl_ref: DeclRef, indent: usize) -> String {
+        let indent_str = "    ".repeat(indent);
         if let Some(decl) = self.get_decl(decl_ref) {
             match &decl.kind {
                 DeclKind::Const(const_decl) => {
                     let mut result = format!("ConstDecl({:?}) {{\n", const_decl.base_type);
                     for (i, item) in const_decl.items.iter().enumerate() {
                         result.push_str(&format!(
-                            "{}  [{}] {}: {} = {}\n",
+                            "{}    [{}] {}: {} = {}\n",
                             indent_str,
                             i,
                             item.name,
@@ -59,7 +59,7 @@ impl AstContext {
                             String::new()
                         };
                         result.push_str(&format!(
-                            "{}  [{}] {}: {}{}\n",
+                            "{}    [{}] {}: {}{}\n",
                             indent_str, i, item.name, item.ty, init_str
                         ));
                     }
@@ -80,7 +80,7 @@ impl AstContext {
                     if let Some(body) = func_decl.body {
                         result.push_str(" {\n");
                         result.push_str(&format!(
-                            "{}  body: {}\n",
+                            "{}    body: {}\n",
                             indent_str,
                             self.format_stmt(body, indent + 1)
                         ));
@@ -97,8 +97,8 @@ impl AstContext {
         }
     }
 
-    fn format_stmt(&self, stmt_ref: StmtRef, indent: usize) -> String {
-        let indent_str = "  ".repeat(indent);
+    pub fn format_stmt(&self, stmt_ref: StmtRef, indent: usize) -> String {
+        let indent_str = "    ".repeat(indent);
         if let Some(stmt) = self.get_stmt(stmt_ref) {
             match &stmt.kind {
                 StmtKind::Empty => "Empty".to_string(),
@@ -116,7 +116,7 @@ impl AstContext {
                     let mut result = format!("Block({} stmts) {{\n", block.stmts.len());
                     for (i, &stmt_ref) in block.stmts.iter().enumerate() {
                         result.push_str(&format!(
-                            "{}  [{}] {}\n",
+                            "{}    [{}] {}\n",
                             indent_str,
                             i,
                             self.format_stmt(stmt_ref, indent + 1)
@@ -132,13 +132,13 @@ impl AstContext {
                 } => {
                     let mut result = format!("If({}) {{\n", self.format_expr(*cond, indent));
                     result.push_str(&format!(
-                        "{}  then: {}\n",
+                        "{}    then: {}\n",
                         indent_str,
                         self.format_stmt(*then_stmt, indent + 1)
                     ));
                     if let Some(else_ref) = else_stmt {
                         result.push_str(&format!(
-                            "{}  else: {}\n",
+                            "{}    else: {}\n",
                             indent_str,
                             self.format_stmt(*else_ref, indent + 1)
                         ));
@@ -148,7 +148,7 @@ impl AstContext {
                 }
                 StmtKind::While { cond, body } => {
                     format!(
-                        "While({}) {{\n{}  body: {}\n{}}}",
+                        "While({}) {{\n{}    body: {}\n{}}}",
                         self.format_expr(*cond, indent),
                         indent_str,
                         self.format_stmt(*body, indent + 1),
@@ -173,7 +173,7 @@ impl AstContext {
         }
     }
 
-    fn format_expr(&self, expr_ref: ExprRef, indent: usize) -> String {
+    pub fn format_expr(&self, expr_ref: ExprRef, indent: usize) -> String {
         if let Some(expr) = self.get_expr(expr_ref) {
             match &expr.kind {
                 ExprKind::Int(n) => n.to_string(),
