@@ -92,10 +92,8 @@ pub struct Settings {
     /// 阶段特定设置
     pub stage_settings: StageSettings,
 }
-/*
-fn default_rust_log() -> String {
-    "info".into()
-} */
+
+
 
 impl TryFrom<CompilerArgs> for Settings {
     type Error = CompilerError;
