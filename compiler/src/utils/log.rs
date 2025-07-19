@@ -3,6 +3,9 @@
 use crate::pipeline::CompilerStage;
 use std::time::Instant;
 
+// 关键修复 1: 将宏导入到当前模块的作用域
+use crate::compiler_log;
+
 pub use log::{debug, error, info, trace, warn};
 
 /// 初始化日志
@@ -49,13 +52,16 @@ impl Timer {
             start: Instant::now(),
             name: name.into(),
         };
+        // 关键修复 2: 直接调用导入的宏，无需 $crate:: 前缀
         compiler_log!(debug, timer.phase, "Start {}", timer.name);
+        
         timer
     }
 
     /// 手动停止计时器
     pub fn stop(self) {
         let duration = self.start.elapsed();
+        // 关键修复 2: 直接调用导入的宏
         compiler_log!(
             info,
             self.phase,
@@ -69,6 +75,7 @@ impl Timer {
 impl Drop for Timer {
     fn drop(&mut self) {
         let duration = self.start.elapsed();
+        // 关键修复 2: 直接调用导入的宏
         compiler_log!(
             debug,
             self.phase,
@@ -83,42 +90,54 @@ impl Drop for Timer {
 #[macro_export]
 macro_rules! time_phase {
     ($phase:expr, $name:expr, $block:block) => {{
+        // 注意：这里的 $crate:: 是正确的，因为它确保了 time_phase! 宏
+        // 在其他模块中使用时，总能找到位于 crate 根下的 Timer。
         let _timer = $crate::utils::log::Timer::new($phase, $name);
         $block
     }};
 }
 
+// 注意：在这些宏定义内部，使用 $crate::compiler_log! 是正确且必要的。
+// 这确保了当这些宏（如 lexer_log!）被导出并到其他模块中使用时，
+// 它们总能通过绝对路径找到 compiler_log!。所以这里不需要修改。
 #[macro_export]
 macro_rules! lexer_log {
     ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::Lexer, $($arg)*)
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::Lexer, $($arg)*)
     };
 }
 
 #[macro_export]
 macro_rules! parser_log {
     ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::Parser, $($arg)*)
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::Parser, $($arg)*)
     };
 }
 
 #[macro_export]
 macro_rules! ssa_log {
     ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::SSA, $($arg)*)
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::SSA, $($arg)*)
     };
 }
 
 #[macro_export]
 macro_rules! vasm_log {
     ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::VirtualASM, $($arg)*)
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::VirtualASM, $($arg)*)
+    };
+}
+
+#[macro_export]
+macro_rules! regalloc_log {
+    ($level:ident, $($arg:tt)*) => {
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::ASM, $($arg)*)
     };
 }
 
 #[macro_export]
 macro_rules! asm_log {
     ($level:ident, $($arg:tt)*) => {
-        compiler_log!($level, $crate::pipeline::CompilerStage::ASM, $($arg)*)
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::ASM, $($arg)*)
     };
 }

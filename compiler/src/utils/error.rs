@@ -17,10 +17,24 @@ pub enum CompilerError {
     },
     #[error("SSA generation error: {msg}")]
     SSAGenError { msg: String },
+    #[error("Lowering error: {msg}")]
+    LoweringError { msg: String },
     #[error("Argument error: {msg}")]
     ArgumentError { msg: String },
-    #[error("Constant evaluation error: {msg}")] 
+    #[error("Constant evaluation error: {msg}")]
     ConstEvalError { msg: String },
+    #[error("Pipeline error: {msg}")]
+    PipelineError { msg: String },
+    #[error("Register allocation error: {msg}")]
+    RegisterAllocError { msg: String },
+
+    // 1. 新增一个用于 I/O 错误的变体
+    #[error("I/O error: {msg}")]
+    IoError {
+        msg: String,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 impl CompilerError {
@@ -46,16 +60,48 @@ impl CompilerError {
         }
     }
 
+    pub fn lower_error(msg: impl Display) -> Self {
+        Self::LoweringError {
+            msg: msg.to_string(),
+        }
+    }
+
     pub fn argument_error(msg: impl Display) -> Self {
         Self::ArgumentError {
             msg: msg.to_string(),
         }
     }
 
-    // 添加这个方法
     pub fn const_eval_error(msg: impl Display) -> Self {
         Self::ConstEvalError {
             msg: msg.to_string(),
+        }
+    }
+
+    pub fn pipeline_error(msg: impl Display) -> Self {
+        Self::PipelineError {
+            msg: msg.to_string(),
+        }
+    }
+
+    pub fn register_alloc_error(msg: impl Display) -> Self {
+        Self::RegisterAllocError {
+            msg: msg.to_string(),
+        }
+    }
+
+    pub fn io_error(msg: impl Display, source: std::io::Error) -> Self {
+        Self::IoError {
+            msg: msg.to_string(),
+            source,
+        }
+    }
+
+    // 2. 为新的变体添加一个构造函数
+    pub fn virtual_rv_pass_error(msg: impl Display, source: std::io::Error) -> Self {
+        Self::IoError {
+            msg: msg.to_string(),
+            source,
         }
     }
 }

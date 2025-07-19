@@ -1,11 +1,18 @@
 use crate::{
-    Settings, lexer, parser,
+    Settings,
+    asm_emitter::AsmEmitterPass,
+    lexer,
+    parser,
     pass::{
         ir_builder_pass::SSAGenPass,
-        mem2reg_pass::SSAOptimizerPass,
-        memoryssa_pass::MemorySSAAnalysis, // 导入 Memory SSA Pass
+        // 错误路径，从这里移除
+        ssa_optimizer_pass::SSAOptimizerPass,
     },
     prelude::*,
+    register_alloc::RegisterAllocPass,
+    virtual_rv::SSAToVirtRvPass,
+    // 修正：从 virtual_rv_pass 导入
+    virtual_rv_pass::{PeepholePass, PostAllocCleanupPass, StackLayoutPass},
 };
 use clap::ValueEnum;
 use enum_dispatch::enum_dispatch;
@@ -36,6 +43,9 @@ pub enum CompilerStage {
     /// VirtualASM stage -- Outputs virtual register assembly IR
     #[strum(serialize = "virtual-asm")]
     VirtualASM,
+    /// 新增：分配后优化的阶段
+    #[strum(serialize = "virtual-asm-opt")]
+    VirtualAsmOpt,
     /// ASM stage -- Outputs RISCV assembly
     #[strum(serialize = "asm")]
     ASM,
@@ -63,6 +73,7 @@ pub struct CompilerContext {
     pub ast_context: Option<parser::ast::AstContext>,
     pub ast_root: Option<parser::ast::CompUnitRef>,
     pub ssa_context: Option<crate::ssa::ir::SSAContext>,
+    pub virtual_rv_prog: Option<crate::virtual_rv::ir::VirtRvProg>,
     pub cur_stage: CompilerStage,
     pub metadata: crate::utils::metadata::CompilerMetadata,
 }
@@ -74,6 +85,7 @@ impl CompilerContext {
             ast_context: None,
             ast_root: None,
             ssa_context: None,
+            virtual_rv_prog: None, // 3. 初始化新字段
             cur_stage: CompilerStage::None,
             metadata: crate::utils::metadata::CompilerMetadata::new(),
         }
@@ -100,9 +112,13 @@ pub enum MainPass {
     Parser(parser::ParserPass),
     SSAGen(SSAGenPass),
     SSAOptimizer(SSAOptimizerPass),
-    MemorySSA(MemorySSAAnalysis), // 添加 Memory SSA Pass
+    SSAToVirtRv(SSAToVirtRvPass),
+    StackLayout(StackLayoutPass), // 在寄存器分配前运行
+    Peephole(PeepholePass),
+    RegisterAlloc(RegisterAllocPass),
+    PostAllocCleanup(PostAllocCleanupPass),
+    AsmEmitter(AsmEmitterPass),
     Metadata(MetadataPass),
-    // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
 }
 
 /// 编译管线
@@ -115,13 +131,17 @@ pub struct CompilerPipeline {
 impl CompilerPipeline {
     pub fn new(settings: Settings) -> Self {
         let passes = vec![
-            // 在这个地方添加管线
             MainPass::Lexer(lexer::LexerPass::new()),
             MainPass::Parser(parser::ParserPass::new()),
             MainPass::SSAGen(SSAGenPass::new()),
             MainPass::SSAOptimizer(SSAOptimizerPass::new()),
-            MainPass::MemorySSA(MemorySSAAnalysis::new()), // 在 mem2reg 之后运行
-            MainPass::Metadata(MetadataPass::new()),       // 专门用来输出编译的元数据的
+            MainPass::SSAToVirtRv(SSAToVirtRvPass::new()),
+            MainPass::StackLayout(StackLayoutPass::new()), // 添加新 Pass 到管线
+            MainPass::Peephole(PeepholePass::new()),
+            MainPass::RegisterAlloc(RegisterAllocPass::new()),
+            MainPass::PostAllocCleanup(PostAllocCleanupPass::new()),
+            MainPass::AsmEmitter(AsmEmitterPass::new()),
+            MainPass::Metadata(MetadataPass::new()),
         ];
         Self {
             passes,

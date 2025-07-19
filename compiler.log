@@ -1,0 +1,500 @@
+ ______________________________________________
+/  君が持ってきた漫画                          \
+|                                              |
+| くれた知らない名前のお花                     |
+|                                              |
+| 今日はまだ来ないかな？                       |
+|                                              |
+| 初めての感情知ってしまった                   |
+|                                              |
+| 窓に飾った絵画をなぞってひとりで宇宙を旅して |
+|                                              |
+| それだけでいいはずだったのに                 |
+|                                              |
+| 君の手を握ってしまったら                     |
+|                                              |
+| 孤独を知らないこの街には                     |
+|                                              |
+| もう二度と帰ってくることはできないのでしょう |
+|                                              |
+| 君が手を差し伸べた 光で影が生まれる          |
+|                                              |
+| 歌って聞かせて この話の続き                  |
+|                                              |
+\ 連れて行って見たことない星まで               /
+ ----------------------------------------------
+        \
+         \
+            _~^~^~_
+        \) /  o o  \ (/
+          '_   -   _'
+          / '-----' \
+[PIPELINE] CompilerPipeline {
+    passes: [
+        Lexer(
+            LexerPass,
+        ),
+        Parser(
+            ParserPass,
+        ),
+        SSAGen(
+            SSAGenPass,
+        ),
+        SSAOptimizer(
+            SSAOptimizerPass [mem2reg, dead-code-elimination, memory-ssa-analysis, memory-ssa-optimizer, dead-code-elimination, spill-cost-analysis],
+        ),
+        SSAToVirtRv(
+            SSAToVirtRvPass,
+        ),
+        StackLayout(
+            StackLayoutPass,
+        ),
+        Peephole(
+            PeepholePass,
+        ),
+        RegisterAlloc(
+            RegisterAllocPass,
+        ),
+        PostAllocCleanup(
+            PostAllocCleanupPass,
+        ),
+        AsmEmitter(
+            AsmEmitterPass,
+        ),
+        Metadata(
+            MetadataPass,
+        ),
+    ],
+    ctx: CompilerContext {
+        settings: Settings {
+            rust_log: "info",
+            inter_result_dir: None,
+            sources: "./t.c",
+            target: Some(
+                "t.s",
+            ),
+            verbose: false,
+            stage: ASM,
+            optimizations: {},
+            stage_settings: Other,
+        },
+        tokens: None,
+        ast_context: None,
+        ast_root: None,
+        ssa_context: None,
+        virtual_rv_prog: None,
+        cur_stage: None,
+        metadata: CompilerMetadata {
+            start_time: Some(
+                Instant {
+                    tv_sec: 13769,
+                    tv_nsec: 454193067,
+                },
+            ),
+            phase_timings: {},
+            total_duration: None,
+        },
+    },
+}
+[2025-07-19T08:41:58.352Z INFO  lycoris::pass::ssa_optimizer_pass] [ssa-opt] --- Running SSA Optimizer Aggregate Pass ---
+[2025-07-19T08:41:58.352Z INFO  lycoris::pass::ssa_optimizer_pass] [ssa-opt]   - Running sub-pass: mem2reg
+[2025-07-19T08:41:58.352Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Running Mem2Reg Pass for all functions...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Running Mem2Reg for function: 'fib'
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 1: Finding promotable allocas...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Found 1 promotable variables.
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 2: Inserting block parameters (phi nodes)...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 3: Renaming variables...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Running Mem2Reg for function: 'printFibSequence'
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 1: Finding promotable allocas...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Found 2 promotable variables.
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 2: Inserting block parameters (phi nodes)...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 3: Renaming variables...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Running Mem2Reg for function: 'main'
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 1: Finding promotable allocas...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Found 1 promotable variables.
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 2: Inserting block parameters (phi nodes)...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Step 3: Renaming variables...
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::mem2reg_pass::mem2reg] [ssa-opt] Finished Mem2Reg Pass.
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::ssa_optimizer_pass] [ssa-opt]   - Running sub-pass: dead-code-elimination
+[2025-07-19T08:41:58.353Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] --- Running Dead Code Elimination Pass ---
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] Running DCE for function: 'fib'
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Starting analysis...
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 1: Marking essential instructions (roots of liveness)...
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(9v1): InstRef(11v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(9v1): InstRef(14v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(4v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(6v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(8v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(15v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(11v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(14v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 2: Propagating liveness backwards...
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(4v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(6v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(8v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(15v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(11v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(10v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(14v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(13v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(10v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(13v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 3: Sweeping dead instructions...
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Finished sweeping. Removed 0 dead instructions.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Analysis finished.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] Running DCE for function: 'printFibSequence'
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Starting analysis...
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 1: Marking essential instructions (roots of liveness)...
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(3v1): InstRef(10v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(3v1): InstRef(14v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(4v1): InstRef(19v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(8v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(16v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(10v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(14v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(19v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 2: Propagating liveness backwards...
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(8v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(16v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(10v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(14v1)
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(13v1) as live.
+[2025-07-19T08:41:58.354Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(19v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(11v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(13v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(11v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(5v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(5v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 3: Sweeping dead instructions...
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Finished sweeping. Removed 0 dead instructions.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Analysis finished.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] Running DCE for function: 'main'
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Starting analysis...
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 1: Marking essential instructions (roots of liveness)...
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(1v1): InstRef(2v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(2v1): InstRef(6v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(2v1): InstRef(7v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(7v1): InstRef(11v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(7v1): InstRef(13v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(7v1): InstRef(14v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(5v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(9v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(2v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(6v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(7v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(11v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(13v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(14v1) as live.
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 2: Propagating liveness backwards...
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(5v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(9v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(2v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(6v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(7v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(11v1)
+[2025-07-19T08:41:58.355Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(13v1)
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(14v1)
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 3: Sweeping dead instructions...
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Finished sweeping. Removed 0 dead instructions.
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Analysis finished.
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] --- Finished Dead Code Elimination Pass ---
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::ssa_optimizer_pass] [ssa-opt]   - Running sub-pass: memory-ssa-analysis
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] --- Running Memory SSA Analysis Pass ---
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'getint'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'getint' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'getch'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'getch' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'getarray'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'getarray' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'putint'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'putint' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'putch'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'putch' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'putarray'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'putarray' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'getfloat'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'getfloat' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'getfarray'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'getfarray' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'putfloat'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'putfloat' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'putfarray'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'putfarray' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'starttime'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'starttime' (no blocks).
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'stoptime'
+[2025-07-19T08:41:58.356Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Skipping function 'stoptime' (no blocks).
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'fib'
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Starting for function 'fib'.
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Found 0 Load/Store instructions and 2 Call instructions.
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Processing Load/Store instructions...
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Processing Call instructions...
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - New alias set AliasSetId(0) created for origin Escaping.
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - Calls will alias with sets: {AliasSetId(0)}
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Finished. Found 1 final alias sets.
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - Final Set AliasSetId(0): {InstRef(14v1), InstRef(11v1)}
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 1/3: Alias analysis complete. Found 1 alias sets.
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 2/3: Dominator tree computed.
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 3/3: Running MemorySSABuilder...
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt] MemorySSABuilder: Starting for function 'fib'.
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]   - Phase 1: Inserting PHIs...
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Processing Alias Set AliasSetId(0)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Defining blocks: {BlockRef(9v1)}
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Dominance frontier requires PHIs in blocks: {}
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]   - Phase 2: Renaming memory states...
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Initializing renamer. Creating Entry tokens for 1 alias sets.
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(1v1)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(2v1)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(3v1)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(5v1)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(6v1)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(8v1)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(9v1)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(11v1) uses memory state MTRef(1v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(11v1) defines new memory state MTRef(2v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(14v1) uses memory state MTRef(2v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.357Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(14v1) defines new memory state MTRef(3v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Finished block BlockRef(9v1), popping 2 stack values.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt] MemorySSABuilder: Finished for function 'fib'.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - MemorySSABuilder finished for 'fib'.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'printFibSequence'
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Starting for function 'printFibSequence'.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Found 1 Load/Store instructions and 2 Call instructions.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Processing Load/Store instructions...
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - Processing InstRef(14v1): ptr=InstValue(InstRef(13v1)), origin=Stack(InstRef(5v1))
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - New alias set AliasSetId(0) created for origin Stack(InstRef(5v1)).
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Processing Call instructions...
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - New alias set AliasSetId(1) created for origin Escaping.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - Calls will alias with sets: {AliasSetId(1)}
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Finished. Found 2 final alias sets.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - Final Set AliasSetId(1): {InstRef(10v1), InstRef(19v1)}
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - Final Set AliasSetId(0): {InstRef(14v1)}
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 1/3: Alias analysis complete. Found 2 alias sets.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 2/3: Dominator tree computed.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 3/3: Running MemorySSABuilder...
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt] MemorySSABuilder: Starting for function 'printFibSequence'.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]   - Phase 1: Inserting PHIs...
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Processing Alias Set AliasSetId(1)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Defining blocks: {BlockRef(3v1), BlockRef(4v1)}
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Dominance frontier requires PHIs in blocks: {BlockRef(2v1)}
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]         - Created Memory PHI MTRef(1v1) in block BlockRef(2v1)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Processing Alias Set AliasSetId(0)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Defining blocks: {BlockRef(3v1)}
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Dominance frontier requires PHIs in blocks: {BlockRef(2v1)}
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]         - Created Memory PHI MTRef(2v1) in block BlockRef(2v1)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]   - Phase 2: Renaming memory states...
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Initializing renamer. Creating Entry tokens for 2 alias sets.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(1v1)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Filling PHI MTRef(1v1) in successor BlockRef(2v1) with incoming token MTRef(3v1)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Filling PHI MTRef(2v1) in successor BlockRef(2v1) with incoming token MTRef(4v1)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(2v1)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Pushing PHI MTRef(1v1) for alias set AliasSetId(1) onto stack.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Pushing PHI MTRef(2v1) for alias set AliasSetId(0) onto stack.
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(3v1)
+[2025-07-19T08:41:58.358Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(10v1) uses memory state MTRef(1v1) from alias set AliasSetId(1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(10v1) defines new memory state MTRef(5v1) for alias set AliasSetId(1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(14v1) uses memory state MTRef(2v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(14v1) defines new memory state MTRef(6v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Filling PHI MTRef(1v1) in successor BlockRef(2v1) with incoming token MTRef(5v1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Filling PHI MTRef(2v1) in successor BlockRef(2v1) with incoming token MTRef(6v1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Finished block BlockRef(3v1), popping 2 stack values.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(4v1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(19v1) uses memory state MTRef(1v1) from alias set AliasSetId(1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(19v1) defines new memory state MTRef(7v1) for alias set AliasSetId(1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Finished block BlockRef(4v1), popping 1 stack values.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Finished block BlockRef(2v1), popping 2 stack values.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt] MemorySSABuilder: Finished for function 'printFibSequence'.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - MemorySSABuilder finished for 'printFibSequence'.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] Running Memory SSA Analysis for function: 'main'
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Starting for function 'main'.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Found 0 Load/Store instructions and 6 Call instructions.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Processing Load/Store instructions...
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Processing Call instructions...
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - New alias set AliasSetId(0) created for origin Escaping.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - Calls will alias with sets: {AliasSetId(0)}
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt] AliasAnalysis: Finished. Found 1 final alias sets.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::alias] [ssa-opt]   - Final Set AliasSetId(0): {InstRef(7v1), InstRef(11v1), InstRef(14v1), InstRef(6v1), InstRef(2v1), InstRef(13v1)}
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 1/3: Alias analysis complete. Found 1 alias sets.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 2/3: Dominator tree computed.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - Step 3/3: Running MemorySSABuilder...
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt] MemorySSABuilder: Starting for function 'main'.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]   - Phase 1: Inserting PHIs...
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Processing Alias Set AliasSetId(0)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Defining blocks: {BlockRef(2v1), BlockRef(7v1), BlockRef(1v1)}
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Dominance frontier requires PHIs in blocks: {}
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]   - Phase 2: Renaming memory states...
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Initializing renamer. Creating Entry tokens for 1 alias sets.
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(1v1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(2v1) uses memory state MTRef(1v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(2v1) defines new memory state MTRef(2v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(3v1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(4v1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(7v1)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(11v1) uses memory state MTRef(2v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(11v1) defines new memory state MTRef(3v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.359Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(13v1) uses memory state MTRef(3v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(13v1) defines new memory state MTRef(4v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(14v1) uses memory state MTRef(4v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(14v1) defines new memory state MTRef(5v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Finished block BlockRef(7v1), popping 3 stack values.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(6v1)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(5v1)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Renaming in block BlockRef(2v1)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(6v1) uses memory state MTRef(2v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(6v1) defines new memory state MTRef(6v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(7v1) uses memory state MTRef(6v1) from alias set AliasSetId(0)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]       - Inst InstRef(7v1) defines new memory state MTRef(7v1) for alias set AliasSetId(0)
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Finished block BlockRef(2v1), popping 2 stack values.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt]     - Finished block BlockRef(1v1), popping 1 stack values.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::builder] [ssa-opt] MemorySSABuilder: Finished for function 'main'.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt]   - MemorySSABuilder finished for 'main'.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::analysis] [ssa-opt] --- Finished Memory SSA Analysis Pass ---
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::ssa_optimizer_pass] [ssa-opt]   - Running sub-pass: memory-ssa-optimizer
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] --- Running Memory SSA Optimizer Pass ---
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] Running Memory SSA Optimizer for function: 'fib'
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] OptimizerWalker: Starting optimization iteration 1.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt]   - Iteration 1 results: RLE changed: false, DSE changed: false
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] OptimizerWalker: Reached fixed point after 0 iterations. No more changes.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] Running Memory SSA Optimizer for function: 'printFibSequence'
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] OptimizerWalker: Starting optimization iteration 1.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt]   - Iteration 1 results: RLE changed: false, DSE changed: false
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] OptimizerWalker: Reached fixed point after 0 iterations. No more changes.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] Running Memory SSA Optimizer for function: 'main'
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] OptimizerWalker: Starting optimization iteration 1.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt]   - Iteration 1 results: RLE changed: false, DSE changed: false
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] OptimizerWalker: Reached fixed point after 0 iterations. No more changes.
+[2025-07-19T08:41:58.360Z INFO  lycoris::pass::memoryssa_pass::optimizer] [ssa-opt] --- Finished Memory SSA Optimizer Pass ---
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::ssa_optimizer_pass] [ssa-opt]   - Running sub-pass: dead-code-elimination
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] --- Running Dead Code Elimination Pass ---
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] Running DCE for function: 'fib'
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Starting analysis...
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 1: Marking essential instructions (roots of liveness)...
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(9v1): InstRef(11v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(9v1): InstRef(14v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(4v1) as live.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(6v1) as live.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(8v1) as live.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(15v1) as live.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(11v1) as live.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(14v1) as live.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 2: Propagating liveness backwards...
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(4v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(6v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(8v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(15v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(11v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(10v1) as live.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(14v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(13v1) as live.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(10v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(13v1)
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 3: Sweeping dead instructions...
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Finished sweeping. Removed 0 dead instructions.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Analysis finished.
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] Running DCE for function: 'printFibSequence'
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Starting analysis...
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 1: Marking essential instructions (roots of liveness)...
+[2025-07-19T08:41:58.361Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(3v1): InstRef(10v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(3v1): InstRef(14v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(4v1): InstRef(19v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(8v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(16v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(10v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(14v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(19v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 2: Propagating liveness backwards...
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(8v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(16v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(10v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(14v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(13v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(19v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(11v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(13v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(11v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(5v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(5v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 3: Sweeping dead instructions...
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Finished sweeping. Removed 0 dead instructions.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Analysis finished.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] Running DCE for function: 'main'
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Starting analysis...
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 1: Marking essential instructions (roots of liveness)...
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(1v1): InstRef(2v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(2v1): InstRef(6v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(2v1): InstRef(7v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(7v1): InstRef(11v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(7v1): InstRef(13v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Found essential instruction in BlockRef(7v1): InstRef(14v1)
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(5v1) as live.
+[2025-07-19T08:41:58.362Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(9v1) as live.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(2v1) as live.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(6v1) as live.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(7v1) as live.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(11v1) as live.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(13v1) as live.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]         - Marking InstRef(14v1) as live.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 2: Propagating liveness backwards...
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(5v1)
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(9v1)
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(2v1)
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(6v1)
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(7v1)
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(11v1)
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(13v1)
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]       - Propagating from live instruction: InstRef(14v1)
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Phase 3: Sweeping dead instructions...
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]     Finished sweeping. Removed 0 dead instructions.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt]   DCE: Analysis finished.
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::dce_pass::eliminator] [ssa-opt] --- Finished Dead Code Elimination Pass ---
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::ssa_optimizer_pass] [ssa-opt]   - Running sub-pass: spill-cost-analysis
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::spill_cost_analysis_pass] [ssa-opt] --- Running Spill Cost Analysis Pass ---
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::spill_cost_analysis_pass] [ssa-opt] --- Finished Spill Cost Analysis Pass ---
+[2025-07-19T08:41:58.363Z INFO  lycoris::pass::ssa_optimizer_pass] [ssa-opt] --- Finished SSA Optimizer Aggregate Pass ---
+[2025-07-19T08:41:58.364Z INFO  lycoris::virtual_rv_pass::stack_frame_generation_pass] [virtual-asm] --- Running Stack Layout Pass ---
+[2025-07-19T08:41:58.364Z INFO  lycoris::virtual_rv_pass::stack_frame_generation_pass] [virtual-asm] --- Finished Stack Layout Pass ---
+[2025-07-19T08:41:58.364Z INFO  lycoris::virtual_rv_pass::peephole_pass] [virtual-asm] --- Running Peephole Optimizer Pass ---
+[2025-07-19T08:41:58.364Z INFO  lycoris::register_alloc::liveness] [asm] 开始对函数 'printFibSequence' 进行活跃性分析
+[2025-07-19T08:41:58.364Z INFO  lycoris::register_alloc::liveness] [asm] 函数 'printFibSequence' 的活跃性分析完成
+[2025-07-19T08:41:58.364Z INFO  lycoris::register_alloc::liveness] [asm] 开始对函数 'main' 进行活跃性分析
+[2025-07-19T08:41:58.364Z INFO  lycoris::register_alloc::liveness] [asm] 函数 'main' 的活跃性分析完成
+[2025-07-19T08:41:58.364Z INFO  lycoris::register_alloc::liveness] [asm] 开始对函数 'fib' 进行活跃性分析
+[2025-07-19T08:41:58.365Z INFO  lycoris::register_alloc::liveness] [asm] 函数 'fib' 的活跃性分析完成
+[2025-07-19T08:41:58.365Z INFO  lycoris::virtual_rv_pass::peephole_pass] [virtual-asm] --- Finished Peephole Optimizer Pass ---
+[2025-07-19T08:41:58.365Z INFO  lycoris::register_alloc] [virtual-asm] --- Running Register Allocation Pass ---
+[2025-07-19T08:41:58.365Z INFO  lycoris::register_alloc] [asm] Allocating registers for function 'printFibSequence'
+[2025-07-19T08:41:58.365Z INFO  lycoris::register_alloc::liveness] [asm] 开始对函数 'printFibSequence' 进行活跃性分析
+[2025-07-19T08:41:58.365Z INFO  lycoris::register_alloc::liveness] [asm] 函数 'printFibSequence' 的活跃性分析完成
+[2025-07-19T08:41:58.365Z INFO  lycoris::register_alloc::interference] [asm] 开始为函数 'printFibSequence' 构建干扰图
+[2025-07-19T08:41:58.367Z INFO  lycoris::register_alloc::interference] [asm] 函数 'printFibSequence' 的干扰图构建完成
+[2025-07-19T08:41:58.367Z INFO  lycoris::register_alloc::color] [asm] 开始分支限界图着色...
+[2025-07-19T08:41:58.367Z INFO  lycoris::register_alloc::color] [asm] 简化后有 4 个困难节点。贪心算法初步结果: 溢出成本 = 0
+[2025-07-19T08:41:58.368Z INFO  lycoris::register_alloc::color] [asm] 分支限界图着色完成，最小溢出成本: 0, 溢出节点数: 0
+[2025-07-19T08:41:58.368Z INFO  lycoris::register_alloc] [asm] Allocation successful for 'printFibSequence', applying final solution.
+[2025-07-19T08:41:58.368Z INFO  lycoris::register_alloc::rewriter] [asm] 应用最终寄存器分配方案到函数 'printFibSequence'
+[2025-07-19T08:41:58.368Z INFO  lycoris::register_alloc] [asm] Allocating registers for function 'main'
+[2025-07-19T08:41:58.368Z INFO  lycoris::register_alloc::liveness] [asm] 开始对函数 'main' 进行活跃性分析
+[2025-07-19T08:41:58.368Z INFO  lycoris::register_alloc::liveness] [asm] 函数 'main' 的活跃性分析完成
+[2025-07-19T08:41:58.368Z INFO  lycoris::register_alloc::interference] [asm] 开始为函数 'main' 构建干扰图
+[2025-07-19T08:41:58.370Z INFO  lycoris::register_alloc::interference] [asm] 函数 'main' 的干扰图构建完成
+[2025-07-19T08:41:58.370Z INFO  lycoris::register_alloc::color] [asm] 开始分支限界图着色...
+[2025-07-19T08:41:58.371Z INFO  lycoris::register_alloc::color] [asm] 简化后有 2 个困难节点。贪心算法初步结果: 溢出成本 = 0
+[2025-07-19T08:41:58.371Z INFO  lycoris::register_alloc::color] [asm] 分支限界图着色完成，最小溢出成本: 0, 溢出节点数: 0
+[2025-07-19T08:41:58.371Z INFO  lycoris::register_alloc] [asm] Allocation successful for 'main', applying final solution.
+[2025-07-19T08:41:58.371Z INFO  lycoris::register_alloc::rewriter] [asm] 应用最终寄存器分配方案到函数 'main'
+[2025-07-19T08:41:58.371Z INFO  lycoris::register_alloc] [asm] Allocating registers for function 'fib'
+[2025-07-19T08:41:58.371Z INFO  lycoris::register_alloc::liveness] [asm] 开始对函数 'fib' 进行活跃性分析
+[2025-07-19T08:41:58.372Z INFO  lycoris::register_alloc::liveness] [asm] 函数 'fib' 的活跃性分析完成
+[2025-07-19T08:41:58.372Z INFO  lycoris::register_alloc::interference] [asm] 开始为函数 'fib' 构建干扰图
+[2025-07-19T08:41:58.374Z INFO  lycoris::register_alloc::interference] [asm] 函数 'fib' 的干扰图构建完成
+[2025-07-19T08:41:58.374Z INFO  lycoris::register_alloc::color] [asm] 开始分支限界图着色...
+[2025-07-19T08:41:58.374Z INFO  lycoris::register_alloc::color] [asm] 简化后有 3 个困难节点。贪心算法初步结果: 溢出成本 = 0
+[2025-07-19T08:41:58.375Z INFO  lycoris::register_alloc::color] [asm] 分支限界图着色完成，最小溢出成本: 0, 溢出节点数: 0
+[2025-07-19T08:41:58.375Z INFO  lycoris::register_alloc] [asm] Allocation successful for 'fib', applying final solution.
+[2025-07-19T08:41:58.375Z INFO  lycoris::register_alloc::rewriter] [asm] 应用最终寄存器分配方案到函数 'fib'
+[2025-07-19T08:41:58.375Z INFO  lycoris::register_alloc] [virtual-asm] --- Finished Register Allocation Pass ---
+[2025-07-19T08:41:58.375Z INFO  lycoris::virtual_rv_pass::post_alloc_cleanup_pass] [virtual-asm-opt] --- Running Post-Allocation Cleanup Pass ---
+[2025-07-19T08:41:58.375Z INFO  lycoris::virtual_rv_pass::post_alloc_cleanup_pass] [virtual-asm-opt] --- Finished Post-Allocation Cleanup Pass ---
+[2025-07-19T08:41:58.375Z INFO  lycoris::asm_emitter] [asm] --- Running Assembly Emitter Pass ---
+[2025-07-19T08:41:58.375Z INFO  lycoris::asm_emitter] [asm] --- Finished Assembly Emitter Pass ---
+\e[90m[25ms] lexer: \e[90m0ms\e[0m, parser: \e[90m0ms\e[0m, ssa: \e[90m0ms\e[0m, ssaopt: \e[90m11ms\e[0m, virtualasm: \e[90m10ms\e[0m, virtualasmopt: \e[90m0ms\e[0m, asm: \e[90m1ms\e[0m\e[0m

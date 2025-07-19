@@ -1,11 +1,15 @@
 pub mod args;
+pub mod asm_emitter; // 在这里添加新模块的声明
 pub mod lexer;
 
 pub mod parser;
 pub mod pass;
 pub mod pipeline;
+pub mod register_alloc;
 pub mod ssa;
 pub mod utils;
+pub mod virtual_rv;
+pub mod virtual_rv_pass;
 
 /// 包含pipeline中的核心类型
 pub mod prelude {
@@ -88,7 +92,7 @@ pub struct Settings {
     /// 阶段特定设置
     pub stage_settings: StageSettings,
 }
-/* 
+/*
 fn default_rust_log() -> String {
     "info".into()
 } */
@@ -130,7 +134,7 @@ impl TryFrom<CompilerArgs> for Settings {
         };
 
         Ok(Settings {
-            rust_log: args.rust_log, 
+            rust_log: args.rust_log,
             inter_result_dir: None,
             sources: args.source.clone(),
             target: args.target.clone(),

@@ -133,6 +133,7 @@ impl Function {
             entry: BlockRef::default(), // 临时值
             blocks: RefMap::with_key(),
             instructions: RefMap::with_key(),
+            spill_costs: RefSecMap::new(),
             memory_layout: MemoryLayout {
                 // 添加这个字段
                 stack_size: 0,
@@ -256,12 +257,12 @@ impl PartialEq for Value {
             (Value::UInt32(a), Value::UInt32(b)) => a == b,
             (Value::Float32(a), Value::Float32(b)) => a.to_bits() == b.to_bits(),
             (Value::InstValue(a), Value::InstValue(b)) => a == b,
-            (Value::BlockParam(a1, a2), Value::BlockParam(b1, b2)) => a1 == b1 && a2 == b2,
-            (Value::FnParam(a1, a2), Value::FnParam(b1, b2)) => a1 == b1 && a2 == b2,
+            (Value::BlockParam(b1, i1), Value::BlockParam(b2, i2)) => b1 == b2 && i1 == i2,
+            (Value::FnParam(f1, i1), Value::FnParam(f2, i2)) => f1 == f2 && i1 == i2,
             (Value::Memory(a), Value::Memory(b)) => a == b,
             (Value::Function(a), Value::Function(b)) => a == b,
             (Value::Symbol(a), Value::Symbol(b)) => a == b,
-            (Value::Aggregate(a), Value::Aggregate(b)) => a == b, // 2. 修复：添加对 Aggregate 的比较
+            (Value::Aggregate(a), Value::Aggregate(b)) => a == b,
             (Value::FreeVar(a), Value::FreeVar(b)) => a == b,
             (Value::SelfRef(a), Value::SelfRef(b)) => a == b,
             (
@@ -295,13 +296,13 @@ impl Hash for Value {
             // 对于 f32，我们哈希它的二进制表示
             Value::Float32(f) => f.to_bits().hash(state),
             Value::InstValue(r) => r.hash(state),
-            Value::BlockParam(b, p) => {
+            Value::BlockParam(b, i) => {
                 b.hash(state);
-                p.hash(state);
+                i.hash(state);
             }
-            Value::FnParam(f, p) => {
+            Value::FnParam(f, i) => {
                 f.hash(state);
-                p.hash(state);
+                i.hash(state);
             }
             Value::Memory(m) => m.hash(state),
             Value::Function(f) => f.hash(state),

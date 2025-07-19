@@ -1,0 +1,35 @@
+; Final IR with Physical Registers (post-cleanup):
+
+=== Functions ===
+fn main() {
+.L1:
+    addi sp, sp, -16
+    sd ra, 8(sp)
+    sd s0, 0(sp)
+    addi s0, sp, 16
+    fa0 = call myget
+    call putfloat (fa0)
+    li t0, 0
+    mv a0, t0
+    ld s0, 0(sp)
+    ld ra, 8(sp)
+    addi sp, sp, 16
+    ret
+}
+
+fn myget() {
+.L0:
+    addi sp, sp, -16
+    sd ra, 8(sp)
+    sd s0, 0(sp)
+    addi s0, sp, 16
+    fa0 = call getfloat
+    li t0, 2
+    fcvt.d.w ft0, t0
+    fadd.d ft1, fa0, ft0
+    fmv.d fa0, ft1
+    ld s0, 0(sp)
+    ld ra, 8(sp)
+    addi sp, sp, 16
+    ret
+}

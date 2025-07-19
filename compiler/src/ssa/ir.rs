@@ -104,9 +104,9 @@ pub enum Value {
     // ^^^^^^^^^^^^^^^ ValueRef  取代了 %12 这样的显式变量定义 改为 InstValue 隐式传递
     // 因为 InstRef <==> Slot 完全等价
     /// 基本块参数
-    BlockParam(BlockRef, BlockParamRef), // ValueRef <=> let ValueRef = Phi[...]
+    BlockParam(BlockRef, usize), // 修复：使用索引 usize 代替 BlockParamRef
     /// 函数参数
-    FnParam(FnRef, FnParamRef),
+    FnParam(FnRef, usize), // 修复：同样为函数参数使用索引
 
     // === 内存和函数引用 ===
     /// 内存区域引用
@@ -638,6 +638,9 @@ pub struct Function {
     pub blocks: RefMap<BlockRef, Block>,
     /// 所有指令的存储
     pub instructions: RefMap<InstRef, Instruction>,
+
+    /// 这个成本由 SpillCostAnalysisPass 计算，并在寄存器分配期间使用。
+    pub spill_costs: RefSecMap<InstRef, u32>,
     /// 函数内存信息
     pub memory_layout: MemoryLayout,
 

@@ -25,6 +25,15 @@ pub struct SSAGenPass;
 enum BuiltinParamType {
     Int,
     IntPtr,
+    Float,    // 新增
+    FloatPtr, // 新增
+}
+
+// 新增：用于描述内建函数返回类型的辅助枚举
+enum BuiltinReturnType {
+    Void,
+    Int,
+    Float,
 }
 
 impl SSAGenPass {
@@ -35,7 +44,7 @@ impl SSAGenPass {
     fn declare_function(
         &self,
         ssa_ctx: &mut ssa::SSAContext,
-        ast_ctx: &ast::AstContext, 
+        ast_ctx: &ast::AstContext,
         global_symbols: &mut SymbolTable,
         func_decl: &ast::FuncDecl,
     ) -> CEResult<()> {
@@ -43,9 +52,21 @@ impl SSAGenPass {
         let mut param_ssa_types = Vec::new();
         for param in &func_decl.params {
             let param_ty_ref = if !param.ty.dimensions.is_empty() {
-                // 数组参数退化为指向其基类型的指针
-                let base_ty = self.convert_base_type(ssa_ctx, param.ty.base)?;
-                ssa_ctx.get_pointer_type(base_ty)
+                // 数组参数退化为指向其第一个元素的指针。
+                // 例如:
+                //   int a[10][20] -> ptr<[20] x int>
+                //   int a[]       -> ptr<int>
+
+                // 1. 克隆一份 AST 类型，但去掉最外层的维度
+                let mut pointee_ast_ty = param.ty.clone();
+                pointee_ast_ty.dimensions.remove(0);
+
+                // 2. 转换这个新的 "pointee" AST 类型为 SSA 类型
+                let pointee_ssa_ty =
+                    self.convert_ast_type(ssa_ctx, ast_ctx, global_symbols, &pointee_ast_ty)?;
+
+                // 3. 获取指向该 SSA 类型的指针
+                ssa_ctx.get_pointer_type(pointee_ssa_ty)
             } else {
                 self.convert_ast_type(ssa_ctx, ast_ctx, global_symbols, &param.ty)?
             };
@@ -81,6 +102,7 @@ impl SSAGenPass {
             scope_depth: 0,
             is_address_taken: false,
             use_count: 0,
+            decayed_ptr: None,
         };
         global_symbols.define(symbol);
 
@@ -94,36 +116,69 @@ impl SSAGenPass {
         ssa_ctx: &mut ssa::SSAContext,
         global_symbols: &mut SymbolTable,
     ) -> CEResult<()> {
-        // 定义内建函数的抽象签名: (名称, [参数类型], 返回类型是否为int)
+        // 定义内建函数的抽象签名: (名称, [参数类型], 返回类型)
         let builtins = vec![
-            ("getint", vec![], true),
-            ("getch", vec![], true),
-            ("getarray", vec![BuiltinParamType::IntPtr], true),
-            ("putint", vec![BuiltinParamType::Int], false),
-            ("putch", vec![BuiltinParamType::Int], false),
+            // --- 整数/字符 I/O ---
+            ("getint", vec![], BuiltinReturnType::Int),
+            ("getch", vec![], BuiltinReturnType::Int),
+            (
+                "getarray",
+                vec![BuiltinParamType::IntPtr],
+                BuiltinReturnType::Int,
+            ),
+            (
+                "putint",
+                vec![BuiltinParamType::Int],
+                BuiltinReturnType::Void,
+            ),
+            (
+                "putch",
+                vec![BuiltinParamType::Int],
+                BuiltinReturnType::Void,
+            ),
             (
                 "putarray",
                 vec![BuiltinParamType::Int, BuiltinParamType::IntPtr],
-                false,
+                BuiltinReturnType::Void,
             ),
-            ("starttime", vec![], false),
-            ("stoptime", vec![], false),
+            // --- 浮点 I/O ---
+            ("getfloat", vec![], BuiltinReturnType::Float),
+            (
+                "getfarray",
+                vec![BuiltinParamType::FloatPtr],
+                BuiltinReturnType::Int,
+            ),
+            (
+                "putfloat",
+                vec![BuiltinParamType::Float],
+                BuiltinReturnType::Void,
+            ),
+            (
+                "putfarray",
+                vec![BuiltinParamType::Int, BuiltinParamType::FloatPtr],
+                BuiltinReturnType::Void,
+            ),
+            // --- 计时函数 ---
+            ("starttime", vec![], BuiltinReturnType::Void),
+            ("stoptime", vec![], BuiltinReturnType::Void),
         ];
 
-        for (name, params_sig, ret_is_int) in builtins {
+        for (name, params_sig, ret_type) in builtins {
             // 将抽象签名解析为具体的 SSA 类型引用
             let mut param_ssa_types = Vec::new();
             for p_sig in params_sig {
                 let ty = match p_sig {
                     BuiltinParamType::Int => ssa_ctx.int32_ty,
                     BuiltinParamType::IntPtr => ssa_ctx.get_pointer_type(ssa_ctx.int32_ty),
+                    BuiltinParamType::Float => ssa_ctx.f32_ty,
+                    BuiltinParamType::FloatPtr => ssa_ctx.get_pointer_type(ssa_ctx.f32_ty),
                 };
                 param_ssa_types.push(ty);
             }
-            let ret_ty_ref = if ret_is_int {
-                ssa_ctx.int32_ty
-            } else {
-                ssa_ctx.unit_ty
+            let ret_ty_ref = match ret_type {
+                BuiltinReturnType::Void => ssa_ctx.unit_ty,
+                BuiltinReturnType::Int => ssa_ctx.int32_ty,
+                BuiltinReturnType::Float => ssa_ctx.f32_ty,
             };
 
             // 创建函数类型
@@ -151,6 +206,7 @@ impl SSAGenPass {
                 scope_depth: 0,
                 is_address_taken: false,
                 use_count: 0,
+                decayed_ptr: None,
             };
             global_symbols.define(symbol);
         }
@@ -224,7 +280,7 @@ impl CompilerPass for SSAGenPass {
         CompilerStage::SSA
     }
 
-    fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
+        fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
         let ast_ctx = ctx
             .ast_context
             .as_ref()
@@ -236,89 +292,79 @@ impl CompilerPass for SSAGenPass {
         let mut ssa_ctx = ssa::SSAContext::new();
         let mut global_symbols = SymbolTable::new();
 
-        // --- 首先声明所有内建函数 ---
+        // --- 1. 声明内建函数 ---
         self.declare_builtin_functions(&mut ssa_ctx, &mut global_symbols)?;
 
         let comp_unit = ast_ctx.get_comp_unit(ast_root).unwrap();
 
-        // --- 声明所有全局函数 ---
-        // 这一遍确保了所有函数签名在构建任何函数体之前都是已知的，从而支持前向引用。
-    for &decl_ref in &comp_unit.items {
-        let decl = ast_ctx.get_decl(decl_ref).unwrap();
-        if let ast::DeclKind::Function(func_decl) = &decl.kind {
-            // 错误修复：传递 ast_ctx
-            self.declare_function(&mut ssa_ctx, ast_ctx, &mut global_symbols, func_decl)?;
-        }
-    }
+        // --- 2. 第一遍: 声明所有全局常量 ---
+        // 这样常量（如数组维度）在后续的类型解析中就可用了。
+        for &decl_ref in &comp_unit.items {
+            let decl = ast_ctx.get_decl(decl_ref).unwrap();
+            if let ast::DeclKind::Const(const_decl) = &decl.kind {
+                for item in &const_decl.items {
+                    // 注意：此时我们可能无法完全解析依赖于其他常量的数组类型，
+                    // 但对于简单的常量（如 `const int N = 10;`），其类型是直接的。
+                    let ty_ref =
+                        self.convert_ast_type(&mut ssa_ctx, ast_ctx, &global_symbols, &item.ty)?;
 
-        // --- 定义函数体和全局常量 ---
-        // 按照声明顺序处理，这自然地解决了常量之间的依赖关系。
+                    let const_val = {
+                        let const_eval = ConstEvaluator::new(ast_ctx, &global_symbols);
+                        const_eval.eval(item.init)?
+                    };
+
+                    let symbol = Symbol {
+                        name: item.name.clone(),
+                        kind: SymbolKind::Const,
+                        value: const_val,
+                        ty: ty_ref,
+                        ast_ty: item.ty.clone(),
+                        is_mutable: false,
+                        alloc_inst: None,
+                        scope_depth: 0,
+                        is_address_taken: false,
+                        use_count: 0,
+                        decayed_ptr: None,
+                    };
+                    global_symbols.define(symbol);
+                }
+            }
+        }
+
+        // --- 3. 第二遍: 声明所有全局函数 ---
+        // 现在可以安全地解析函数签名中依赖于全局常量的类型。
+        for &decl_ref in &comp_unit.items {
+            let decl = ast_ctx.get_decl(decl_ref).unwrap();
+            if let ast::DeclKind::Function(func_decl) = &decl.kind {
+                self.declare_function(&mut ssa_ctx, ast_ctx, &mut global_symbols, func_decl)?;
+            }
+        }
+
+        // --- 4. 第三遍: 定义全局变量和函数体 ---
         for &decl_ref in &comp_unit.items {
             let decl = ast_ctx.get_decl(decl_ref).unwrap();
             match &decl.kind {
                 ast::DeclKind::Function(func_decl) => {
-                    // 查找之前创建的函数引用
                     let func_symbol = global_symbols.lookup(&func_decl.name).unwrap();
                     let func_ref = func_symbol.value.as_function().unwrap();
-
-                    // 创建 FunctionBuilder，传递整个 ssa_ctx 的可变引用
                     let mut builder = FunctionBuilder::new(&mut ssa_ctx, ast_ctx, func_ref);
-
-                    // 将全局符号表克隆到 builder 中，以便它可以解析全局函数/常量
                     builder.symbol_table = global_symbols.clone();
-
-                    // 构建函数体
                     builder.build(func_decl)?;
                 }
-                ast::DeclKind::Const(const_decl) => {
-                    // 处理每个常量项
-                    for item in &const_decl.items {
-                         let ty_ref = self.convert_ast_type(
-                        &mut ssa_ctx,
-                        ast_ctx,
-                        &global_symbols,
-                        &item.ty,
-                    )?;
-
-                        // 创建常量求值器，只在需要时借用 global_symbols
-                        let const_val = {
-                            let const_eval = ConstEvaluator::new(ast_ctx, &global_symbols);
-                            const_eval.eval(item.init)?
-                        }; // const_eval 在这里被销毁，释放对 global_symbols 的借用
-
-                        // 现在可以安全地可变借用 global_symbols
-                        let symbol = Symbol {
-                            name: item.name.clone(),
-                            kind: SymbolKind::Const,
-                            value: const_val,
-                            ty: ty_ref,
-                            ast_ty: item.ty.clone(),
-                            is_mutable: false,
-                            alloc_inst: None,
-                            scope_depth: 0, // 全局作用域
-                            is_address_taken: false,
-                            use_count: 0,
-                        };
-                        // 立即定义符号，使其对后续的常量声明可见
-                        global_symbols.define(symbol);
-                    }
-                }
                 ast::DeclKind::Var(var_decl) => {
-                    // 支持全局变量
                     for item in &var_decl.items {
-                           let ty_ref = self.convert_ast_type(
-                        &mut ssa_ctx,
-                        ast_ctx,
-                        &global_symbols,
-                        &item.ty,
-                    )?;
+                        let ty_ref = self.convert_ast_type(
+                            &mut ssa_ctx,
+                            ast_ctx,
+                            &global_symbols,
+                            &item.ty,
+                        )?;
 
-                        // 全局变量的初始化必须是常量表达式
                         let init_val = if let Some(init_expr_ref) = item.init {
                             let const_eval = ConstEvaluator::new(ast_ctx, &global_symbols);
                             Some(const_eval.eval(init_expr_ref)?)
                         } else {
-                            None // 默认零初始化
+                            None
                         };
 
                         let mut global_ir_symbol = ssa::Symbol {
@@ -343,14 +389,17 @@ impl CompilerPass for SSAGenPass {
                             scope_depth: 0,
                             is_address_taken: true,
                             use_count: 0,
+                            decayed_ptr: None,
                         };
                         global_symbols.define(symbol);
                     }
                 }
+                ast::DeclKind::Const(_) => {
+                    // 在第一遍中已处理，此处跳过。
+                }
             }
         }
 
-        // 将生成的 SSA 上下文存储到主编译器上下文中
         ctx.ssa_context = Some(ssa_ctx);
         ctx.cur_stage = self.stage();
 

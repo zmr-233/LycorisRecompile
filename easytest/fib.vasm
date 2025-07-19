@@ -1,0 +1,132 @@
+; Final IR with Physical Registers (post-cleanup):
+
+=== Functions ===
+fn fib() {
+.L0:
+    addi sp, sp, -32
+    sd ra, 24(sp)
+    sd s0, 16(sp)
+    sd s1, 8(sp)
+    sd s2, 0(sp)
+    addi s0, sp, 32
+    mv s1, a0
+    li t0, 1
+    slt t0, t0, s1
+    xori t0, t0, 1
+    br t0, then: .L1, else: .L2
+.L1:
+    ld s2, 0(sp)
+    ld s1, 8(sp)
+    ld s0, 16(sp)
+    ld ra, 24(sp)
+    addi sp, sp, 32
+    ret s1
+.L2:
+    j .L3
+.L3:
+    li t0, 1
+    subw t0, s1, t0
+    a0 = call fib (t0)
+    mv s2, a0
+    li t0, 2
+    subw t0, s1, t0
+    a0 = call fib (t0)
+    mv s1, a0
+    addw t0, s2, s1
+    ld s2, 0(sp)
+    ld s1, 8(sp)
+    ld s0, 16(sp)
+    ld ra, 24(sp)
+    addi sp, sp, 32
+    ret t0
+}
+
+fn main() {
+.L8:
+    addi sp, sp, -32
+    sd ra, 24(sp)
+    sd s0, 16(sp)
+    sd s1, 8(sp)
+    addi s0, sp, 32
+    a0 = call getint
+    mv s1, a0
+    li t0, 0
+    slt t0, t0, s1
+    xori t0, t0, 1
+    br t0, then: .L9, else: .L10
+.L9:
+    li t0, 0
+    call putint (t0)
+    li t0, 10
+    call putch (t0)
+    li t0, 0
+    ld s1, 8(sp)
+    ld s0, 16(sp)
+    ld ra, 24(sp)
+    addi sp, sp, 32
+    ret t0
+.L10:
+    j .L11
+.L11:
+    li t0, 10
+    slt t0, t0, s1
+    br t0, then: .L12, else: .L13
+.L12:
+    li t0, 10
+    mv s1, t0
+    j .L14
+.L13:
+    j .L14
+.L14:
+    call starttime
+    call printFibSequence (s1)
+    call stoptime
+    li t0, 0
+    ld s1, 8(sp)
+    ld s0, 16(sp)
+    ld ra, 24(sp)
+    addi sp, sp, 32
+    ret t0
+}
+
+fn printFibSequence() {
+.L4:
+    addi sp, sp, -448
+    sd ra, 440(sp)
+    sd s0, 432(sp)
+    sd s1, 424(sp)
+    sd s2, 416(sp)
+    sd s3, 408(sp)
+    sd s4, 400(sp)
+    addi s0, sp, 448
+    mv s2, a0
+    addi s1, s0, -400
+    li t1, 0
+    mv s3, t1
+    j .L5
+.L5:
+    slt t1, s3, s2
+    br t1, then: .L6, else: .L7
+.L6:
+    a0 = call fib (s3)
+    mv s4, a0
+    mv t0, s1
+    li t1, 4
+    mulw t1, t1, s3
+    add t1, t0, t1
+    sw s4, 0(t1)
+    li t1, 1
+    addw t1, s3, t1
+    mv s3, t1
+    j .L5
+.L7:
+    call putarray (s2, t0)
+    ld s4, 400(sp)
+    ld s3, 408(sp)
+    ld s2, 416(sp)
+    ld s1, 424(sp)
+    ld s0, 432(sp)
+    ld ra, 440(sp)
+    addi sp, sp, 448
+    ret
+}

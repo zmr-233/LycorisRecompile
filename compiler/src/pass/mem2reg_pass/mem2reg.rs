@@ -221,10 +221,11 @@ impl<'a> Mem2RegRunner<'a> {
     /// 步骤 3: 遍历支配树，重命名所有对可提升变量的 Load/Store。
     fn rename_vars(&mut self) {
         let mut renaming_stack: HashMap<InstRef, Vec<Value>> = HashMap::new();
-        for alloc_ref in self.promotable_allocs.keys() {
-            // 使用一个代表“未定义”的值来初始化。
-            // `Value::Unit` 是一个临时的选择，一个真正的 `Value::Undef` 会更好。
-            renaming_stack.insert(*alloc_ref, vec![Value::Unit]);
+        for (alloc_ref, alloc_ty) in &self.promotable_allocs {
+            // 修复：使用类型化的“未定义”值（零）代替 Value::Unit。
+            // 这可以防止在处理未初始化变量读取时将 Value::Unit 泄漏到 IR 中。
+            let undef_val = self.get_undef_for_type(*alloc_ty);
+            renaming_stack.insert(*alloc_ref, vec![undef_val]);
         }
 
         let entry_block = self.func().entry;
@@ -242,10 +243,8 @@ impl<'a> Mem2RegRunner<'a> {
         // 1. 处理块参数 (Phi 节点)
         if let Some(params_for_block) = self.block_params.get(&block_ref).cloned() {
             for (&alloc_ref, &param_idx) in &params_for_block {
-                // 注意：这里的 from_ffi 是为了构造 Value 枚举，我们知道 param_idx 是一个合法的、小的索引。
-                // 更好的长期方案是修改 Value::BlockParam 的定义。
-                let param_ref = BlockParamRef::from(slotmap::KeyData::from_ffi(param_idx as u64));
-                let new_val = Value::BlockParam(block_ref, param_ref);
+                // 修复：Value::BlockParam 现在接受一个 usize 索引。
+                let new_val = Value::BlockParam(block_ref, param_idx);
                 renaming_stack.get_mut(&alloc_ref).unwrap().push(new_val);
                 *pushed_counts.entry(alloc_ref).or_default() += 1;
             }
@@ -430,6 +429,21 @@ impl<'a> Mem2RegRunner<'a> {
     }
 
     // --- 辅助函数 ---
+
+    /// 为给定类型创建一个代表“未定义”的默认值（通常是零）。
+    fn get_undef_for_type(&self, ty: TypeRef) -> Value {
+        let type_data = &self.ssa_ctx.types[ty];
+        match type_data {
+            TypeData::Int32 => Value::Int32(0),
+            TypeData::UInt32 => Value::UInt32(0),
+            TypeData::Float32 => Value::Float32(0.0),
+            TypeData::Bool => Value::Bool(false),
+            // 指针类型的 "undef" 是 null，可以用整数 0 表示。
+            TypeData::Ptr { .. } => Value::Int32(0),
+            // 对于其他类型，我们暂时用 Unit，但这不应该发生在可提升的变量上。
+            _ => Value::Unit,
+        }
+    }
 
     fn find_defining_blocks(&self, alloc_ref: InstRef) -> HashSet<BlockRef> {
         let mut blocks = HashSet::new();

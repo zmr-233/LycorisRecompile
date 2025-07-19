@@ -1,0 +1,108 @@
+=== Types ===
+TypeRef(1v1): Unit
+TypeRef(2v1): Bool
+TypeRef(3v1): Int32
+TypeRef(4v1): Float32
+TypeRef(5v1): Function { params: [], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(6v1): Function { params: [], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(7v1): Ptr { pointee: TypeRef(3v1), space: Stack }
+TypeRef(8v1): Function { params: [TypeRef(7v1)], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(9v1): Function { params: [TypeRef(3v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(10v1): Function { params: [TypeRef(3v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(11v1): Function { params: [TypeRef(3v1), TypeRef(7v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(12v1): Function { params: [], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(13v1): Function { params: [], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(14v1): Function { params: [TypeRef(3v1)], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(15v1): Function { params: [TypeRef(3v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(16v1): Function { params: [], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(17v1): Aggregate(AggType { kind: Array(Const(100)), fields: [TypeRef(3v1)] })
+TypeRef(18v1): Ptr { pointee: TypeRef(17v1), space: Stack }
+
+=== Globals ===
+
+=== Functions ===
+fn getint (FnRef(1v1)) {
+}
+
+fn getch (FnRef(2v1)) {
+}
+
+fn getarray (FnRef(3v1)) {
+}
+
+fn putint (FnRef(4v1)) {
+}
+
+fn putch (FnRef(5v1)) {
+}
+
+fn putarray (FnRef(6v1)) {
+}
+
+fn starttime (FnRef(7v1)) {
+}
+
+fn stoptime (FnRef(8v1)) {
+}
+
+fn fib (FnRef(9v1)) {
+  BlockRef(1v1):
+    InstRef(4v1): Op { ty: TypeRef(2v1), op: LeI, vals: Values([FnParam(FnRef(9v1), 0), Int32(1)]) }
+    term: Branch { cond: InstValue(InstRef(4v1)), then_block: BlockRef(2v1), then_args: Values([]), else_block: BlockRef(3v1), else_args: Values([]) }
+  BlockRef(2v1):
+    term: Return { val: Some(FnParam(FnRef(9v1), 0)) }
+  BlockRef(3v1):
+    term: Jump { target: BlockRef(4v1), args: Values([]) }
+  BlockRef(4v1):
+    InstRef(7v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([FnParam(FnRef(9v1), 0), Int32(1)]) }
+    InstRef(8v1): CallDirect { ty: TypeRef(3v1), func: FnRef(9v1), args: Values([InstValue(InstRef(7v1))]) }
+    InstRef(10v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([FnParam(FnRef(9v1), 0), Int32(2)]) }
+    InstRef(11v1): CallDirect { ty: TypeRef(3v1), func: FnRef(9v1), args: Values([InstValue(InstRef(10v1))]) }
+    InstRef(12v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(8v1)), InstValue(InstRef(11v1))]) }
+    term: Return { val: Some(InstValue(InstRef(12v1))) }
+}
+
+fn printFibSequence (FnRef(10v1)) {
+  BlockRef(1v1):
+    InstRef(5v1): Alloc { ty: TypeRef(18v1), mem: MemRef(4v1), fills: Undef }
+    term: Jump { target: BlockRef(2v1), args: Values([Int32(0)]) }
+  BlockRef(2v1):
+    InstRef(8v1): Op { ty: TypeRef(2v1), op: LtI, vals: Values([BlockParam(BlockRef(2v1), 0), FnParam(FnRef(10v1), 0)]) }
+    term: Branch { cond: InstValue(InstRef(8v1)), then_block: BlockRef(3v1), then_args: Values([]), else_block: BlockRef(4v1), else_args: Values([]) }
+  BlockRef(3v1):
+    InstRef(10v1): CallDirect { ty: TypeRef(3v1), func: FnRef(9v1), args: Values([BlockParam(BlockRef(2v1), 0)]) }
+    InstRef(11v1): Op { ty: TypeRef(7v1), op: Bitcast, vals: Values([InstValue(InstRef(5v1))]) }
+    InstRef(13v1): GetElemPtr { ty: TypeRef(7v1), base: InstValue(InstRef(11v1)), path: [Index { scale: 4, idx: BlockParam(BlockRef(2v1), 0) }] }
+    InstRef(14v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(13v1)), val: InstValue(InstRef(10v1)) }
+    InstRef(16v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([BlockParam(BlockRef(2v1), 0), Int32(1)]) }
+    term: Jump { target: BlockRef(2v1), args: Values([InstValue(InstRef(16v1))]) }
+  BlockRef(4v1):
+    InstRef(19v1): CallDirect { ty: TypeRef(1v1), func: FnRef(6v1), args: Values([FnParam(FnRef(10v1), 0), InstValue(InstRef(11v1))]) }
+    term: Return { val: None }
+}
+
+fn main (FnRef(11v1)) {
+  BlockRef(1v1):
+    InstRef(2v1): CallDirect { ty: TypeRef(3v1), func: FnRef(1v1), args: Values([]) }
+    InstRef(5v1): Op { ty: TypeRef(2v1), op: LeI, vals: Values([InstValue(InstRef(2v1)), Int32(0)]) }
+    term: Branch { cond: InstValue(InstRef(5v1)), then_block: BlockRef(2v1), then_args: Values([]), else_block: BlockRef(3v1), else_args: Values([]) }
+  BlockRef(2v1):
+    InstRef(6v1): CallDirect { ty: TypeRef(1v1), func: FnRef(4v1), args: Values([Int32(0)]) }
+    InstRef(7v1): CallDirect { ty: TypeRef(1v1), func: FnRef(5v1), args: Values([Int32(10)]) }
+    term: Return { val: Some(Int32(0)) }
+  BlockRef(3v1):
+    term: Jump { target: BlockRef(4v1), args: Values([]) }
+  BlockRef(4v1):
+    InstRef(9v1): Op { ty: TypeRef(2v1), op: GtI, vals: Values([InstValue(InstRef(2v1)), Int32(10)]) }
+    term: Branch { cond: InstValue(InstRef(9v1)), then_block: BlockRef(5v1), then_args: Values([]), else_block: BlockRef(6v1), else_args: Values([]) }
+  BlockRef(5v1):
+    term: Jump { target: BlockRef(7v1), args: Values([Int32(10)]) }
+  BlockRef(6v1):
+    term: Jump { target: BlockRef(7v1), args: Values([InstValue(InstRef(2v1))]) }
+  BlockRef(7v1):
+    InstRef(11v1): CallDirect { ty: TypeRef(1v1), func: FnRef(7v1), args: Values([]) }
+    InstRef(13v1): CallDirect { ty: TypeRef(1v1), func: FnRef(10v1), args: Values([BlockParam(BlockRef(7v1), 0)]) }
+    InstRef(14v1): CallDirect { ty: TypeRef(1v1), func: FnRef(8v1), args: Values([]) }
+    term: Return { val: Some(Int32(0)) }
+}
+

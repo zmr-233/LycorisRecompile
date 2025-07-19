@@ -74,48 +74,33 @@ impl<'a> FunctionBuilder<'a> {
             let func_ty = self.get_current_function().ty;
             let (params, _) = self.ssa_ctx.types[func_ty].as_function().unwrap();
             let param_ssa_ty = params[i];
-            let fn_param_ref = FnParamRef::from(slotmap::KeyData::from_ffi(i as u64));
-            let param_val = ssa::Value::FnParam(self.func_ref, fn_param_ref);
 
-            // --- 关键修复：区别对待指针/数组和标量参数 ---
-            if self.ssa_ctx.types[param_ssa_ty].is_aggregate()
-                || matches!(self.ssa_ctx.types[param_ssa_ty], ssa::TypeData::Ptr { .. })
-            {
-                // 对于指针或数组类型，直接使用 FnParam 作为其值。
-                // 符号的值就是这个指针。
-                let symbol = Symbol {
-                    name: param.name.clone(),
-                    kind: SymbolKind::LocalVar, // 仍然是局部变量
-                    value: param_val,           // 值是 FnParam，而不是 Alloc
-                    ty: param_ssa_ty,           // 类型是 ptr<T> 或 ptr<[N x T]>
-                    ast_ty: param.ty.clone(),
-                    is_mutable: true,
-                    alloc_inst: None, // 没有为它创建 Alloc
-                    scope_depth: self.symbol_table.get_current_scope_depth(),
-                    is_address_taken: true, // 指针/数组天生地址被获取
-                    use_count: 0,
-                };
-                self.symbol_table.define(symbol);
-            } else {
-                // 对于标量类型，仍然使用 Alloc/Store，以便 mem2reg 处理。
-                let alloc_inst_ref = self.append_alloc(param_ssa_ty, &param.name);
-                let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
-                self.append_store(alloc_ptr.clone(), param_val);
+            // 为参数分配栈空间
+            let alloc_inst_ref = self.append_alloc(param_ssa_ty, &param.name);
+            let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
 
-                let symbol = Symbol {
-                    name: param.name.clone(),
-                    kind: SymbolKind::LocalVar,
-                    value: alloc_ptr, // 符号的值是指向其栈槽的指针
-                    ty: self.ssa_ctx.get_pointer_type(param_ssa_ty),
-                    ast_ty: param.ty.clone(),
-                    is_mutable: true,
-                    alloc_inst: Some(alloc_inst_ref),
-                    scope_depth: self.symbol_table.get_current_scope_depth(),
-                    is_address_taken: false,
-                    use_count: 0,
-                };
-                self.symbol_table.define(symbol);
-            }
+            // 修复：将传入的参数值存储到其栈分配中。
+            // 这是 mem2reg 正确工作的前提。
+            // 修复：直接使用 prelude 导入的 FnParamRef，而不是通过私有的 ssa:: 路径
+            let param_val = ssa::Value::FnParam(self.func_ref, i);
+            self.append_store(alloc_ptr.clone(), param_val);
+
+            // 符号的值是指向其栈槽的指针。
+            let symbol_ty = self.ssa_ctx.get_pointer_type(param_ssa_ty);
+            let symbol = Symbol {
+                name: param.name.clone(),
+                kind: SymbolKind::LocalVar,
+                value: alloc_ptr,
+                ty: symbol_ty,
+                ast_ty: param.ty.clone(),
+                is_mutable: true,
+                alloc_inst: Some(alloc_inst_ref),
+                scope_depth: self.symbol_table.get_current_scope_depth(),
+                is_address_taken: false,
+                use_count: 0,
+                decayed_ptr: None, // 新增
+            };
+            self.symbol_table.define(symbol);
         }
 
         // 4. 构建函数体。
@@ -341,6 +326,7 @@ impl<'a> FunctionBuilder<'a> {
                         scope_depth: self.symbol_table.get_current_scope_depth(),
                         is_address_taken: false,
                         use_count: 0,
+                        decayed_ptr: None, // 新增
                     };
 
                     if let Some(alloc_ref) = symbol.alloc_inst {
@@ -370,6 +356,7 @@ impl<'a> FunctionBuilder<'a> {
                         scope_depth: self.symbol_table.get_current_scope_depth(),
                         is_address_taken: false,
                         use_count: 0,
+                        decayed_ptr: None, // 新增
                     };
                     self.symbol_table.define(symbol);
                 }
@@ -385,6 +372,10 @@ impl<'a> FunctionBuilder<'a> {
         array_ty: TypeRef,
         init_list: &[ast::ExprRef],
     ) -> CEResult<()> {
+        if init_list.is_empty() {
+            return Ok(());
+        }
+
         let array_ty_data = self.ssa_ctx.types[array_ty].as_aggregate().ok_or_else(|| {
             CompilerError::ssa_gen_error("初始化列表只能用于数组类型".to_string())
         })?;
@@ -435,52 +426,89 @@ impl<'a> FunctionBuilder<'a> {
             ast::ExprKind::Int(val) => Ok(ssa::Value::Int32(val)),
             ast::ExprKind::Float(val) => Ok(ssa::Value::Float32(val)),
             ast::ExprKind::Ident(name) => {
-                let symbol = self
-                    .symbol_table
-                    .lookup(&name)
-                    .ok_or_else(|| {
-                        CompilerError::ssa_gen_error(format!("未找到标识符 '{}'", name))
-                    })?
-                    .clone();
+                // 修复：最终修复版本，严格分离不可变读取和可变写入，以解决借用冲突。
 
                 self.symbol_table.increment_use_count(&name);
 
+                // --- 阶段 1: 不可变地查找符号，处理所有可以立即返回的情况 ---
+                // 这个作用域只进行只读操作和提前返回。
+                {
+                    let symbol = self.symbol_table.lookup(&name).ok_or_else(|| {
+                        CompilerError::ssa_gen_error(format!("未找到标识符 '{}'", name))
+                    })?;
+
+                    match symbol.kind {
+                        SymbolKind::LocalVar => {
+                            let stored_ty = self.ssa_ctx.get_pointee_type(symbol.ty)?;
+                            if self.ssa_ctx.types[stored_ty].is_aggregate() {
+                                // 局部数组：检查缓存。
+                                if let Some(decayed) = &symbol.decayed_ptr {
+                                    return Ok(decayed.clone()); // 缓存命中，直接返回。
+                                }
+                                // 缓存未命中，将由阶段 2 处理。
+                            } else {
+                                // 局部标量：加载并返回。
+                                return Ok(self.append_load(symbol.value.clone(), stored_ty));
+                            }
+                        }
+                        SymbolKind::GlobalVar => {
+                            // 全局变量：需要生成指令，将由阶段 2 处理。
+                        }
+                        SymbolKind::Const | SymbolKind::Function => {
+                            // 常量和函数：直接返回值。
+                            return Ok(symbol.value.clone());
+                        }
+                    }
+                } // `symbol` 的不可变借用在此处结束。
+
+                // --- 阶段 2: 处理需要生成指令的情况 (全局变量 和 局部数组缓存未命中) ---
+                // 此处已没有对 self.symbol_table 的长时借用，可以安全地调用 &mut self 的方法。
+
+                // 我们需要再次查找符号，但这次借用是短暂的。
+                let symbol = self.symbol_table.lookup(&name).unwrap();
                 match symbol.kind {
                     SymbolKind::LocalVar => {
-                        // 这是一个局部变量的右值使用
+                        // 从 `symbol` 提取所需信息，以便尽快结束其不可变借用。
                         let alloc_ptr = symbol.value.clone();
-                        let stored_ty = self.ssa_ctx.get_pointee_type(symbol.ty)?;
+                        let symbol_ty = symbol.ty;
 
-                        if self.ssa_ctx.types[stored_ty].is_aggregate() {
-                            // 数组到指针的退化：
-                            // 数组的值是指向其第一个元素的指针。
-                            // `alloc_ptr` 的类型是 `ptr<[N x T]>`，我们需要将其转换为 `ptr<T>`。
-                            let elem_ty =
-                                self.ssa_ctx.types[stored_ty].as_aggregate().unwrap().fields[0];
-                            let elem_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
-                            self.append_bitcast(alloc_ptr, elem_ptr_ty)
-                        } else {
-                            // 这是一个标量，加载其值。
-                            Ok(self.append_load(alloc_ptr, stored_ty))
-                        }
+                        // 现在 `symbol` 的借用已结束，可以安全地对 `self.symbol_table` 进行可变借用。
+                        self.symbol_table.mark_address_taken(&name);
+
+                        // 此处必然是局部数组的缓存未命中情况。
+                        // 使用之前提取的信息。
+                        let pointee_ty = self.ssa_ctx.get_pointee_type(symbol_ty)?;
+
+                        let elem_ty = self.ssa_ctx.types[pointee_ty]
+                            .as_aggregate()
+                            .unwrap()
+                            .fields[0];
+                        let elem_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
+                        let result_ptr = self.append_bitcast(alloc_ptr, elem_ptr_ty)?;
+
+                        // 更新缓存
+                        self.symbol_table.lookup_mut(&name).unwrap().decayed_ptr =
+                            Some(result_ptr.clone());
+
+                        Ok(result_ptr)
                     }
                     SymbolKind::GlobalVar => {
                         let symbol_ref = match symbol.value {
                             ssa::Value::Symbol(s_ref) => s_ref,
                             _ => return Err(CompilerError::ssa_gen_error("无效的全局变量符号值")),
                         };
+                        let symbol_ty = symbol.ty; // 复制类型，避免后续借用问题
 
-                        // 获取全局变量的地址。类型是 `ptr<[N x T]>` 或 `ptr<T>`。
-                        let addr_inst = ssa::Instruction::LoadSymbol {
-                            ty: symbol.ty,
+                        // 现在可以安全地生成指令了
+                        let load_symbol_inst = ssa::Instruction::LoadSymbol {
+                            ty: symbol_ty,
                             symbol: symbol_ref,
                         };
-                        let addr_ptr = ssa::Value::InstValue(self.append_inst(addr_inst));
-                        let pointee_ty = self.ssa_ctx.get_pointee_type(symbol.ty)?;
+                        let addr_ptr = ssa::Value::InstValue(self.append_inst(load_symbol_inst));
 
+                        let pointee_ty = self.ssa_ctx.get_pointee_type(symbol_ty)?;
                         if self.ssa_ctx.types[pointee_ty].is_aggregate() {
-                            // 数组到指针的退化：
-                            // 将 `ptr<[N x T]>` 转换为 `ptr<T>`。
+                            // 全局数组 -> 退化为指向第一个元素的指针
                             let elem_ty = self.ssa_ctx.types[pointee_ty]
                                 .as_aggregate()
                                 .unwrap()
@@ -488,11 +516,11 @@ impl<'a> FunctionBuilder<'a> {
                             let elem_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
                             self.append_bitcast(addr_ptr, elem_ptr_ty)
                         } else {
-                            // 这是一个标量，加载其值。
+                            // 全局标量 -> 加载其值
                             Ok(self.append_load(addr_ptr, pointee_ty))
                         }
                     }
-                    SymbolKind::Const | SymbolKind::Function => Ok(symbol.value.clone()),
+                    _ => unreachable!("这些情况已在阶段 1 中处理"),
                 }
             }
             ast::ExprKind::Binary { lhs, op, rhs } => self.build_binary_expr(lhs, op, rhs),
@@ -662,6 +690,13 @@ impl<'a> FunctionBuilder<'a> {
                 }
             }
             ast::ExprKind::Index { array, index } => {
+                // 在处理索引之前，我们必须标记基数组的地址已被获取。
+                // 我们需要检查 `array` 表达式是否是一个简单的标识符。
+                let array_expr = self.ast_ctx.get_expr(array).unwrap();
+                if let ast::ExprKind::Ident(array_name) = &array_expr.kind {
+                    self.symbol_table.mark_address_taken(array_name);
+                }
+
                 // `array` 是一个表达式，其计算结果应该是一个指针。
                 // 经过上面的修改，`build_expr(array)` 现在总是返回一个退化后的指针，类型为 `ptr<T>`。
                 let base_ptr = self.build_expr(array)?;
@@ -902,7 +937,7 @@ impl<'a> FunctionBuilder<'a> {
             temp_map.keys().next().unwrap()
         };
 
-        Ok(ssa::Value::BlockParam(merge_block, block_param_ref))
+        Ok(ssa::Value::BlockParam(merge_block, 0))
     }
 
     fn append_val_to_bool(&mut self, val: ssa::Value, val_ty: TypeRef) -> CEResult<ssa::Value> {
@@ -973,18 +1008,17 @@ impl<'a> FunctionBuilder<'a> {
                     CompilerError::ssa_gen_error(format!("指令 {:?} 不产生值", inst))
                 })
             }
-            ssa::Value::FnParam(_, param_ref) => {
+            ssa::Value::FnParam(_, param_idx) => {
                 let func_ty = self.get_current_function().ty;
                 let (params, _) = self.ssa_ctx.types[func_ty].as_function().unwrap();
-                let param_index = param_ref.data().as_ffi() as usize;
-                Ok(params[param_index])
+                Ok(params[*param_idx])
             }
-            ssa::Value::BlockParam(block_ref, param_ref) => {
+            // 修复：param_idx 现在直接是 usize，不再是 Ref 类型。
+            ssa::Value::BlockParam(block_ref, param_idx) => {
                 let block = self.get_current_function().blocks[*block_ref]
                     .as_basic()
                     .unwrap();
-                let param_index = param_ref.data().as_ffi() as usize;
-                Ok(block.params[param_index])
+                Ok(block.params[*param_idx])
             }
             _ => Err(CompilerError::ssa_gen_error(format!(
                 "无法确定值的类型: {:?}",

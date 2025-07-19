@@ -57,6 +57,11 @@ pub struct Symbol {
     /// 对于局部变量，如果 use_count 为 0 且地址未被获取，它可能是死代码。
     /// 在 `build_expr` 中被递增。
     pub use_count: u32,
+
+    /// 对于数组，此字段缓存其退化为指向第一个元素的指针后的 SSA 值。
+    /// 这可以避免在每次使用数组时都生成冗余的 `Bitcast` 指令。
+    /// 在 `FunctionBuilder::build_expr` 中被填充和使用。
+    pub decayed_ptr: Option<ssa::Value>,
 }
 
 /// 代表一个词法作用域，存储该作用域内定义的符号。
