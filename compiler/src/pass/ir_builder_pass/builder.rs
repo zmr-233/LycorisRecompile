@@ -74,34 +74,48 @@ impl<'a> FunctionBuilder<'a> {
             let func_ty = self.get_current_function().ty;
             let (params, _) = self.ssa_ctx.types[func_ty].as_function().unwrap();
             let param_ssa_ty = params[i];
-
-            // 为参数分配栈空间
-            let alloc_inst_ref = self.append_alloc(param_ssa_ty, &param.name);
-            let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
-
-            // 修复：将传入的参数值存储到其栈分配中。
-            // 这是 mem2reg 正确工作的前提。
-            // 修复：直接使用 prelude 导入的 FnParamRef，而不是通过私有的 ssa:: 路径
             let fn_param_ref = FnParamRef::from(slotmap::KeyData::from_ffi(i as u64));
             let param_val = ssa::Value::FnParam(self.func_ref, fn_param_ref);
-            self.append_store(alloc_ptr.clone(), param_val);
 
+            // --- 关键修复：区别对待指针/数组和标量参数 ---
+            if self.ssa_ctx.types[param_ssa_ty].is_aggregate()
+                || matches!(self.ssa_ctx.types[param_ssa_ty], ssa::TypeData::Ptr { .. })
+            {
+                // 对于指针或数组类型，直接使用 FnParam 作为其值。
+                // 符号的值就是这个指针。
+                let symbol = Symbol {
+                    name: param.name.clone(),
+                    kind: SymbolKind::LocalVar, // 仍然是局部变量
+                    value: param_val,           // 值是 FnParam，而不是 Alloc
+                    ty: param_ssa_ty,           // 类型是 ptr<T> 或 ptr<[N x T]>
+                    ast_ty: param.ty.clone(),
+                    is_mutable: true,
+                    alloc_inst: None, // 没有为它创建 Alloc
+                    scope_depth: self.symbol_table.get_current_scope_depth(),
+                    is_address_taken: true, // 指针/数组天生地址被获取
+                    use_count: 0,
+                };
+                self.symbol_table.define(symbol);
+            } else {
+                // 对于标量类型，仍然使用 Alloc/Store，以便 mem2reg 处理。
+                let alloc_inst_ref = self.append_alloc(param_ssa_ty, &param.name);
+                let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
+                self.append_store(alloc_ptr.clone(), param_val);
 
-            // 符号的值是指向其栈槽的指针。
-            let symbol_ty = self.ssa_ctx.get_pointer_type(param_ssa_ty);
-            let symbol = Symbol {
-                name: param.name.clone(),
-                kind: SymbolKind::LocalVar,
-                value: alloc_ptr,
-                ty: symbol_ty,
-                ast_ty: param.ty.clone(),
-                is_mutable: true,
-                alloc_inst: Some(alloc_inst_ref),
-                scope_depth: self.symbol_table.get_current_scope_depth(),
-                is_address_taken: false,
-                use_count: 0,
-            };
-            self.symbol_table.define(symbol);
+                let symbol = Symbol {
+                    name: param.name.clone(),
+                    kind: SymbolKind::LocalVar,
+                    value: alloc_ptr, // 符号的值是指向其栈槽的指针
+                    ty: self.ssa_ctx.get_pointer_type(param_ssa_ty),
+                    ast_ty: param.ty.clone(),
+                    is_mutable: true,
+                    alloc_inst: Some(alloc_inst_ref),
+                    scope_depth: self.symbol_table.get_current_scope_depth(),
+                    is_address_taken: false,
+                    use_count: 0,
+                };
+                self.symbol_table.define(symbol);
+            }
         }
 
         // 4. 构建函数体。
