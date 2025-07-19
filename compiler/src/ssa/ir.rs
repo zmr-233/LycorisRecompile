@@ -73,8 +73,8 @@ pub enum TypeData {
     // 多维数组平铺为单层 ArrayPtr
     // 例如 int[2][3] 应该是 ArrayPtr { elem: int32, dims: [Some(2), Some(3)] }
     ArrayPtr {
-        elem: TypeRef,          // 元素类型
-        dims: Vec<Option<u32>>, // 维度 -- None表示未知维度
+        elem: TypeRef,   // 元素类型
+        dims: U32OptVec, // 维度 -- None表示未知维度
     },
 }
 
@@ -84,7 +84,7 @@ pub struct ArrayDesc {
     /// 元素类型
     pub elem: TypeRef,
     /// 维度信息（None表示未知，用于函数参数）
-    pub dims: Vec<Option<u32>>,
+    pub dims: U32OptVec,
     /// 是否为参数
     pub is_param: bool,
     /// 是否为常量数组
@@ -99,29 +99,29 @@ pub struct ArrayDesc {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub enum Value {
     /// 常量
-    #[strum(serialize = "{0}")]
-    Const(ConstValue),
+    #[strum(serialize = "{c}")]
+    Const { c: ConstValue },
     /// 指令结果
-    #[strum(serialize = "%inst.{0}")]
-    Inst(InstructionRef),
+    #[strum(serialize = "%inst.{inst}")]
+    Inst { inst: InstructionRef },
     /// 函数参数
-    #[strum(serialize = "arg.{0}")]
-    FnParam(u32),
+    #[strum(serialize = "arg.{idx}")]
+    FnParam { idx: u32 },
     /// 块参数
-    #[strum(serialize = "%bb{0}.p{1}")]
-    BlockParam(BasicBlockRef, u32),
+    #[strum(serialize = "%bb{block}.p{idx}")]
+    BlockParam { block: BasicBlockRef, idx: u32 },
     /// 数组内存版本
-    #[strum(serialize = "#mem.{0}")]
-    ArrayMem(ArrayMemRef),
+    #[strum(serialize = "#mem.{mem}")]
+    ArrayMem { mem: ArrayMemRef },
     /// 全局符号 -- 仅标量
-    #[strum(serialize = "@{0}")]
-    GlobalSymbol(GlobalRef),
+    #[strum(serialize = "@{sym}")]
+    GlobalSymbol { sym: GlobalRef },
     /// 全局变量内存版本
-    #[strum(serialize = "#mem.{0}")]
-    GlobalMem(ArrayMemRef),
+    #[strum(serialize = "#mem.{mem}")]
+    GlobalMem { mem: ArrayMemRef },
     // 仅仅用于AST -> PSSA 构造时占位符
-    #[strum(serialize = "@placeholder.{0}")]
-    Placeholder(i32),
+    #[strum(serialize = "@placeholder.{id}")]
+    Placeholder { id: i32 },
 }
 
 /// 常量值
@@ -131,14 +131,14 @@ pub enum ConstValue {
     #[strum(serialize = "unit")]
     Unit,
     /// 布尔值
-    #[strum(serialize = "{0}")]
-    Bool(bool),
+    #[strum(serialize = "{val}")]
+    Bool { val: bool },
     /// 32位整数
-    #[strum(serialize = "{0}")]
-    Int32(i32),
+    #[strum(serialize = "{val}")]
+    Int32 { val: i32 },
     /// 32位浮点数
-    #[strum(serialize = "{0}")]
-    Float32(f32),
+    #[strum(serialize = "{val}")]
+    Float32 { val: f32 },
 }
 
 //==============================================================================
@@ -168,9 +168,9 @@ pub struct ArrayMem {
 #[derive(Debug, Clone)]
 pub struct ArrayDims {
     /// 各维度大小
-    pub sizes: Vec<u32>,
+    pub sizes: U32Vec,
     /// 各维度步长（用于多维索引计算）
-    pub strides: Vec<u32>,
+    pub strides: U32Vec,
 }
 
 /// 访问模式
@@ -273,9 +273,9 @@ pub struct InstPool {
 /// 指令数据
 #[derive(Debug, Clone)]
 pub struct InstData {
-    pub inst: Instruction,  // 指令类型
-    pub ty: TypeRef,        // 结果类型
-    pub span: Option<Span>, // 源码位置
+    pub inst: Instruction, // 指令类型
+    pub ty: TypeRef,       // 结果类型
+    pub span: SpanOpt,     // 源码位置
 }
 
 /// 指令元数据
@@ -306,7 +306,7 @@ pub enum Instruction {
 
     // === 控制流 ===
     /// 函数调用
-    Call { func: FunctionRef, args: Vec<Value> },
+    Call { func: FunctionRef, args: ValueVec },
 
     // === 类型转换 ===
     /// 类型转换
@@ -334,15 +334,15 @@ pub enum Instruction {
     },
     /// 读取数组元素
     ArrayGet {
-        mem: Value,          // 初始内存版本
-        ptr: Value,          // 数组指针 必须是前序ArrayAlloc/Put的结果
-        indices: Vec<Value>, // 多维索引
+        mem: Value,        // 初始内存版本
+        ptr: Value,        // 数组指针 必须是前序ArrayAlloc/Put的结果
+        indices: ValueVec, // 多维索引
     },
     /// 更新数组元素 -- 产生新版本
     ArrayPut {
         mem: Value, // 注意是当前所使用的内存版本, 而不是新定义的 (新定义的可能在下一个ArrayGet的mem)
         ptr: Value, // 数组指针
-        indices: Vec<Value>, // 多维索引
+        indices: ValueVec, // 多维索引
         value: Value, // 要存储的值
     },
 }
@@ -350,9 +350,9 @@ pub enum Instruction {
 /// 数组初始化模式
 #[derive(Debug, Clone)]
 pub enum ArrayInit {
-    Zero,             // 零初始化 -- 全为0/全局数组
-    List(Vec<Value>), // 使用初始化列表
-    Undef,            // 未定义 -- 局部数组
+    Zero,                    // 零初始化 -- 全为0/全局数组
+    List { vals: ValueVec }, // 使用初始化列表
+    Undef,                   // 未定义 -- 局部数组
 }
 
 //==============================================================================
@@ -362,19 +362,19 @@ pub enum ArrayInit {
 /// 全局符号
 #[derive(Debug, Clone)]
 pub struct Global {
-    pub name: String,       // 符号名
-    pub ty: TypeRef,        // 符号类型
-    pub init: GlobalInit,   // 初始值
-    pub is_const: bool,     // 是否为常量
-    pub span: Option<Span>, // 源码位置
+    pub name: String,     // 符号名
+    pub ty: TypeRef,      // 符号类型
+    pub init: GlobalInit, // 初始值
+    pub is_const: bool,   // 是否为常量
+    pub span: SpanOpt,    // 源码位置
 }
 
 /// 全局初始值
 #[derive(Debug, Clone)]
 pub enum GlobalInit {
-    Zero,                   // 零初始化
-    Const(ConstValue),      // 常量值
-    Array(Vec<GlobalInit>), // 数组初始化列表
+    Zero,                          // 零初始化
+    Const { val: ConstValue },     // 常量值
+    Array { vals: GlobalInitVec }, // 数组初始化列表
 }
 
 /// 基本块
@@ -396,18 +396,18 @@ pub enum Terminator {
     /// 无条件跳转
     Jump {
         target: BasicBlockRef,
-        args: Vec<Value>,
+        args: ValueVec,
     },
     /// 条件分支
     Branch {
         cond: Value,
         then_target: BasicBlockRef,
-        then_args: Vec<Value>,
+        then_args: ValueVec,
         else_target: BasicBlockRef,
-        else_args: Vec<Value>,
+        else_args: ValueVec,
     },
     /// 函数返回
-    Return { value: Option<Value> },
+    Return { value: ValueOpt },
     /// 不可达
     Unreachable,
 }
@@ -482,3 +482,14 @@ pub struct Module {
     /// 入口函数
     pub entry: Option<FunctionRef>,
 }
+
+//==============================================================================
+// ISLE 别名 -- 由于ISLE只能处理单一类型，不能处理诸如Vec<u32>这样的复合类型
+//==============================================================================
+
+pub type ValueVec = Vec<Value>;
+pub type ValueOpt = Option<Value>;
+pub type GlobalInitVec = Vec<GlobalInit>;
+pub type U32Vec = Vec<u32>;
+pub type U32OptVec = Vec<Option<u32>>;
+pub type SpanOpt = Option<Span>;

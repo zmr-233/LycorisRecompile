@@ -271,7 +271,11 @@ impl PSSAToSSAConverter {
                 // 4. 查找哪些变量在这个块中有BlockParam定义
                 for (var_name, var_defs) in &construction_info.variables {
                     if let Some(val) = var_defs.get(&block_ref) {
-                        if let Value::BlockParam(param_block, param_idx) = val {
+                        if let Value::BlockParam {
+                            block: param_block,
+                            idx: param_idx,
+                        } = val
+                        {
                             if *param_block == block_ref {
                                 // 这个变量在当前块有BlockParam定义
                                 block_param_map.insert((block_ref, var_name.clone()), *param_idx);
@@ -336,25 +340,25 @@ impl PSSAToSSAConverter {
         if let Some(defs) = construction_info.variables.get(var) {
             for val in defs.values() {
                 match val {
-                    Value::Inst(inst_ref) => {
+                    Value::Inst { inst: inst_ref } => {
                         if let Some(inst_data) = func.insts.insts.get(*inst_ref) {
                             return Ok(inst_data.ty);
                         }
                     }
-                    Value::FnParam(idx) => {
+                    Value::FnParam { idx } => {
                         if let Some(&ty) = func.signature.params.get(*idx as usize) {
                             return Ok(ty);
                         }
                     }
-                    Value::Const(c) => {
+                    Value::Const { c } => {
                         return Ok(match c {
                             ConstValue::Unit => types.unit_ty(),
-                            ConstValue::Bool(_) => types.bool_ty(),
-                            ConstValue::Int32(_) => types.int32_ty(),
-                            ConstValue::Float32(_) => types.float32_ty(),
+                            ConstValue::Bool { .. } => types.bool_ty(),
+                            ConstValue::Int32 { .. } => types.int32_ty(),
+                            ConstValue::Float32 { .. } => types.float32_ty(),
                         });
                     }
-                    Value::Placeholder(_) => {
+                    Value::Placeholder { .. } => {
                         // 查找placeholder_values映射获取类型信息
                         for (
                             (_placeholder_block, placeholder_val),
@@ -384,12 +388,15 @@ impl PSSAToSSAConverter {
         analysis_ctx: &mut SSAAnalysisContext,
     ) -> Result<(), String> {
         // 变量的值栈: 变量名 -> 值栈
-        let mut var_stacks: HashMap<String, Vec<Value>> = HashMap::new();
+        let mut var_stacks: HashMap<String, ValueVec> = HashMap::new();
 
         // 初始化全局变量到变量栈
         // 占位符问题关键: 确保全局变量在重命名开始时就在栈中
         for (global_ref, global) in module.globals.iter() {
-            var_stacks.insert(global.name.clone(), vec![Value::GlobalSymbol(global_ref)]);
+            var_stacks.insert(
+                global.name.clone(),
+                vec![Value::GlobalSymbol { sym: global_ref }],
+            );
         }
 
         // 记录变量到参数的映射 -- 用于填充跳转参数
@@ -430,9 +437,9 @@ impl PSSAToSSAConverter {
         construction_info: &SSAConstructionInfo,
         dom_tree: &crate::ssa::ssa_analysis::DominatorTree,
         block: BasicBlockRef,
-        var_stacks: &mut HashMap<String, Vec<Value>>,
+        var_stacks: &mut HashMap<String, ValueVec>,
         block_param_map: &HashMap<(BasicBlockRef, String), u32>,
-        jump_args: &mut HashMap<(BasicBlockRef, BasicBlockRef), Vec<Value>>,
+        jump_args: &mut HashMap<(BasicBlockRef, BasicBlockRef), ValueVec>,
     ) -> Result<(), String> {
         let mut stack_pops: Vec<String> = Vec::new();
 
@@ -440,7 +447,10 @@ impl PSSAToSSAConverter {
         // 将BlockParam推入对应变量的值栈
         for ((param_block, var), &param_idx) in block_param_map {
             if *param_block == block {
-                let param_val = Value::BlockParam(block, param_idx);
+                let param_val = Value::BlockParam {
+                    block,
+                    idx: param_idx,
+                };
                 var_stacks.entry(var.clone()).or_default().push(param_val);
                 stack_pops.push(var.clone());
             }
@@ -458,7 +468,10 @@ impl PSSAToSSAConverter {
             for (var, _ty) in undef_vars {
                 // 如果这个变量有对应的BlockParam，确保它在值栈中
                 if let Some(&param_idx) = block_param_map.get(&(block, var.clone())) {
-                    let param_val = Value::BlockParam(block, param_idx);
+                    let param_val = Value::BlockParam {
+                        block,
+                        idx: param_idx,
+                    };
                     // 无论如何都推入值栈，确保占位符能找到对应的块参数
                     var_stacks.entry(var.clone()).or_default().push(param_val);
                     if !stack_pops.contains(var) {
@@ -487,7 +500,7 @@ impl PSSAToSSAConverter {
         for (var_name, var_defs) in &construction_info.variables {
             if let Some(&defined_value) = var_defs.get(&block) {
                 // 跳过占位符值，不推入栈
-                if matches!(defined_value, Value::Placeholder(_)) {
+                if matches!(defined_value, Value::Placeholder { .. }) {
                     log::debug!(
                         "Block {}: Skipping placeholder value {} = {:?}",
                         block,
@@ -636,7 +649,9 @@ impl PSSAToSSAConverter {
                         if let Some(&val) = stack.last() {
                             // 确保参数索引对应正确的位置
                             while args.len() <= param_idx as usize {
-                                args.push(Value::Const(ConstValue::Unit));
+                                args.push(Value::Const {
+                                    c: ConstValue::Unit,
+                                });
                             }
                             args[param_idx as usize] = val;
                         }
@@ -745,7 +760,7 @@ impl PSSAToSSAConverter {
     /// 查找值 -- 处理变量引用和占位符
     fn lookup_value_static(
         val: &Value,
-        var_stacks: &HashMap<String, Vec<Value>>,
+        var_stacks: &HashMap<String, ValueVec>,
         block: BasicBlockRef,
         construction_info: &SSAConstructionInfo,
     ) -> Result<Value, String> {
@@ -768,7 +783,7 @@ impl PSSAToSSAConverter {
                 );
                 // 从后向前查找第一个非占位符值
                 for &current_val in stack.iter().rev() {
-                    if !matches!(current_val, Value::Placeholder(_)) {
+                    if !matches!(current_val, Value::Placeholder { .. }) {
                         log::debug!(
                             "Resolved placeholder for variable '{}' in block {} to {:?}",
                             var_name,

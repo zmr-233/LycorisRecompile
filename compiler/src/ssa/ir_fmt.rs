@@ -340,7 +340,7 @@ impl Module {
     /// 格式化值（带全局变量名称）
     pub fn format_value(&self, val: &Value) -> String {
         match val {
-            Value::GlobalSymbol(global_ref) => {
+            Value::GlobalSymbol { sym: global_ref } => {
                 if let Some(global) = self.globals.get(*global_ref) {
                     format!("@{}", global.name)
                 } else {
@@ -380,8 +380,8 @@ impl Module {
     pub fn format_global_init(&self, init: &GlobalInit) -> String {
         match init {
             GlobalInit::Zero => "zeroinit".to_string(),
-            GlobalInit::Const(c) => c.to_string(),
-            GlobalInit::Array(vals) => {
+            GlobalInit::Const { val: c } => c.to_string(),
+            GlobalInit::Array { vals } => {
                 let vals_str: Vec<_> = vals.iter().map(|v| self.format_global_init(v)).collect();
                 format!("{{ {} }}", vals_str.join(", "))
             }
@@ -420,7 +420,7 @@ impl Module {
         match init {
             ArrayInit::Zero => "zeroinit".to_string(),
             ArrayInit::Undef => "undef".to_string(),
-            ArrayInit::List(vals) => {
+            ArrayInit::List { vals } => {
                 let vals_str: Vec<_> = vals.iter().map(|v| self.format_value(v)).collect();
                 format!("{{ {} }}", vals_str.join(", "))
             }
@@ -746,7 +746,7 @@ pub fn format_terminator_standalone(
 /// 格式化值（独立函数版本，带全局变量名称）
 pub fn format_value_standalone(val: &Value, globals: &RefMap<GlobalRef, Global>) -> String {
     match val {
-        Value::GlobalSymbol(global_ref) => {
+        Value::GlobalSymbol { sym: global_ref } => {
             if let Some(global) = globals.get(*global_ref) {
                 format!("@{}", global.name)
             } else {
@@ -817,7 +817,7 @@ pub fn format_array_init_standalone(
     match init {
         ArrayInit::Zero => "zeroinit".to_string(),
         ArrayInit::Undef => "undef".to_string(),
-        ArrayInit::List(vals) => {
+        ArrayInit::List { vals } => {
             let vals_str: Vec<_> = vals
                 .iter()
                 .map(|v| format_value_standalone(v, globals))

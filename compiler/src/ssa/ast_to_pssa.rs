@@ -149,7 +149,7 @@ impl AstToPSSABuilder {
 
     /// 使用变量 -- 查找变量在当前块的定义
     /// 找不到，就记录为未定义变量供第二阶段处理
-    fn use_var(&mut self, var: &str, block: BasicBlockRef) -> Option<Value> {
+    fn use_var(&mut self, var: &str, block: BasicBlockRef) -> ValueOpt {
         // 1. 查找本地定义
         if let Some(block_defs) = self.variables.get(var) {
             if let Some(&val) = block_defs.get(&block) {
@@ -169,7 +169,7 @@ impl AstToPSSABuilder {
                         if let Some(&val) = block_defs.get(&pred) {
                             // 检查找到的定义是否是placeholder
                             // 如果是placeholder，不应该传播，而是让其第二阶段处理
-                            if !matches!(val, Value::Placeholder(_)) {
+                            if !matches!(val, Value::Placeholder { .. }) {
                                 // 找到有效定义 -- 记录到当前路径上的所有块
                                 self.def_var(var.to_string(), val, block, self.variable_types[var]);
                                 return Some(val);
@@ -189,7 +189,7 @@ impl AstToPSSABuilder {
             let cache_key = (block, var.to_string());
             if let Some(&placeholder_id) = self.placeholder_cache.get(&cache_key) {
                 // 返回已存在的占位符
-                return Some(Value::Placeholder(placeholder_id));
+                return Some(Value::Placeholder { id: placeholder_id });
             }
 
             // 记录为未定义变量
@@ -202,7 +202,7 @@ impl AstToPSSABuilder {
             let placeholder = self.make_placeholder_value();
 
             // 提取占位符ID并缓存
-            if let Value::Placeholder(id) = placeholder {
+            if let Value::Placeholder { id } = placeholder {
                 self.placeholder_cache.insert(cache_key, id);
             }
 
@@ -298,35 +298,35 @@ impl AstToPSSABuilder {
     #[allow(dead_code)]
     fn value_type(&self, val: Value) -> TypeRef {
         match val {
-            Value::Const(const_val) => match const_val {
+            Value::Const { c: const_val } => match const_val {
                 ConstValue::Unit => self.module.types.unit_ty(),
-                ConstValue::Bool(_) => self.module.types.bool_ty(),
-                ConstValue::Int32(_) => self.module.types.int32_ty(),
-                ConstValue::Float32(_) => self.module.types.float32_ty(),
+                ConstValue::Bool { .. } => self.module.types.bool_ty(),
+                ConstValue::Int32 { .. } => self.module.types.int32_ty(),
+                ConstValue::Float32 { .. } => self.module.types.float32_ty(),
             },
-            Value::Inst(inst_ref) => {
+            Value::Inst { inst: inst_ref } => {
                 let func = self.current_function();
                 func.insts.type_of(inst_ref)
             }
-            Value::FnParam(idx) => {
+            Value::FnParam { idx } => {
                 let func = self.current_function();
                 func.param_type(idx)
             }
-            Value::BlockParam(block, idx) => {
+            Value::BlockParam { block, idx } => {
                 let func = self.current_function();
                 let block_data = &func.blocks[block];
                 block_data.params[idx as usize]
             }
-            Value::GlobalSymbol(global_ref) => self.module.globals[global_ref].ty,
-            Value::GlobalMem(_) => {
+            Value::GlobalSymbol { sym: global_ref } => self.module.globals[global_ref].ty,
+            Value::GlobalMem { .. } => {
                 // 全局内存引用的类型需要特殊处理
                 self.module.types.unit_ty() // 临时返回unit类型
             }
-            Value::ArrayMem(_) => {
+            Value::ArrayMem { .. } => {
                 // 数组内存引用的类型需要特殊处理
                 self.module.types.unit_ty() // 临时返回unit类型
             }
-            placeholder @ Value::Placeholder(_) => {
+            placeholder @ Value::Placeholder { .. } => {
                 // 占位符值的类型是根据记录的变量类型来确定
                 if let Some((_, ty)) = self
                     .placeholder_values
@@ -400,7 +400,7 @@ impl AstToPSSABuilder {
         let func = self.current_function_mut();
         let inst_ref = func.insts.create_inst(inst, ty, span);
         func.blocks[block].push_inst(inst_ref);
-        Value::Inst(inst_ref)
+        Value::Inst { inst: inst_ref }
     }
 
     fn create_block(&mut self) -> BasicBlockRef {
@@ -414,7 +414,12 @@ impl AstToPSSABuilder {
         self.create_push_inst(inst, ty, None)
     }
 
-    fn create_jump(&mut self, target: BasicBlockRef, args: Vec<Value>) {
+    fn create_unary(&mut self, op: UnaryOp, val: Value, ty: TypeRef) -> Value {
+        let inst = Instruction::Unary { op, val };
+        self.create_push_inst(inst, ty, None)
+    }
+
+    fn create_jump(&mut self, target: BasicBlockRef, args: ValueVec) {
         let cur_block = self.cur_block.unwrap();
         self.current_block_mut()
             .set_terminator(Terminator::Jump { target, args });
@@ -426,9 +431,9 @@ impl AstToPSSABuilder {
         &mut self,
         cond: Value,
         then_target: BasicBlockRef,
-        then_args: Vec<Value>,
+        then_args: ValueVec,
         else_target: BasicBlockRef,
-        else_args: Vec<Value>,
+        else_args: ValueVec,
     ) {
         let cur_block = self.cur_block.unwrap();
         self.current_block_mut().set_terminator(Terminator::Branch {
@@ -443,7 +448,7 @@ impl AstToPSSABuilder {
         self.mark_block_filled(cur_block);
     }
 
-    fn create_return(&mut self, value: Option<Value>) {
+    fn create_return(&mut self, value: ValueOpt) {
         let cur_block = self.cur_block.unwrap();
         self.current_block_mut()
             .set_terminator(Terminator::Return { value });
@@ -511,7 +516,7 @@ impl AstToPSSABuilder {
         // 截断多余的元素
         values.truncate(total_size);
 
-        ArrayInit::List(values)
+        ArrayInit::List { vals: values }
     }
 
     /// 解析多维数组初始化列表
@@ -521,7 +526,7 @@ impl AstToPSSABuilder {
         items: &[ast::ExprRef],
         dims: &[usize],
         dim_idx: usize,
-        values: &mut Vec<Value>,
+        values: &mut ValueVec,
     ) {
         if dim_idx >= dims.len() {
             return;
@@ -573,7 +578,7 @@ impl AstToPSSABuilder {
         ctx: &AstContext,
         init_expr: ast::ExprRef,
         array_ty: &ast::Type,
-    ) -> Vec<GlobalInit> {
+    ) -> GlobalInitVec {
         // 计算数组总大小
         let dims: Vec<usize> = array_ty
             .dimensions
@@ -606,7 +611,9 @@ impl AstToPSSABuilder {
                     // 单个值初始化整个数组 --> 不应该发生
                     if let Some((val, _)) = self.convert_expr(ctx, init_expr) {
                         match val {
-                            Value::Const(const_val) => values.push(GlobalInit::Const(const_val)),
+                            Value::Const { c: const_val } => {
+                                values.push(GlobalInit::Const { val: const_val })
+                            }
                             _ => values.push(GlobalInit::Zero),
                         }
                     }
@@ -668,7 +675,7 @@ impl AstToPSSABuilder {
                             // 最内层仍然是初始化列表，展开处理
                             for &sub_item in sub_items {
                                 if let Some(const_val) = self.eval_const_expr(ctx, sub_item) {
-                                    values.push(GlobalInit::Const(const_val))
+                                    values.push(GlobalInit::Const { val: const_val })
                                 } else {
                                     values.push(GlobalInit::Zero)
                                 }
@@ -678,7 +685,7 @@ impl AstToPSSABuilder {
                     _ => {
                         // 非初始化列表，作为单个元素处理
                         if let Some(const_val) = self.eval_const_expr(ctx, item) {
-                            values.push(GlobalInit::Const(const_val))
+                            values.push(GlobalInit::Const { val: const_val })
                         } else {
                             values.push(GlobalInit::Zero)
                         }
@@ -692,8 +699,8 @@ impl AstToPSSABuilder {
     fn eval_const_expr(&self, ctx: &AstContext, expr: ast::ExprRef) -> Option<ConstValue> {
         if let Some(expr_data) = ctx.get_expr(expr) {
             match &expr_data.kind {
-                ast::ExprKind::Int(val) => Some(ConstValue::Int32(*val)),
-                ast::ExprKind::Float(val) => Some(ConstValue::Float32(*val)),
+                ast::ExprKind::Int(val) => Some(ConstValue::Int32 { val: *val }),
+                ast::ExprKind::Float(val) => Some(ConstValue::Float32 { val: *val }),
                 ast::ExprKind::Ident(name) => {
                     // 查找全局常量
                     if let Some(global_ref) =
@@ -702,7 +709,7 @@ impl AstToPSSABuilder {
                         let global = &self.module.globals[global_ref];
                         if global.is_const {
                             match &global.init {
-                                GlobalInit::Const(const_val) => Some(const_val.clone()),
+                                GlobalInit::Const { val: const_val } => Some(const_val.clone()),
                                 _ => None,
                             }
                         } else {
@@ -715,14 +722,16 @@ impl AstToPSSABuilder {
                 ast::ExprKind::Unary { op, expr } => {
                     self.eval_const_expr(ctx, *expr)
                         .and_then(|val| match (op, val) {
-                            (ast::UnaryOp::Minus, ConstValue::Int32(v)) => {
-                                Some(ConstValue::Int32(-v))
+                            (ast::UnaryOp::Minus, ConstValue::Int32 { val: v }) => {
+                                Some(ConstValue::Int32 { val: -v })
                             }
-                            (ast::UnaryOp::Minus, ConstValue::Float32(v)) => {
-                                Some(ConstValue::Float32(-v))
+                            (ast::UnaryOp::Minus, ConstValue::Float32 { val: v }) => {
+                                Some(ConstValue::Float32 { val: -v })
                             }
-                            (ast::UnaryOp::Not, ConstValue::Int32(v)) => {
-                                Some(ConstValue::Int32(if v == 0 { 1 } else { 0 }))
+                            (ast::UnaryOp::Not, ConstValue::Int32 { val: v }) => {
+                                Some(ConstValue::Int32 {
+                                    val: if v == 0 { 1 } else { 0 },
+                                })
                             }
                             _ => None,
                         })
@@ -731,66 +740,72 @@ impl AstToPSSABuilder {
                     let lhs_val = self.eval_const_expr(ctx, *lhs)?;
                     let rhs_val = self.eval_const_expr(ctx, *rhs)?;
                     match (lhs_val, rhs_val) {
-                        (ConstValue::Int32(l), ConstValue::Int32(r)) => match op {
-                            ast::BinOp::Add => Some(ConstValue::Int32(l + r)),
-                            ast::BinOp::Sub => Some(ConstValue::Int32(l - r)),
-                            ast::BinOp::Mul => Some(ConstValue::Int32(l * r)),
+                        (ConstValue::Int32 { val: l }, ConstValue::Int32 { val: r }) => match op {
+                            ast::BinOp::Add => Some(ConstValue::Int32 { val: l + r }),
+                            ast::BinOp::Sub => Some(ConstValue::Int32 { val: l - r }),
+                            ast::BinOp::Mul => Some(ConstValue::Int32 { val: l * r }),
                             ast::BinOp::Div => {
                                 if r != 0 {
-                                    Some(ConstValue::Int32(l / r))
+                                    Some(ConstValue::Int32 { val: l / r })
                                 } else {
                                     None
                                 }
                             }
                             ast::BinOp::Mod => {
                                 if r != 0 {
-                                    Some(ConstValue::Int32(l % r))
+                                    Some(ConstValue::Int32 { val: l % r })
                                 } else {
                                     None
                                 }
                             }
                             _ => None,
                         },
-                        (ConstValue::Float32(l), ConstValue::Float32(r)) => match op {
-                            ast::BinOp::Add => Some(ConstValue::Float32(l + r)),
-                            ast::BinOp::Sub => Some(ConstValue::Float32(l - r)),
-                            ast::BinOp::Mul => Some(ConstValue::Float32(l * r)),
-                            ast::BinOp::Div => {
-                                if r != 0.0 {
-                                    Some(ConstValue::Float32(l / r))
-                                } else {
-                                    None
+                        (ConstValue::Float32 { val: l }, ConstValue::Float32 { val: r }) => {
+                            match op {
+                                ast::BinOp::Add => Some(ConstValue::Float32 { val: l + r }),
+                                ast::BinOp::Sub => Some(ConstValue::Float32 { val: l - r }),
+                                ast::BinOp::Mul => Some(ConstValue::Float32 { val: l * r }),
+                                ast::BinOp::Div => {
+                                    if r != 0.0 {
+                                        Some(ConstValue::Float32 { val: l / r })
+                                    } else {
+                                        None
+                                    }
                                 }
+                                _ => None,
                             }
-                            _ => None,
-                        },
+                        }
                         // Mixed integer and float operations - promote to float
-                        (ConstValue::Int32(l), ConstValue::Float32(r)) => match op {
-                            ast::BinOp::Add => Some(ConstValue::Float32(l as f32 + r)),
-                            ast::BinOp::Sub => Some(ConstValue::Float32(l as f32 - r)),
-                            ast::BinOp::Mul => Some(ConstValue::Float32(l as f32 * r)),
-                            ast::BinOp::Div => {
-                                if r != 0.0 {
-                                    Some(ConstValue::Float32(l as f32 / r))
-                                } else {
-                                    None
+                        (ConstValue::Int32 { val: l }, ConstValue::Float32 { val: r }) => {
+                            match op {
+                                ast::BinOp::Add => Some(ConstValue::Float32 { val: l as f32 + r }),
+                                ast::BinOp::Sub => Some(ConstValue::Float32 { val: l as f32 - r }),
+                                ast::BinOp::Mul => Some(ConstValue::Float32 { val: l as f32 * r }),
+                                ast::BinOp::Div => {
+                                    if r != 0.0 {
+                                        Some(ConstValue::Float32 { val: l as f32 / r })
+                                    } else {
+                                        None
+                                    }
                                 }
+                                _ => None,
                             }
-                            _ => None,
-                        },
-                        (ConstValue::Float32(l), ConstValue::Int32(r)) => match op {
-                            ast::BinOp::Add => Some(ConstValue::Float32(l + r as f32)),
-                            ast::BinOp::Sub => Some(ConstValue::Float32(l - r as f32)),
-                            ast::BinOp::Mul => Some(ConstValue::Float32(l * r as f32)),
-                            ast::BinOp::Div => {
-                                if r != 0 {
-                                    Some(ConstValue::Float32(l / r as f32))
-                                } else {
-                                    None
+                        }
+                        (ConstValue::Float32 { val: l }, ConstValue::Int32 { val: r }) => {
+                            match op {
+                                ast::BinOp::Add => Some(ConstValue::Float32 { val: l + r as f32 }),
+                                ast::BinOp::Sub => Some(ConstValue::Float32 { val: l - r as f32 }),
+                                ast::BinOp::Mul => Some(ConstValue::Float32 { val: l * r as f32 }),
+                                ast::BinOp::Div => {
+                                    if r != 0 {
+                                        Some(ConstValue::Float32 { val: l / r as f32 })
+                                    } else {
+                                        None
+                                    }
                                 }
+                                _ => None,
                             }
-                            _ => None,
-                        },
+                        }
                         _ => None,
                     }
                 }
@@ -821,7 +836,7 @@ impl AstToPSSABuilder {
     fn make_placeholder_value(&mut self) -> Value {
         let cur_cnt = self.placeholder_counter;
         self.placeholder_counter += 1;
-        Value::Placeholder(cur_cnt)
+        Value::Placeholder { id: cur_cnt }
     }
 
     //==============================================================================
@@ -844,11 +859,11 @@ impl AstToPSSABuilder {
             if let Some(global_ref) = self.module.globals.find_str(name, |g| g.name.as_str()) {
                 let global = &self.module.globals[global_ref];
                 let ty = global.ty;
-                let global_val = Value::GlobalSymbol(global_ref);
+                let global_val = Value::GlobalSymbol { sym: global_ref };
 
                 // 对于全局变量，生成GlobalGet指令
                 let mem_ref = self.mem_placeholder();
-                let mem_val = Value::GlobalMem(mem_ref);
+                let mem_val = Value::GlobalMem { mem: mem_ref };
                 let result = self.create_push_inst(
                     Instruction::GlobalGet {
                         mem: mem_val,
@@ -940,15 +955,15 @@ impl AstToPSSABuilder {
 
         match &expr.kind {
             ast::ExprKind::Int(val) => {
-                let const_val = ConstValue::Int32(*val);
+                let const_val = ConstValue::Int32 { val: *val };
                 let ty = self.module.types.int32_ty();
-                Some((Value::Const(const_val), ty))
+                Some((Value::Const { c: const_val }, ty))
             }
 
             ast::ExprKind::Float(val) => {
-                let const_val = ConstValue::Float32(*val);
+                let const_val = ConstValue::Float32 { val: *val };
                 let ty = self.module.types.float32_ty();
-                Some((Value::Const(const_val), ty))
+                Some((Value::Const { c: const_val }, ty))
             }
 
             ast::ExprKind::Ident(name) => self.lookup_var(name).map(|(val, ty, _)| (val, ty)),
@@ -970,19 +985,16 @@ impl AstToPSSABuilder {
                 match op {
                     ast::UnaryOp::Plus => Some(ret),
                     ast::UnaryOp::Minus if is_float => {
-                        let zero = Value::float32_val(0.0);
-                        let result = self.create_binary(Op::FSub, zero, val, ty);
+                        let result = self.create_unary(UnaryOp::FNeg, val, ty);
                         Some((result, ty))
                     }
                     ast::UnaryOp::Minus => {
-                        let zero = Value::int32_val(0);
-                        let result = self.create_binary(Op::ISub, zero, val, ty);
+                        let result = self.create_unary(UnaryOp::INeg, val, ty);
                         Some((result, ty))
                     }
                     ast::UnaryOp::Not => {
-                        let false_val = Value::bool_val(false);
                         let bool_ty = self.module.types.bool_ty();
-                        let result = self.create_binary(Op::Eq, val, false_val, bool_ty);
+                        let result = self.create_unary(UnaryOp::Not, val, bool_ty);
                         Some((result, bool_ty))
                     }
                 }
@@ -1047,7 +1059,7 @@ impl AstToPSSABuilder {
                         }
 
                         let mem_ref = self.mem_placeholder();
-                        let mem = Value::ArrayMem(mem_ref);
+                        let mem = Value::ArrayMem { mem: mem_ref };
                         let inst = Instruction::ArrayGet {
                             mem,
                             ptr: array_val,
@@ -1216,9 +1228,9 @@ impl AstToPSSABuilder {
                             .globals
                             .find_str(name, |g| g.name.as_str())
                             .unwrap();
-                        let global_val = Value::GlobalSymbol(global_ref);
+                        let global_val = Value::GlobalSymbol { sym: global_ref };
                         let mem_ref = self.mem_placeholder();
-                        let mem_val = Value::GlobalMem(mem_ref);
+                        let mem_val = Value::GlobalMem { mem: mem_ref };
                         self.create_push_inst(
                             Instruction::GlobalSet {
                                 mem: mem_val,
@@ -1231,18 +1243,18 @@ impl AstToPSSABuilder {
                     } else {
                         // 局部变量赋值：检查右值是否为占位符
                         let final_val = match rval_val {
-                            Value::Placeholder(_) => {
+                            Value::Placeholder { .. } => {
                                 // 右值是占位符，为左值生成新的占位符
                                 let cur_block = self.cur_block.unwrap();
                                 let cache_key = (cur_block, name.clone());
 
                                 // 检查是否已有缓存的占位符
-                                if let Some(&existing_id) = self.placeholder_cache.get(&cache_key) {
-                                    Value::Placeholder(existing_id)
+                                if let Some(&id) = self.placeholder_cache.get(&cache_key) {
+                                    Value::Placeholder { id }
                                 } else {
                                     // 创建新的占位符
                                     let new_placeholder = self.make_placeholder_value();
-                                    if let Value::Placeholder(id) = new_placeholder {
+                                    if let Value::Placeholder { id } = new_placeholder {
                                         self.placeholder_cache.insert(cache_key, id);
                                         self.placeholder_values.insert(
                                             (cur_block, new_placeholder),
@@ -1283,7 +1295,7 @@ impl AstToPSSABuilder {
                 }
 
                 let mem_ref = self.mem_placeholder();
-                let mem_val = Value::ArrayMem(mem_ref);
+                let mem_val = Value::ArrayMem { mem: mem_ref };
 
                 let new_array = self.create_push_inst(
                     Instruction::ArrayPut {
@@ -1325,7 +1337,7 @@ impl AstToPSSABuilder {
                     // 全局标量变量
                     let init: GlobalInit = if let Some(init_expr) = item.init {
                         if let Some(const_val) = self.eval_const_expr(ctx, init_expr) {
-                            GlobalInit::Const(const_val)
+                            GlobalInit::Const { val: const_val }
                         } else {
                             GlobalInit::Zero
                         }
@@ -1361,7 +1373,7 @@ impl AstToPSSABuilder {
                     let init = if let Some(init_expr) = item.init {
                         // 解析全局数组初始化列表
                         let init_values = self.parse_array_init_to_global(ctx, init_expr, &item.ty);
-                        GlobalInit::Array(init_values)
+                        GlobalInit::Array { vals: init_values }
                     } else {
                         GlobalInit::Zero // 没有初始化时使用零初始化
                     };
@@ -1378,7 +1390,7 @@ impl AstToPSSABuilder {
                 } else {
                     // 局部数组
                     let mem_ref = self.mem_placeholder();
-                    let mem = Value::ArrayMem(mem_ref);
+                    let mem = Value::ArrayMem { mem: mem_ref };
 
                     let desc = ArrayDesc {
                         elem: self.convert_base_type(item.ty.base),
@@ -1423,7 +1435,7 @@ impl AstToPSSABuilder {
                         let global = Global {
                             name: item.name.clone(),
                             ty,
-                            init: GlobalInit::Const(const_val),
+                            init: GlobalInit::Const { val: const_val },
                             is_const: true,
                             span: None,
                         };
@@ -1435,7 +1447,7 @@ impl AstToPSSABuilder {
                         self.define_var(item.name.clone(), val, ty);
                     }
                     // if let Some(const_val) = self.eval_const_expr(ctx, item.init) {
-                    //     let val = Value::Const(const_val);
+                    //     let val = Value::Const{c: const_val};
                     //     self.define_var(item.name.clone(), val, ty);
                     // } else {
                     //     self.add_error(format!(
@@ -1464,7 +1476,9 @@ impl AstToPSSABuilder {
                     // 解析数组初始化 -- 常量数组必须有初始化
                     let init = self.parse_array_init(ctx, item.init, &item.ty);
 
-                    let mem = Value::ArrayMem(self.mem_placeholder());
+                    let mem = Value::ArrayMem {
+                        mem: self.mem_placeholder(),
+                    };
                     let array_val = self.create_push_inst(
                         Instruction::ArrayAlloc { mem, desc, init },
                         ty,
@@ -1478,7 +1492,7 @@ impl AstToPSSABuilder {
                     let global = Global {
                         name: item.name.clone(),
                         ty,
-                        init: GlobalInit::Array(init_values),
+                        init: GlobalInit::Array { vals: init_values },
                         is_const: true,
                         span: None,
                     };
@@ -1501,7 +1515,7 @@ impl AstToPSSABuilder {
 
         // 添加参数到符号表
         for (idx, param) in func_decl.params.iter().enumerate() {
-            let param_val = Value::FnParam(idx as u32);
+            let param_val = Value::FnParam { idx: idx as u32 };
             let param_ty = self.convert_type(&param.ty);
             self.define_var(param.name.clone(), param_val, param_ty);
         }

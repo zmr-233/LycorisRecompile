@@ -39,7 +39,7 @@ impl TypePool {
     }
 
     // 注意: intern 最坏时间复杂度会达 O(n)
-    pub fn arptr_ty(&mut self, elem: TypeRef, dims: Vec<Option<u32>>) -> TypeRef {
+    pub fn arptr_ty(&mut self, elem: TypeRef, dims: U32OptVec) -> TypeRef {
         self.types.intern(TypeData::ArrayPtr { elem, dims })
     }
 
@@ -78,36 +78,44 @@ impl TypePool {
 impl Value {
     /// 判断是否为常量
     pub fn is_const(&self) -> bool {
-        matches!(self, Value::Const(_))
+        matches!(self, Value::Const { .. })
     }
 
     /// 判断是否为指令结果
     pub fn is_inst(&self) -> bool {
-        matches!(self, Value::Inst(_))
+        matches!(self, Value::Inst { .. })
     }
 
     /// 获取指令引用 -- 如果是指令结果
     pub fn as_inst(&self) -> Option<InstructionRef> {
         match self {
-            Value::Inst(inst) => Some(*inst),
+            Value::Inst { inst } => Some(*inst),
             _ => None,
         }
     }
 
     pub fn unit_val() -> Value {
-        Value::Const(ConstValue::Unit)
+        Value::Const {
+            c: ConstValue::Unit,
+        }
     }
 
     pub fn bool_val(val: bool) -> Value {
-        Value::Const(ConstValue::Bool(val))
+        Value::Const {
+            c: ConstValue::Bool { val },
+        }
     }
 
     pub fn int32_val(val: i32) -> Value {
-        Value::Const(ConstValue::Int32(val))
+        Value::Const {
+            c: ConstValue::Int32 { val },
+        }
     }
 
     pub fn float32_val(val: f32) -> Value {
-        Value::Const(ConstValue::Float32(val))
+        Value::Const {
+            c: ConstValue::Float32 { val },
+        }
     }
 }
 
@@ -121,9 +129,9 @@ impl ConstValue {
     pub fn is_zero(&self) -> bool {
         match self {
             ConstValue::Unit => true,
-            ConstValue::Bool(b) => !b,
-            ConstValue::Int32(i) => *i == 0,
-            ConstValue::Float32(f) => f.abs() < Self::EPSILON,
+            ConstValue::Bool { val } => !val,
+            ConstValue::Int32 { val } => *val == 0,
+            ConstValue::Float32 { val } => val.abs() < Self::EPSILON,
         }
     }
 }
@@ -132,9 +140,11 @@ impl PartialEq for ConstValue {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (ConstValue::Unit, ConstValue::Unit) => true,
-            (ConstValue::Bool(a), ConstValue::Bool(b)) => a == b,
-            (ConstValue::Int32(a), ConstValue::Int32(b)) => a == b,
-            (ConstValue::Float32(a), ConstValue::Float32(b)) => Self::float_eq(*a, *b),
+            (ConstValue::Bool { val: a }, ConstValue::Bool { val: b }) => a == b,
+            (ConstValue::Int32 { val: a }, ConstValue::Int32 { val: b }) => a == b,
+            (ConstValue::Float32 { val: a }, ConstValue::Float32 { val: b }) => {
+                Self::float_eq(*a, *b)
+            }
             _ => false,
         }
     }
@@ -148,15 +158,15 @@ impl std::hash::Hash for ConstValue {
             ConstValue::Unit => {
                 0u8.hash(state);
             }
-            ConstValue::Bool(b) => {
+            ConstValue::Bool { val: b } => {
                 1u8.hash(state);
                 b.hash(state);
             }
-            ConstValue::Int32(i) => {
+            ConstValue::Int32 { val: i } => {
                 2u8.hash(state);
                 i.hash(state);
             }
-            ConstValue::Float32(f) => {
+            ConstValue::Float32 { val: f } => {
                 3u8.hash(state);
                 // 浮点数的hash需要特殊处理，因为NaN != NaN
                 if f.is_nan() {
@@ -375,7 +385,7 @@ impl Function {
     /// 获取函数参数值
     pub fn param(&self, idx: u32) -> Value {
         assert!((idx as usize) < self.signature.params.len());
-        Value::FnParam(idx)
+        Value::FnParam { idx }
     }
 
     /// 获取函数参数类型
@@ -468,7 +478,7 @@ impl Module {
                 match &block.terminator {
                     Terminator::Jump { args, .. } => {
                         for arg in args {
-                            if let Value::Placeholder(id) = arg {
+                            if let Value::Placeholder { id } = arg {
                                 return Err(format!(
                                     "Found placeholder @placeholder.{} in jump args of block {} in function '{}'",
                                     id, block_ref, func.name
@@ -482,14 +492,14 @@ impl Module {
                         else_args,
                         ..
                     } => {
-                        if let Value::Placeholder(id) = cond {
+                        if let Value::Placeholder { id } = cond {
                             return Err(format!(
                                 "Found placeholder @placeholder.{} in branch condition of block {} in function '{}'",
                                 id, block_ref, func.name
                             ));
                         }
                         for arg in then_args {
-                            if let Value::Placeholder(id) = arg {
+                            if let Value::Placeholder { id } = arg {
                                 return Err(format!(
                                     "Found placeholder @placeholder.{} in branch then args of block {} in function '{}'",
                                     id, block_ref, func.name
@@ -497,7 +507,7 @@ impl Module {
                             }
                         }
                         for arg in else_args {
-                            if let Value::Placeholder(id) = arg {
+                            if let Value::Placeholder { id } = arg {
                                 return Err(format!(
                                     "Found placeholder @placeholder.{} in branch else args of block {} in function '{}'",
                                     id, block_ref, func.name
@@ -506,7 +516,7 @@ impl Module {
                         }
                     }
                     Terminator::Return { value: Some(val) } => {
-                        if let Value::Placeholder(id) = val {
+                        if let Value::Placeholder { id } = val {
                             return Err(format!(
                                 "Found placeholder @placeholder.{} in return value of block {} in function '{}'",
                                 id, block_ref, func.name
@@ -539,7 +549,7 @@ impl Module {
         func_name: &str,
     ) -> Result<(), String> {
         let check_value = |val: &Value| -> Result<(), String> {
-            if let Value::Placeholder(id) = val {
+            if let Value::Placeholder { id } = val {
                 return Err(format!(
                     "Found placeholder @placeholder.{} in instruction %inst.{} in function '{}'",
                     id, inst_ref, func_name
@@ -575,7 +585,7 @@ impl Module {
             }
             Instruction::ArrayAlloc { mem, init, .. } => {
                 check_value(mem)?;
-                if let ArrayInit::List(vals) = init {
+                if let ArrayInit::List { vals } = init {
                     for val in vals {
                         check_value(val)?;
                     }
