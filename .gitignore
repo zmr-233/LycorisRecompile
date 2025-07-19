@@ -47,6 +47,13 @@ sync-with-main.sh
 *asm
 *.sy
 *.data
-
+*.mbt
 # log
 *.log
+*.noop*
+*.nossa_ir
+
+
+# perf
+*.perf
+*.perf.data*
