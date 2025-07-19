@@ -101,10 +101,12 @@ impl TryFrom<CompilerArgs> for Settings {
     type Error = CompilerError;
 
     fn try_from(args: CompilerArgs) -> Result<Self, Self::Error> {
+        // 确定编译阶段。-S 具有最高优先级。
+        // 如果 -S 和 --stage 都未提供，则默认为 ASM 阶段。
         let stage = if args.stage_arg.assembly {
             CompilerStage::ASM
         } else {
-            args.stage_arg.stage
+            args.stage_arg.stage.unwrap_or(CompilerStage::ASM)
         };
 
         let optimizations = if !args.optimize_arg.optimize.is_empty() {

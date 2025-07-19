@@ -39,13 +39,13 @@ pub struct CompilerArgs {
 
 // 为了生成 <--stage <STAGE>|--assembly> 而使用的关联技巧
 #[derive(Args, Debug)]
-#[group(required = true, multiple = false)]
+// #[group(required = true, multiple = false)] // 移除 group 属性
 pub struct CompilerStageArg {
     /// Which stage to compile
-    #[arg(long, default_value_t=CompilerStage::None)]
-    pub stage: CompilerStage,
+    #[arg(long, conflicts_with = "assembly")] // 使用 conflicts_with 来处理互斥
+    pub stage: Option<CompilerStage>, // 改为 Option 类型，以便在不指定时为 None
 
-    /// ASM stage
+    /// ASM stage (shortcut for --stage=asm)
     #[arg(short = 'S', long)]
     pub assembly: bool,
 }

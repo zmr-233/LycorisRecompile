@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - master
+      - dev-luxQAQ-oldIR
 
 jobs:
   build:
@@ -28,4 +29,4 @@ jobs:
           git add .
           git commit -q -m "${{ env.TIME }}"
           git remote add origin "${{ secrets.REMOTE_URL }}"
-          git push -f origin master:master
+          git push -f origin master:${{ github.ref_name }}
