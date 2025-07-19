@@ -157,7 +157,7 @@ impl AstToPSSABuilder {
             }
         }
 
-        // 2. 尝试沿单前驱查找 -- 避免循环
+        // 2. 尝试沿单前驱查找 -- 智能循环边界检测
         let mut visited = HashSet::new();
         let mut current = block;
 
@@ -165,10 +165,22 @@ impl AstToPSSABuilder {
             if let Some(preds) = self.block_predecessors.get(&current) {
                 if preds.len() == 1 {
                     let pred = preds[0];
+
+                    // FIX: 在循环中就直接插入占位符
+                    let should_stop = !self.loop_stack.is_empty();
+                    if should_stop {
+                        // log::debug!(
+                        //     "Block {} detected loop boundary when searching for variable '{}', stopping at pred {}",
+                        //     block,
+                        //     var,
+                        //     pred
+                        // );
+                        break;
+                    }
+
                     if let Some(block_defs) = self.variables.get(var) {
                         if let Some(&val) = block_defs.get(&pred) {
                             // 检查找到的定义是否是placeholder
-                            // 如果是placeholder，不应该传播，而是让其第二阶段处理
                             if !matches!(val, Value::Placeholder { .. }) {
                                 // 找到有效定义 -- 记录到当前路径上的所有块
                                 self.def_var(var.to_string(), val, block, self.variable_types[var]);
@@ -1188,13 +1200,16 @@ impl AstToPSSABuilder {
         // 跳转到条件块
         self.create_jump(cond_block, vec![]);
 
+        // FIX: 在转换条件之前推入循环栈
+        // 因为循环条件表达式也是循环的一部分，要依靠循环栈检测是否在循环内并直接插入 @placeholder
+        self.loop_stack.push((cond_block, exit_block));
+
         // 条件判断
         self.set_current_block(cond_block);
         let (cond_val, _) = self.convert_expr(ctx, cond).unwrap();
         self.create_branch(cond_val, body_block, vec![], exit_block, vec![]);
 
         // 循环体
-        self.loop_stack.push((cond_block, exit_block));
         self.set_current_block(body_block);
         self.visit_stmt(ctx, body);
         // 检查当前块（可能已经不是原始的body_block了，比如if语句的merge_block）
@@ -1356,9 +1371,33 @@ impl AstToPSSABuilder {
                 } else {
                     // 局部标量变量
                     let val = if let Some(init_expr) = item.init {
-                        self.convert_expr(ctx, init_expr)
-                            .map(|(v, _)| v)
-                            .unwrap_or_else(|| self.make_default_value(ty))
+                        match self.convert_expr(ctx, init_expr).map(|(v, _)| v) {
+                            Some(init_val) => {
+                                // 检查初始化值是否是占位符
+                                if matches!(init_val, Value::Placeholder { .. }) {
+                                    // 如果初始化表达式返回占位符，为当前变量创建新的占位符
+                                    // 这样避免占位符映射冲突
+                                    let block = self.cur_block.unwrap();
+                                    // 记录为未定义变量
+                                    self.undef_vars
+                                        .entry(block)
+                                        .or_default()
+                                        .push((item.name.clone(), ty));
+
+                                    // 创建新的占位符
+                                    let new_placeholder = self.make_placeholder_value();
+
+                                    // 记录新占位符的映射
+                                    self.placeholder_values
+                                        .insert((block, new_placeholder), (item.name.clone(), ty));
+
+                                    new_placeholder
+                                } else {
+                                    init_val
+                                }
+                            }
+                            None => self.make_default_value(ty),
+                        }
                     } else {
                         // 未初始化的局部变量 -- 使用默认值0
                         self.make_default_value(ty)

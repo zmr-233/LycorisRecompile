@@ -79,7 +79,11 @@ impl CompilerPass for SSAPass {
         CompilerStage::SSA
     }
 
-    fn write_output(&self, ctx: &CompilerContext, writer: &mut dyn std::io::Write) -> CEResult<()> {
+    fn write_output(
+        &self,
+        _ctx: &CompilerContext,
+        writer: &mut dyn std::io::Write,
+    ) -> CEResult<()> {
         if let Some(module) = &self.module {
             write!(writer, "{}", module)?;
         } else {

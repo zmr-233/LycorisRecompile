@@ -68,29 +68,16 @@ impl PSSAToSSAConverter {
             })?
         };
 
-        // Debug: 打印变量定义信息
-        log::debug!(
-            "SSA construction info for function {}:",
-            module.functions[func_ref].name
-        );
-        // for (var, defs) in &construction_info.variables {
-        //     log::debug!("  Variable '{}' definitions:", var);
-        //     for (block, val) in defs {
-        //         log::debug!("    Block {}: {:?}", block, val);
+        // Debug: 仅在有占位符时打印映射信息
+        // if !construction_info.placeholder_values.is_empty() {
+        //     log::debug!(
+        //         "Placeholder values mapping for function {}:",
+        //         module.functions[func_ref].name
+        //     );
+        //     for ((block, val), (var_name, _ty)) in &construction_info.placeholder_values {
+        //         log::debug!("  Block {}, {:?} -> Variable '{}'", block, val, var_name);
         //     }
         // }
-
-        // Debug: 打印placeholder_values映射
-        log::debug!("Placeholder values mapping:");
-        for ((block, val), (var_name, ty)) in &construction_info.placeholder_values {
-            log::debug!(
-                "  Block {}, Value {:?} -> Variable '{}' (type {:?})",
-                block,
-                val,
-                var_name,
-                ty
-            );
-        }
 
         // 注意: 不要清理第一阶段创建的BlockParam
 
@@ -133,7 +120,7 @@ impl PSSAToSSAConverter {
     /// 计算需要插入Phi的位置
     fn compute_phi_locations_static(
         module: &Module,
-        func_ref: FunctionRef,
+        _func_ref: FunctionRef,
         construction_info: &SSAConstructionInfo,
         analysis_ctx: &mut SSAAnalysisContext,
     ) -> Result<HashMap<String, HashSet<BasicBlockRef>>, String> {
@@ -141,7 +128,7 @@ impl PSSAToSSAConverter {
 
         // 对每个变量计算需要Phi的位置
         for (var, defs) in &construction_info.variables {
-            let mut def_blocks: HashSet<BasicBlockRef> = defs.keys().copied().collect();
+            let def_blocks: HashSet<BasicBlockRef> = defs.keys().copied().collect();
 
             // 🔴 删除错误逻辑: 不应该将未定义变量的块当作定义块
             // 未定义变量的块表示需要Phi节点的位置，而不是定义位置
@@ -212,7 +199,7 @@ impl PSSAToSSAConverter {
                                 if predecessors.len() > 1 {
                                     phi_blocks.insert(*block);
                                     log::debug!(
-                                        "Added Phi location for variable '{}' in block {} due to undef_vars (multiple predecessors)",
+                                        "Added Phi for '{}' in block {} (multiple preds)",
                                         var,
                                         block
                                     );
@@ -221,7 +208,7 @@ impl PSSAToSSAConverter {
                                     // 这种情况下，变量可能沿着不同路径传播
                                     phi_blocks.insert(*block);
                                     log::debug!(
-                                        "Added Phi location for variable '{}' in block {} due to undef_vars (single predecessor)",
+                                        "Added Phi for '{}' in block {} (single pred)",
                                         var,
                                         block
                                     );
@@ -460,10 +447,9 @@ impl PSSAToSSAConverter {
         // 这些变量在当前块中使用了占位符值
         if let Some(undef_vars) = construction_info.undef_vars.get(&block) {
             log::debug!(
-                "Block {}: Processing {} undefined variables: {:?}",
+                "Block {}: Processing {} undefined variables",
                 block,
-                undef_vars.len(),
-                undef_vars
+                undef_vars.len()
             );
             for (var, _ty) in undef_vars {
                 // 如果这个变量有对应的BlockParam，确保它在值栈中
@@ -478,18 +464,16 @@ impl PSSAToSSAConverter {
                         stack_pops.push(var.clone());
                     }
                     log::debug!(
-                        "Block {}: Added BlockParam {} for undefined variable '{}' with index {}",
+                        "Block {}: Added BlockParam for '{}' at index {}",
                         block,
-                        param_val,
                         var,
                         param_idx
                     );
                 } else {
                     log::error!(
-                        "Block {}: No BlockParam found for undefined variable '{}' in block_param_map: {:?}",
+                        "Block {}: No BlockParam found for undefined variable '{}'",
                         block,
-                        var,
-                        block_param_map
+                        var
                     );
                 }
             }
@@ -510,8 +494,21 @@ impl PSSAToSSAConverter {
                     continue;
                 }
 
+                // 检查是否已经为这个变量推入了BlockParam
+                // 如果是，并且当前定义是常量，则跳过，优先使用BlockParam
+                let has_block_param = block_param_map.contains_key(&(block, var_name.clone()));
+                if has_block_param && matches!(defined_value, Value::Const { .. }) {
+                    log::debug!(
+                        "Block {}: Skipping constant definition {} = {:?} because BlockParam exists",
+                        block,
+                        var_name,
+                        defined_value
+                    );
+                    continue;
+                }
+
                 // 如果这个变量在当前块有定义，推入值栈
-                // 注意: 这里不检查是否已经作为BlockParam推入，因为局部定义应该覆盖BlockParam
+                // 注意: 对于指令结果等非常量定义，仍然需要覆盖BlockParam
                 var_stacks
                     .entry(var_name.clone())
                     .or_default()
@@ -528,10 +525,13 @@ impl PSSAToSSAConverter {
             }
         }
 
-        // Debug: 打印当前块的变量栈状态
-        log::debug!("Block {}: Current variable stack after processing:", block);
-        for (var_name, stack) in var_stacks.iter() {
-            log::debug!("  Variable '{}': {:?}", var_name, stack);
+        // Debug: 打印当前块的变量栈状态（仅在有变量时）
+        if !var_stacks.is_empty() {
+            log::debug!(
+                "Block {}: Variable stack has {} vars",
+                block,
+                var_stacks.len()
+            );
         }
 
         // 3. 处理块内的指令
@@ -767,8 +767,7 @@ impl PSSAToSSAConverter {
         // 检查这个值是否是占位符
         if let Some((var_name, _ty)) = construction_info.placeholder_values.get(&(block, *val)) {
             log::debug!(
-                "Trying to resolve placeholder {:?} for variable '{}' in block {}",
-                val,
+                "Resolving placeholder for '{}' in block {}",
                 var_name,
                 block
             );
@@ -776,19 +775,39 @@ impl PSSAToSSAConverter {
             // 这是一个占位符，查找变量的当前值
             if let Some(stack) = var_stacks.get(var_name) {
                 log::debug!(
-                    "Found variable '{}' in stack with {} values: {:?}",
+                    "Found variable '{}' in stack with {} values",
                     var_name,
-                    stack.len(),
-                    stack
+                    stack.len()
                 );
-                // 从后向前查找第一个非占位符值
+
+                // 策略：优先查找当前块的块参数，避免指令自引用
+                // 第一轮：专门查找当前块的块参数
+                for &current_val in stack.iter().rev() {
+                    if let Value::BlockParam {
+                        block: param_block, ..
+                    } = current_val
+                    {
+                        if param_block == block {
+                            log::debug!("Resolved '{}' to current block param", var_name);
+                            return Ok(current_val);
+                        }
+                    }
+                }
+
+                // 第二轮：查找其他块的块参数
+                for &current_val in stack.iter().rev() {
+                    if matches!(current_val, Value::BlockParam { .. }) {
+                        log::debug!("Resolved '{}' to other block param", var_name);
+                        return Ok(current_val);
+                    }
+                }
+
+                // 第三轮：如果没有找到块参数，再考虑其他值（但警告可能的自引用）
                 for &current_val in stack.iter().rev() {
                     if !matches!(current_val, Value::Placeholder { .. }) {
-                        log::debug!(
-                            "Resolved placeholder for variable '{}' in block {} to {:?}",
-                            var_name,
-                            block,
-                            current_val
+                        log::warn!(
+                            "Resolved '{}' to non-BlockParam - potential self-reference",
+                            var_name
                         );
                         return Ok(current_val);
                     }
