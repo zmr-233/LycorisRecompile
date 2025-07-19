@@ -144,6 +144,9 @@ impl Lexer {
             // 标识符或关键字
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => self.scan_ident(),
 
+            // 字符串字面量
+            b'"' => self.scan_string_literal(),
+
             // 其他字符
             _ => Err(self.make_error(&format!("Unexpected character '{}'", byte as char))),
         }
@@ -381,6 +384,32 @@ impl Lexer {
         let len = end_pos - start_pos;
         let pos = TokenPos::new(start_line, start_column, start_pos, len);
         Ok(Token::new(TokenType::FloatLit, text, pos))
+    }
+
+    /// 扫描字符串字面量
+    fn scan_string_literal(&mut self) -> Result<Token, CompilerError> {
+        let start_pos = self.pos;
+        let start_line = self.line;
+        let start_column = self.column;
+
+        self.advance(); // 跳过开头的 "
+
+        let mut content = String::new();
+        while let Some(byte) = self.cur_byte() {
+            if byte == b'"' {
+                self.advance(); // 跳过结尾的 "
+                let end_pos = self.pos;
+                let len = end_pos - start_pos;
+                let pos = TokenPos::new(start_line, start_column, start_pos, len);
+                return Ok(Token::new(TokenType::StringLit, content, pos));
+            }
+
+            // TODO: 在这里可以添加对转义字符 (\n, \t, \", \\) 的处理
+            content.push(byte as char);
+            self.advance();
+        }
+
+        Err(self.make_error("Unterminated string literal"))
     }
 
     /// 扫描标识符或关键字

@@ -98,19 +98,21 @@ impl<'a> DceEliminator<'a> {
             "    Phase 1: Marking essential instructions (roots of liveness)..."
         );
         let mut essential_insts = Vec::new();
-        let mut terminators = Vec::new();
+        // 优化：避免克隆终结符，直接收集使用的值
+        let mut terminator_uses = Vec::new();
 
         for (block_ref, block) in &self.func.blocks {
             if let Some(bb) = block.as_basic() {
                 if let Some(term) = &bb.term {
-                    terminators.push(term.clone());
+                    // 直接收集使用的值，而不是克隆整个终结符
+                    terminator_uses.extend(get_control_uses(term));
                 }
 
                 for &inst_ref in &bb.inst {
                     let inst = &self.func.instructions[inst_ref];
                     if self.is_essential(inst) {
                         compiler_log!(
-                            info,
+                            trace,
                             CompilerStage::SSAOpt,
                             "      - Found essential instruction in {:?}: {:?}",
                             block_ref,
@@ -122,9 +124,11 @@ impl<'a> DceEliminator<'a> {
             }
         }
 
-        for term in terminators {
-            self.mark_uses_in_control(&term);
+        // 现在标记所有从终结符收集到的值
+        for val in terminator_uses {
+            self.mark_value(&val);
         }
+        // 标记所有必要指令
         for inst_ref in essential_insts {
             self.add_to_worklist(inst_ref);
         }
@@ -133,19 +137,29 @@ impl<'a> DceEliminator<'a> {
     /// **传播阶段**: 使用工作列表，从必要的指令开始，反向追溯所有为其提供输入的指令。
     fn propagate_liveness(&mut self) {
         compiler_log!(
-            info,
+            trace,
             CompilerStage::SSAOpt,
             "    Phase 2: Propagating liveness backwards..."
         );
         while let Some(inst_ref) = self.worklist.pop_front() {
             compiler_log!(
-                info,
+                trace,
                 CompilerStage::SSAOpt,
                 "      - Propagating from live instruction: {:?}",
                 inst_ref
             );
-            let inst = self.func.instructions[inst_ref].clone();
-            self.mark_uses_in_inst(&inst);
+
+            // 优化：避免在循环中克隆指令。
+            // 1. 在一个独立的、受限的作用域中，不可变地借用 `self.func` 来获取指令的用例。
+            let used_values = {
+                let inst = &self.func.instructions[inst_ref];
+                get_inst_uses(inst)
+            };
+
+            // 2. 不可变借用已经释放，现在可以安全地修改工作列表。
+            for val in used_values {
+                self.mark_value(&val);
+            }
         }
     }
 
@@ -163,7 +177,7 @@ impl<'a> DceEliminator<'a> {
                     let is_live = self.live_insts.contains(inst_ref);
                     if !is_live {
                         compiler_log!(
-                            info,
+                            trace,
                             CompilerStage::SSAOpt,
                             "      - Removing dead instruction {:?} from block {:?}",
                             inst_ref,
@@ -176,7 +190,7 @@ impl<'a> DceEliminator<'a> {
             }
         }
         compiler_log!(
-            info,
+            trace,
             CompilerStage::SSAOpt,
             "    Finished sweeping. Removed {} dead instructions.",
             removed_count
@@ -187,7 +201,7 @@ impl<'a> DceEliminator<'a> {
     fn add_to_worklist(&mut self, inst_ref: InstRef) {
         if self.live_insts.insert(inst_ref) {
             compiler_log!(
-                info,
+                trace,
                 CompilerStage::SSAOpt,
                 "        - Marking {:?} as live.",
                 inst_ref
@@ -203,13 +217,6 @@ impl<'a> DceEliminator<'a> {
         }
     }
 
-    /// 标记一个值列表中的所有值。
-    fn mark_values(&mut self, vals: &Values) {
-        for v in &vals.0 {
-            self.mark_value(v);
-        }
-    }
-
     /// 判断一条指令是否具有不可消除的副作用。
     fn is_essential(&self, inst: &Instruction) -> bool {
         match inst {
@@ -218,60 +225,61 @@ impl<'a> DceEliminator<'a> {
             | Instruction::CallDirect { .. }
             | Instruction::CallClosure { .. }
             | Instruction::CallExtern { .. } => true,
-            // 修复：任何被标记为 volatile 的内存访问都不能被消除。
-            // Instruction::Load { flags, .. } => flags.contains(LoadFlags::VOLATILE),
-            // Instruction::Store { flags, .. } => flags.contains(StoreFlags::VOLATILE),
             _ => false,
         }
     }
+}
 
-    /// 标记一条指令的所有输入操作数。
-    fn mark_uses_in_inst(&mut self, inst: &Instruction) {
-        match inst {
-            Instruction::Op { vals, .. } => self.mark_values(vals),
-            Instruction::CallDirect { args, .. } => self.mark_values(args),
-            Instruction::CallClosure { func, args, .. } => {
-                self.mark_value(func);
-                self.mark_values(args);
-            }
-            Instruction::CallExtern { args, .. } => self.mark_values(args),
-            Instruction::GetElemPtr { base, path, .. } => {
-                self.mark_value(base);
-                for step in path {
-                    if let GepStep::Index { idx, .. } = step {
-                        self.mark_value(idx);
-                    }
+/// 辅助函数：从指令中提取所有使用的 `Value`。
+fn get_inst_uses(inst: &Instruction) -> Vec<Value> {
+    let mut uses = Vec::new();
+    match inst {
+        Instruction::Op { vals, .. } => uses.extend_from_slice(&vals.0),
+        Instruction::CallDirect { args, .. } => uses.extend_from_slice(&args.0),
+        Instruction::CallClosure { func, args, .. } => {
+            uses.push(func.clone());
+            uses.extend_from_slice(&args.0);
+        }
+        Instruction::CallExtern { args, .. } => uses.extend_from_slice(&args.0),
+        Instruction::GetElemPtr { base, path, .. } => {
+            uses.push(base.clone());
+            for step in path {
+                if let GepStep::Index { idx, .. } = step {
+                    uses.push(idx.clone());
                 }
             }
-            Instruction::Load { ptr, .. } => self.mark_value(ptr),
-            Instruction::Store { ptr, val, .. } => {
-                self.mark_value(ptr);
-                self.mark_value(val);
-            }
-            _ => {}
         }
+        Instruction::Load { ptr, .. } => uses.push(ptr.clone()),
+        Instruction::Store { ptr, val, .. } => {
+            uses.push(ptr.clone());
+            uses.push(val.clone());
+        }
+        _ => {}
     }
+    uses
+}
 
-    /// 标记一条终结符指令的所有输入操作数。
-    fn mark_uses_in_control(&mut self, term: &Control) {
-        match term {
-            Control::Jump { args, .. } => self.mark_values(args),
-            Control::Branch {
-                cond,
-                then_args,
-                else_args,
-                ..
-            } => {
-                self.mark_value(cond);
-                self.mark_values(then_args);
-                self.mark_values(else_args);
-            }
-            Control::Return { val } => {
-                if let Some(v) = val {
-                    self.mark_value(v);
-                }
-            }
-            _ => {}
+/// 辅助函数：从终结符中提取所有使用的 `Value`。
+fn get_control_uses(term: &Control) -> Vec<Value> {
+    let mut uses = Vec::new();
+    match term {
+        Control::Jump { args, .. } => uses.extend_from_slice(&args.0),
+        Control::Branch {
+            cond,
+            then_args,
+            else_args,
+            ..
+        } => {
+            uses.push(cond.clone());
+            uses.extend_from_slice(&then_args.0);
+            uses.extend_from_slice(&else_args.0);
         }
+        Control::Return { val } => {
+            if let Some(v) = val {
+                uses.push(v.clone());
+            }
+        }
+        _ => {}
     }
+    uses
 }

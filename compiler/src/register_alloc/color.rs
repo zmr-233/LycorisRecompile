@@ -39,7 +39,7 @@ struct BranchAndBoundColoring<'a> {
     graph: &'a InterferenceGraph,
     spill_costs: &'a vr::SpillCosts,
     target: &'a TargetInfo,
-    
+
     // --- 算法状态 ---
     nodes_to_color: Vec<LiveReg>, // 简化后剩下的“困难”节点
     simplify_stack: Vec<LiveReg>, // 被简化的节点
@@ -88,6 +88,9 @@ impl<'a> BranchAndBoundColoring<'a> {
         // 1. 图简化
         self.simplify();
 
+        // --- 新增：打印调试信息 ---
+        self.print_coloring_input_info();
+
         // 2. 对剩余的困难节点运行贪心算法以获得初始边界
         let (greedy_alloc, greedy_cost) = self.greedy_color(&initial_allocation);
         self.best_allocation = greedy_alloc;
@@ -101,6 +104,9 @@ impl<'a> BranchAndBoundColoring<'a> {
 
         // 3. 对困难节点运行带回溯的分支限界算法
         if !self.nodes_to_color.is_empty() {
+            // 关键修复：从只包含预着色寄存器的 `initial_allocation` 开始搜索，
+            // 而不是从贪心算法的完整结果克隆开始。
+            // 贪心算法的结果仅用于设置 self.min_spill_cost 边界。
             self.solve(0, &mut initial_allocation, 0);
         }
 
@@ -140,18 +146,22 @@ impl<'a> BranchAndBoundColoring<'a> {
 
         let mut simplified_nodes = HashSet::new();
         while let Some(node) = worklist.pop_front() {
-            if simplified_nodes.contains(&node) { continue; }
+            if simplified_nodes.contains(&node) {
+                continue;
+            }
 
             simplified_nodes.insert(node);
             self.simplify_stack.push(node);
 
             if let Some(neighbors) = self.graph.adj.get(&node) {
                 for &neighbor in neighbors {
-                    if is_precolored(neighbor) { continue; }
-                    
+                    if is_precolored(neighbor) {
+                        continue;
+                    }
+
                     let degree = self.degrees.entry(neighbor).or_insert(0);
                     *degree -= 1;
-                    
+
                     let k = if matches!(neighbor, LiveReg::Int(_)) { k_int } else { k_float };
                     if *degree < k {
                         worklist.push_back(neighbor);
@@ -159,7 +169,7 @@ impl<'a> BranchAndBoundColoring<'a> {
                 }
             }
         }
-        
+
         // 更新 nodes_to_color 为排好序的困难节点
         self.nodes_to_color.retain(|n| !simplified_nodes.contains(n));
         self.nodes_to_color.sort_by_cached_key(|&n| {
@@ -167,6 +177,62 @@ impl<'a> BranchAndBoundColoring<'a> {
             let degree = self.degrees.get(&n).copied().unwrap_or(1).max(1);
             (std::cmp::Reverse(cost / degree as u32), n)
         });
+    }
+
+    /// 新增：打印着色算法输入信息的调试函数
+        fn print_coloring_input_info(&self) {
+        regalloc_log!(info, "--- BEGIN COLORING_GRAPH_DATA ---");
+        regalloc_log!(
+            info,
+            "K_INT {}",
+            self.target.allocatable_general_regs.len()
+        );
+        regalloc_log!(
+            info,
+            "K_FLOAT {}",
+            self.target.allocatable_float_regs.len()
+        );
+        regalloc_log!(info, "NUM_NODES {}", self.nodes_to_color.len());
+        regalloc_log!(info, "# NODE_ID TYPE COST DEGREE NEIGHBORS...");
+
+        // 辅助函数，用于将 LiveReg 格式化为唯一的字符串 ID
+        let format_livereg_id = |reg: LiveReg| -> String {
+            match reg {
+                LiveReg::Int(s) => format!("i{}", s.0),
+                LiveReg::Float(f) => format!("f{}", f.0),
+            }
+        };
+
+        for &node in &self.nodes_to_color {
+            let node_id = format_livereg_id(node);
+            let node_type = if matches!(node, LiveReg::Int(_)) { "INT" } else { "FLOAT" };
+            let cost = get_spill_cost(node, self.spill_costs);
+            // 使用原始图的度数，因为它更能反映节点的冲突程度
+            let degree = self.graph.degrees.get(&node).copied().unwrap_or(0);
+
+            let neighbors_str = if let Some(neighbors) = self.graph.adj.get(&node) {
+                let mut sorted_neighbor_ids: Vec<_> = neighbors
+                    .iter()
+                    .map(|&n| format_livereg_id(n))
+                    .collect();
+                // 对邻居进行排序以确保输出是确定性的
+                sorted_neighbor_ids.sort();
+                sorted_neighbor_ids.join(" ")
+            } else {
+                String::new()
+            };
+
+            regalloc_log!(
+                info,
+                "{} {} {} {} {}",
+                node_id,
+                node_type,
+                cost,
+                degree,
+                neighbors_str.trim()
+            );
+        }
+        regalloc_log!(info, "--- END COLORING_GRAPH_DATA ---");
     }
 
     /// 贪心着色，用于设置初始边界
@@ -210,7 +276,11 @@ impl<'a> BranchAndBoundColoring<'a> {
 
         // 分支 2: 决定溢出该节点
         let spill_cost = get_spill_cost(node, self.spill_costs);
-        self.solve(node_idx + 1, current_allocation, current_cost + spill_cost);
+        self.solve(
+            node_idx + 1,
+            current_allocation,
+            current_cost + spill_cost,
+        );
     }
 
     /// 关键优化: 为简化的节点分配颜色
@@ -227,7 +297,11 @@ impl<'a> BranchAndBoundColoring<'a> {
         }
     }
 
-    fn get_available_colors(&self, node: LiveReg, current_allocation: &Allocation) -> Vec<PhysicalReg> {
+    fn get_available_colors(
+        &self,
+        node: LiveReg,
+        current_allocation: &Allocation,
+    ) -> Vec<PhysicalReg> {
         let all_colors = match node {
             LiveReg::Int(_) => &self.target.allocatable_general_regs,
             LiveReg::Float(_) => &self.target.allocatable_float_regs,
@@ -242,7 +316,11 @@ impl<'a> BranchAndBoundColoring<'a> {
             }
         }
 
-        all_colors.iter().filter(|&c| !used_colors.contains(c)).copied().collect()
+        all_colors
+            .iter()
+            .filter(|&c| !used_colors.contains(c))
+            .copied()
+            .collect()
     }
 }
 

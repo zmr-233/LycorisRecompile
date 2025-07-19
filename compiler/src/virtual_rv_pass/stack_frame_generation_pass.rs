@@ -55,7 +55,15 @@ impl StackLayoutPass {
     /// 处理单个函数。
     fn layout_function(func: &mut VirtRvFunc, target: &TargetInfo) -> CEResult<()> {
         let mut local_offsets = HashMap::new();
-        let mut total_locals_size: i32 = 0;
+
+        // 关键修复：为所有可能被保存的寄存器预留空间。
+        // 我们在局部变量分配区之前，先留出这部分空间。
+        // +1 是为 ra 寄存器。
+        let saved_reg_area_size =
+            ((target.callee_saved_general.len() + target.callee_saved_float.len() + 1) * 8) as i32;
+
+        // 从预留空间之后开始计算局部变量的偏移量。
+        let mut total_locals_size: i32 = saved_reg_area_size;
 
         let mut allocs = Vec::new();
         for block in func.blocks.values() {

@@ -89,6 +89,8 @@ pub enum TokenType {
     IntLit,
     /// 浮点数字面量
     FloatLit,
+    /// 字符串字面量
+    StringLit,
     /// 标识符
     Ident,
 
@@ -195,7 +197,10 @@ impl Token {
     }
 
     pub fn is_literal(&self) -> bool {
-        matches!(self.kind, TokenType::IntLit | TokenType::FloatLit)
+        matches!(
+            self.kind,
+            TokenType::IntLit | TokenType::FloatLit | TokenType::StringLit
+        )
     }
 
     pub fn is_ident(&self) -> bool {

@@ -221,6 +221,26 @@ int main() {
         assert!(error.to_string().contains("Unterminated block comment"));
     }
 
+    #[test]
+    fn test_string_literal() {
+        let source = r#"putf("hello, world\n");"#.to_string();
+        let mut lexer = Lexer::new(source);
+        let tokens = lexer.tokenize().unwrap();
+
+        let expected = vec![
+            (TokenType::Ident, "putf"),
+            (TokenType::LParen, "("),
+            (TokenType::StringLit, "hello, world\\n"),
+            (TokenType::RParen, ")"),
+            (TokenType::Semi, ";"),
+        ];
+
+        assert_eq!(tokens.len(), expected.len() + 1); // +1 for EOF
+        for (i, (expected_type, expected_text)) in expected.iter().enumerate() {
+            assert_eq!(tokens[i].kind, *expected_type);
+            assert_eq!(tokens[i].text, *expected_text);
+        }
+    }
 
         #[test]
     fn test_float_literals() {

@@ -129,8 +129,8 @@ impl<'a, W: Write + ?Sized> Writer<'a, W> {
             FcvtSD(d, s) => self.write_real_inst("fcvt.s.d", &[d, s])?,
             FcvtDW(d, s) => self.write_real_inst("fcvt.d.w", &[d, s])?,
             FcvtWD(d, s) => self.write_real_inst("fcvt.w.d", &[d, s])?,
-            FmvXW(d, s) => self.write_real_inst("fmv.x.w", &[d, s])?,
-            FmvWX(d, s) => self.write_real_inst("fmv.w.x", &[d, s])?,
+            FmvXW(d, s) => self.write_real_inst("fmv.w.x", &[d, s])?,
+            FmvWX(d, s) => self.write_real_inst("fmv.x.w", &[d, s])?,
         }
         Ok(())
     }
@@ -147,12 +147,18 @@ impl<'a, W: Write + ?Sized> Writer<'a, W> {
 
         // 否则，使用 `lui` 和 `addi` 的标准组合。
         // 计算 %hi 和 %lo。
-        // %hi(imm) = (imm + 0x800) >> 12
-        // %lo(imm) = imm & 0xFFF (作为有符号数)
         let hi20 = (imm32.wrapping_add(0x800)) >> 12;
-        let lo12 = imm32 & 0xFFF;
+        let mut lo12 = imm32 & 0xFFF;
 
-        self.write_real_inst("lui", &[&rd, &hi20])?;
+        if lo12 >= 2048 {
+            lo12 -= 4096;
+        }
+
+        // 关键修复：lui 的立即数必须是无符号的 20 位值。
+        // 我们将计算出的 hi20 (可能为负) 转换为正确的无符号 20 位表示。
+        let lui_imm = hi20 as u32 & 0xFFFFF;
+
+        self.write_real_inst("lui", &[&rd, &lui_imm])?;
         self.write_real_inst("addi", &[&rd, &rd, &lo12])?;
 
         Ok(())

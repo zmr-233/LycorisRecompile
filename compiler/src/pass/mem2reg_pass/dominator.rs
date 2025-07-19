@@ -44,6 +44,8 @@ pub struct DominatorTree {
     idoms: HashMap<BlockRef, BlockRef>,
     /// 支配树的邻接表表示（父 -> 子列表）。
     tree: HashMap<BlockRef, Vec<BlockRef>>,
+    /// 块的反向后序遍历列表。
+    pub rpo: Vec<BlockRef>,
 }
 
 impl DominatorTree {
@@ -56,6 +58,7 @@ impl DominatorTree {
             return Self {
                 idoms: HashMap::new(),
                 tree: HashMap::new(),
+                rpo: Vec::new(),
             };
         }
 
@@ -149,7 +152,7 @@ impl DominatorTree {
             }
         }
 
-        Self { idoms, tree }
+        Self { idoms, tree, rpo }
     }
 
     /// 返回给定块的直接支配者。

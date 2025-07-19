@@ -22,7 +22,8 @@ impl<'a> ConstEvaluator<'a> {
     /// 对给定的表达式进行求值。
     pub fn eval(&self, expr_ref: ast::ExprRef) -> CEResult<ssa::Value> {
         let expr = self.ast_ctx.get_expr(expr_ref).unwrap();
-        match &expr.kind {
+        println!("[INFO] ConstEvaluator: Evaluating expr: {:?}", expr.kind);
+        let result = match &expr.kind {
             ast::ExprKind::Int(val) => Ok(ssa::Value::Int32(*val)),
             ast::ExprKind::Float(val) => Ok(ssa::Value::Float32(*val)),
             ast::ExprKind::Ident(name) => self.eval_ident(name),
@@ -34,7 +35,9 @@ impl<'a> ConstEvaluator<'a> {
                 "表达式 {:?} 不是一个有效的常量表达式",
                 expr.kind
             ))),
-        }
+        };
+        println!("[INFO] ConstEvaluator: Result: {:?}", result);
+        result
     }
 
     fn eval_ident(&self, name: &str) -> CEResult<ssa::Value> {

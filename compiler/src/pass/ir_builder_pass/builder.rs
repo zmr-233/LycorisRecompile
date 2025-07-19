@@ -166,7 +166,39 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     // --- 核心AST遍历方法 ---
-
+    /// 新增辅助函数：递归检查一个左值表达式的基变量是否是可变的。
+    fn check_lval_is_mutable(&self, lval_ref: ast::ExprRef) -> CEResult<()> {
+        let mut current_ref = lval_ref;
+        loop {
+            let expr = self.ast_ctx.get_expr(current_ref).unwrap();
+            match &expr.kind {
+                ast::ExprKind::Ident(name) => {
+                    let symbol = self.symbol_table.lookup(name).ok_or_else(|| {
+                        CompilerError::ssa_gen_error(format!("在检查可变性时未找到符号 '{}'", name))
+                    })?;
+                    if !symbol.is_mutable {
+                        return Err(CompilerError::ssa_gen_error(format!(
+                            "不能对不可变符号 '{}' 赋值",
+                            name
+                        )));
+                    }
+                    return Ok(());
+                }
+                ast::ExprKind::Index { array, .. } => {
+                    current_ref = *array;
+                }
+                ast::ExprKind::Paren(inner) => {
+                    current_ref = *inner;
+                }
+                _ => {
+                    return Err(CompilerError::ssa_gen_error(format!(
+                        "表达式 {:?} 不是一个有效的左值",
+                        expr.kind
+                    )));
+                }
+            }
+        }
+    }
     fn build_stmt(&mut self, stmt_ref: ast::StmtRef) -> CEResult<()> {
         let stmt = self.ast_ctx.get_stmt(stmt_ref).unwrap().clone();
         match stmt.kind {
@@ -175,6 +207,9 @@ impl<'a> FunctionBuilder<'a> {
                 self.build_expr(expr_ref)?;
             }
             ast::StmtKind::Assign { lval, rval } => {
+                // 修复：在赋值前检查左值是否可变
+                self.check_lval_is_mutable(lval)?;
+
                 let mut rval_val = self.build_expr(rval)?;
                 let lval_ptr = self.build_lval(lval)?;
 
@@ -263,6 +298,8 @@ impl<'a> FunctionBuilder<'a> {
         match decl.kind {
             ast::DeclKind::Var(var_decl) => {
                 for item in &var_decl.items {
+                    println!("[INFO] build_decl: Declaring local var '{}'", item.name);
+
                     // 根据数组是否有显式大小来决定如何转换类型
                     let var_ty_ref = if item.ty.is_unsized_array() {
                         // 情况1: 数组大小未指定 (e.g., `int x[] = {1, 2};`)
@@ -301,10 +338,30 @@ impl<'a> FunctionBuilder<'a> {
                     let alloc_inst_ref = self.append_alloc(var_ty_ref, &item.name);
                     let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
 
+                    // 关键修复：对数组类型，立即生成其退化后的指针并缓存。
+                    // 这可以确保 Bitcast 指令被放置在支配所有使用点的块中。
+                    let mut decayed_ptr_val = None;
+                    if self.ssa_ctx.types[var_ty_ref].is_aggregate() {
+                        let elem_ty = self.ssa_ctx.types[var_ty_ref]
+                            .as_aggregate()
+                            .unwrap()
+                            .fields[0];
+                        let elem_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
+                        decayed_ptr_val =
+                            Some(self.append_bitcast(alloc_ptr.clone(), elem_ptr_ty)?);
+                    }
+
                     if let Some(init_expr_ref) = item.init {
                         let init_expr = self.ast_ctx.get_expr(init_expr_ref).unwrap();
                         if let ast::ExprKind::InitList(init_list) = &init_expr.kind {
-                            self.build_array_init(alloc_ptr.clone(), var_ty_ref, init_list)?;
+                            // 关键修复：使用新的递归函数来处理复杂的聚合初始化
+                            let mut init_iter = init_list.iter().peekable();
+                            self.initialize_aggregate(
+                                alloc_ptr.clone(),
+                                var_ty_ref,
+                                &mut init_iter,
+                                0, // 初始深度为0
+                            )?;
                         } else {
                             let mut init_val = self.build_expr(init_expr_ref)?;
                             let init_ty = self.get_value_type(&init_val)?;
@@ -326,7 +383,7 @@ impl<'a> FunctionBuilder<'a> {
                         scope_depth: self.symbol_table.get_current_scope_depth(),
                         is_address_taken: false,
                         use_count: 0,
-                        decayed_ptr: None, // 新增
+                        decayed_ptr: decayed_ptr_val, // 使用预先计算好的值
                     };
 
                     if let Some(alloc_ref) = symbol.alloc_inst {
@@ -344,21 +401,83 @@ impl<'a> FunctionBuilder<'a> {
             ast::DeclKind::Const(const_decl) => {
                 for item in &const_decl.items {
                     let ty_ref = self.convert_ast_type(&item.ty)?;
-                    let const_val = self.build_expr(item.init)?;
-                    let symbol = Symbol {
-                        name: item.name.clone(),
-                        kind: SymbolKind::Const,
-                        value: const_val,
-                        ty: ty_ref,
-                        ast_ty: item.ty.clone(),
-                        is_mutable: false,
-                        alloc_inst: None,
-                        scope_depth: self.symbol_table.get_current_scope_depth(),
-                        is_address_taken: false,
-                        use_count: 0,
-                        decayed_ptr: None, // 新增
-                    };
-                    self.symbol_table.define(symbol);
+                    let is_aggregate = self.ssa_ctx.types[ty_ref].is_aggregate();
+
+                    if is_aggregate {
+                        // 方案A：常量数组在栈上分配内存并初始化
+                        println!(
+                            "[INFO] build_decl: Materializing const array '{}' on stack.",
+                            item.name
+                        );
+                        let alloc_inst_ref = self.append_alloc(ty_ref, &item.name);
+                        let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
+
+                        // 修复：item.init 不是 Option，直接使用它。
+                        let init_expr_ref = item.init;
+                        let init_expr = self.ast_ctx.get_expr(init_expr_ref).unwrap();
+                        if let ast::ExprKind::InitList(init_list) = &init_expr.kind {
+                            let mut init_iter = init_list.iter().peekable();
+                            self.initialize_aggregate(
+                                alloc_ptr.clone(),
+                                ty_ref,
+                                &mut init_iter,
+                                0,
+                            )?;
+                        } else {
+                            return Err(CompilerError::ssa_gen_error(format!(
+                                "常量数组 '{}' 必须使用初始化列表",
+                                item.name
+                            )));
+                        }
+                        // 移除 else 分支，因为常量必须初始化。
+
+                        // 关键修复：同样为在栈上物化的常量数组预先生成退化指针。
+                        let mut decayed_ptr_val = None;
+                        if self.ssa_ctx.types[ty_ref].is_aggregate() {
+                            let elem_ty =
+                                self.ssa_ctx.types[ty_ref].as_aggregate().unwrap().fields[0];
+                            let elem_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
+                            decayed_ptr_val =
+                                Some(self.append_bitcast(alloc_ptr.clone(), elem_ptr_ty)?);
+                        }
+
+                        let symbol = Symbol {
+                            name: item.name.clone(),
+                            kind: SymbolKind::LocalVar, // 在代码生成层面，它就像一个局部变量
+                            value: alloc_ptr,
+                            ty: self.ssa_ctx.get_pointer_type(ty_ref),
+                            ast_ty: item.ty.clone(),
+                            is_mutable: false, // 但它是不可变的！
+                            alloc_inst: Some(alloc_inst_ref),
+                            scope_depth: self.symbol_table.get_current_scope_depth(),
+                            is_address_taken: false,
+                            use_count: 0,
+                            decayed_ptr: decayed_ptr_val,
+                        };
+                        self.symbol_table.define(symbol);
+                    } else {
+                        // 方案B：标量常量作为纯编译时值
+                        let const_eval = super::const_eval::ConstEvaluator::new(
+                            self.ast_ctx,
+                            &self.symbol_table,
+                        );
+                        // 修复：移除 .unwrap()
+                        let const_val = const_eval.eval(item.init)?;
+                        let symbol = Symbol {
+                            name: item.name.clone(),
+                            kind: SymbolKind::Const,
+                            value: const_val,
+                            ty: ty_ref,
+                            ast_ty: item.ty.clone(),
+                            is_mutable: false,
+                            alloc_inst: None,
+                            scope_depth: self.symbol_table.get_current_scope_depth(),
+                            is_address_taken: false,
+                            use_count: 0,
+                            decayed_ptr: None,
+                        };
+                        self.symbol_table.define(symbol);
+                    }
                 }
             }
             ast::DeclKind::Function(_) => {}
@@ -366,66 +485,194 @@ impl<'a> FunctionBuilder<'a> {
         Ok(())
     }
 
-    fn build_array_init(
+    /// 递归地处理聚合类型（数组）的初始化。
+    /// 这是处理 C 语言复杂初始化规则（如 `int a[2][2] = {1, {2, 3}}`）的核心。
+    fn initialize_aggregate(
         &mut self,
-        array_base_ptr: ssa::Value,
-        array_ty: TypeRef,
-        init_list: &[ast::ExprRef],
+        base_ptr: ssa::Value,
+        current_ty_ref: TypeRef,
+        init_iter: &mut std::iter::Peekable<std::slice::Iter<ast::ExprRef>>,
+        depth: usize, // 新增 depth 参数用于日志缩进
     ) -> CEResult<()> {
-        if init_list.is_empty() {
-            return Ok(());
-        }
+        let indent = "  ".repeat(depth);
+        println!(
+            "[INFO] {indent}initialize_aggregate: Enter. Ptr: {:?}, Type: {:?}",
+            base_ptr, self.ssa_ctx.types[current_ty_ref]
+        );
+        let current_ty_data = self.ssa_ctx.types[current_ty_ref].clone();
 
-        let array_ty_data = self.ssa_ctx.types[array_ty].as_aggregate().ok_or_else(|| {
-            CompilerError::ssa_gen_error("初始化列表只能用于数组类型".to_string())
-        })?;
-        let elem_ty = array_ty_data.fields[0];
-        let elem_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
+        if let ssa::TypeData::Aggregate(agg_ty) = current_ty_data {
+            let elem_ty_ref = agg_ty.fields[0];
+            let len = match agg_ty.kind {
+                ssa::AggKind::Array(ssa::ArrayLen::Const(l)) => l,
+                _ => {
+                    return Err(CompilerError::ssa_gen_error(
+                        "动态数组不能使用初始化列表".to_string(),
+                    ));
+                }
+            };
 
-        let base_ptr_for_gep = if self.get_value_type(&array_base_ptr)? == elem_ptr_ty {
-            array_base_ptr
+            for i in 0..len {
+                // 如果初始化列表提前用完，则后续元素进行零初始化
+                if init_iter.peek().is_none() {
+                    println!(
+                        "[INFO] {indent}  ... Index {}: Initializer list exhausted. Zero-initializing.",
+                        i
+                    );
+                    let elem_ptr =
+                        self.get_element_ptr(base_ptr.clone(), current_ty_ref, i as i32)?;
+                    self.zero_initialize(elem_ptr, elem_ty_ref)?;
+                    continue;
+                }
+
+                let next_init_expr_ref = **init_iter.peek().unwrap();
+                let next_init_expr = self.ast_ctx.get_expr(next_init_expr_ref).unwrap();
+                println!(
+                    "[INFO] {indent}  ... Index {}: Peeking at initializer: {:?}",
+                    i, next_init_expr.kind
+                );
+                let elem_ptr = self.get_element_ptr(base_ptr.clone(), current_ty_ref, i as i32)?;
+
+                // C规则：如果当前元素是聚合类型，而初始化器是`{...}`，则消耗`{...}`并递归
+                if self.ssa_ctx.types[elem_ty_ref].is_aggregate() {
+                    if let ast::ExprKind::InitList(sub_list) = &next_init_expr.kind {
+                        println!(
+                            "[INFO] {indent}  ... Index {}: Consumed InitList, recursing.",
+                            i
+                        );
+                        init_iter.next(); // 消耗 `{...}`
+                        let mut sub_iter = sub_list.iter().peekable();
+                        self.initialize_aggregate(elem_ptr, elem_ty_ref, &mut sub_iter, depth + 1)?;
+                        // 如果子初始化列表未完全消耗，在SysY中这是未定义行为，我们选择继续
+                        continue;
+                    }
+                }
+
+                // 扁平化处理或标量初始化: 递归调用，但传递当前迭代器
+                self.initialize_aggregate(elem_ptr, elem_ty_ref, init_iter, depth + 1)?;
+            }
         } else {
-            let bitcast_inst = ssa::Instruction::Op {
-                ty: elem_ptr_ty,
-                op: ssa::Op::Bitcast,
-                vals: ssa::Values::from(vec![array_base_ptr]),
-            };
-            let inst_ref = self.append_inst(bitcast_inst);
-            ssa::Value::InstValue(inst_ref)
-        };
-
-        for (i, &init_val_ref) in init_list.iter().enumerate() {
-            let index_val = ssa::Value::Int32(i as i32);
-            let elem_size = self.ssa_ctx.get_type_size(elem_ty);
-            let path = vec![ssa::GepStep::Index {
-                scale: elem_size,
-                idx: index_val,
-            }];
-            let gep_inst = ssa::Instruction::GetElemPtr {
-                ty: elem_ptr_ty,
-                base: base_ptr_for_gep.clone(),
-                path,
-            };
-            let elem_ptr = ssa::Value::InstValue(self.append_inst(gep_inst));
-
-            let mut init_val = self.build_expr(init_val_ref)?;
-            let init_val_ty = self.get_value_type(&init_val)?;
-            if init_val_ty != elem_ty {
-                init_val = self.append_type_cast(init_val, init_val_ty, elem_ty)?;
+            // --- 标量情况 ---
+            if init_iter.peek().is_none() {
+                println!(
+                    "[INFO] {indent}  ... Scalar init: Initializer list exhausted. Zero-initializing."
+                );
+                self.zero_initialize(base_ptr, current_ty_ref)?;
+                return Ok(());
             }
 
-            self.append_store(elem_ptr, init_val);
-        }
+            let init_val_ref = **init_iter.peek().unwrap();
+            let init_expr = self.ast_ctx.get_expr(init_val_ref).unwrap();
 
+            // 处理 `int x = {1};` 或 `int x = {};` 的情况
+            if let ast::ExprKind::InitList(sub_list) = &init_expr.kind {
+                println!("[INFO] {indent}  ... Scalar init: Found braced initializer {{...}}.");
+                init_iter.next(); // 消耗 `{...}`
+                if sub_list.len() > 1 {
+                    return Err(CompilerError::ssa_gen_error(
+                        "标量初始化器周围有过多花括号".to_string(),
+                    ));
+                }
+                if sub_list.is_empty() {
+                    self.zero_initialize(base_ptr, current_ty_ref)?;
+                } else {
+                    let mut sub_iter = sub_list.iter().peekable();
+                    // 再次调用，这次处理括号内的内容
+                    self.initialize_aggregate(base_ptr, current_ty_ref, &mut sub_iter, depth + 1)?;
+                }
+            } else {
+                // 处理 `int x = 1;`
+                println!(
+                    "[INFO] {indent}  ... Scalar init: Consuming scalar initializer. Calling build_expr."
+                );
+                init_iter.next(); // 消耗标量表达式
+                let mut init_val = self.build_expr(init_val_ref)?;
+                println!(
+                    "[INFO] {indent}  ... Scalar init: build_expr returned: {:?}. Storing to ptr {:?}.",
+                    init_val, base_ptr
+                );
+                let init_val_ty = self.get_value_type(&init_val)?;
+                if init_val_ty != current_ty_ref {
+                    init_val = self.append_type_cast(init_val, init_val_ty, current_ty_ref)?;
+                }
+                self.append_store(base_ptr, init_val);
+            }
+        }
         Ok(())
+    }
+
+    /// 新增辅助函数：递归地将一个类型的所有字段零初始化。
+    fn zero_initialize(&mut self, base_ptr: ssa::Value, ty_ref: TypeRef) -> CEResult<()> {
+        let ty_data = self.ssa_ctx.types[ty_ref].clone();
+        match ty_data {
+            ssa::TypeData::Aggregate(agg_ty) => {
+                let len = match agg_ty.kind {
+                    ssa::AggKind::Array(ssa::ArrayLen::Const(l)) => l,
+                    _ => {
+                        return Err(CompilerError::ssa_gen_error(
+                            "不支持动态数组的零初始化".to_string(),
+                        ));
+                    }
+                };
+                let elem_ty_ref = agg_ty.fields[0];
+                for i in 0..len {
+                    let elem_ptr = self.get_element_ptr(base_ptr.clone(), ty_ref, i as i32)?;
+                    self.zero_initialize(elem_ptr, elem_ty_ref)?;
+                }
+            }
+            _ => {
+                let zero_val = match ty_data {
+                    ssa::TypeData::Int32 => ssa::Value::Int32(0),
+                    ssa::TypeData::Float32 => ssa::Value::Float32(0.0),
+                    ssa::TypeData::Bool => ssa::Value::Bool(false),
+                    ssa::TypeData::Ptr { .. } => ssa::Value::Int32(0),
+                    _ => return Ok(()),
+                };
+                self.append_store(base_ptr, zero_val);
+            }
+        }
+        Ok(())
+    }
+
+    /// 辅助函数：获取指向数组元素的指针 (GEP)。
+    fn get_element_ptr(
+        &mut self,
+        array_ptr: ssa::Value,
+        array_ty_ref: TypeRef,
+        index: i32,
+    ) -> CEResult<ssa::Value> {
+        let array_ty_data = self.ssa_ctx.types[array_ty_ref]
+            .as_aggregate()
+            .ok_or_else(|| CompilerError::ssa_gen_error("GEP 的基类型必须是数组".to_string()))?;
+        let elem_ty_ref = array_ty_data.fields[0];
+        let elem_size = self.ssa_ctx.get_type_size(elem_ty_ref);
+        let result_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty_ref);
+
+        // GEP 指令需要一个指向元素的指针作为基址，以便进行指针运算。
+        // 我们收到的 `array_ptr` 是指向整个数组的指针（例如 `ptr<[10 x i32]>`）。
+        // 我们需要先将其转换为指向第一个元素的指针（`ptr<i32>`）。
+        let base_ptr_decayed = self.append_bitcast(array_ptr, result_ptr_ty)?;
+
+        let path = vec![ssa::GepStep::Index {
+            scale: elem_size,
+            idx: ssa::Value::Int32(index),
+        }];
+
+        let gep_inst = ssa::Instruction::GetElemPtr {
+            ty: result_ptr_ty,
+            base: base_ptr_decayed,
+            path,
+        };
+        Ok(ssa::Value::InstValue(self.append_inst(gep_inst)))
     }
 
     fn build_expr(&mut self, expr_ref: ast::ExprRef) -> CEResult<ssa::Value> {
         let expr = self.ast_ctx.get_expr(expr_ref).unwrap().clone();
-        match expr.kind {
+        let result = match expr.kind {
             ast::ExprKind::Int(val) => Ok(ssa::Value::Int32(val)),
             ast::ExprKind::Float(val) => Ok(ssa::Value::Float32(val)),
             ast::ExprKind::Ident(name) => {
+                println!("[INFO] build_expr: Ident '{}'", name);
                 // 修复：最终修复版本，严格分离不可变读取和可变写入，以解决借用冲突。
 
                 self.symbol_table.increment_use_count(&name);
@@ -439,59 +686,49 @@ impl<'a> FunctionBuilder<'a> {
 
                     match symbol.kind {
                         SymbolKind::LocalVar => {
+                            println!("[INFO] build_expr: Ident is LocalVar.");
                             let stored_ty = self.ssa_ctx.get_pointee_type(symbol.ty)?;
                             if self.ssa_ctx.types[stored_ty].is_aggregate() {
+                                println!("[INFO] build_expr: LocalVar is aggregate (array).");
                                 // 局部数组：检查缓存。
+                                // 由于我们的修复，这里应该总是命中。
                                 if let Some(decayed) = &symbol.decayed_ptr {
+                                    println!("[INFO] build_expr: Array pointer cache hit.");
                                     return Ok(decayed.clone()); // 缓存命中，直接返回。
                                 }
-                                // 缓存未命中，将由阶段 2 处理。
+                                // 如果由于某种原因未命中，则会引发错误，而不是生成无效代码。
+                                return Err(CompilerError::ssa_gen_error(format!(
+                                    "数组 '{}' 的退化指针未在声明时创建",
+                                    name
+                                )));
                             } else {
                                 // 局部标量：加载并返回。
+                                println!("[INFO] build_expr: LocalVar is scalar. Appending load.");
                                 return Ok(self.append_load(symbol.value.clone(), stored_ty));
                             }
                         }
                         SymbolKind::GlobalVar => {
+                            println!(
+                                "[INFO] build_expr: Ident is GlobalVar. Deferring to phase 2."
+                            );
                             // 全局变量：需要生成指令，将由阶段 2 处理。
                         }
                         SymbolKind::Const | SymbolKind::Function => {
                             // 常量和函数：直接返回值。
+                            println!(
+                                "[INFO] build_expr: Ident is Const or Function. Returning value directly."
+                            );
                             return Ok(symbol.value.clone());
                         }
                     }
                 } // `symbol` 的不可变借用在此处结束。
 
-                // --- 阶段 2: 处理需要生成指令的情况 (全局变量 和 局部数组缓存未命中) ---
+                // --- 阶段 2: 处理需要生成指令的情况 (仅全局变量) ---
                 // 此处已没有对 self.symbol_table 的长时借用，可以安全地调用 &mut self 的方法。
 
                 // 我们需要再次查找符号，但这次借用是短暂的。
                 let symbol = self.symbol_table.lookup(&name).unwrap();
                 match symbol.kind {
-                    SymbolKind::LocalVar => {
-                        // 从 `symbol` 提取所需信息，以便尽快结束其不可变借用。
-                        let alloc_ptr = symbol.value.clone();
-                        let symbol_ty = symbol.ty;
-
-                        // 现在 `symbol` 的借用已结束，可以安全地对 `self.symbol_table` 进行可变借用。
-                        self.symbol_table.mark_address_taken(&name);
-
-                        // 此处必然是局部数组的缓存未命中情况。
-                        // 使用之前提取的信息。
-                        let pointee_ty = self.ssa_ctx.get_pointee_type(symbol_ty)?;
-
-                        let elem_ty = self.ssa_ctx.types[pointee_ty]
-                            .as_aggregate()
-                            .unwrap()
-                            .fields[0];
-                        let elem_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
-                        let result_ptr = self.append_bitcast(alloc_ptr, elem_ptr_ty)?;
-
-                        // 更新缓存
-                        self.symbol_table.lookup_mut(&name).unwrap().decayed_ptr =
-                            Some(result_ptr.clone());
-
-                        Ok(result_ptr)
-                    }
                     SymbolKind::GlobalVar => {
                         let symbol_ref = match symbol.value {
                             ssa::Value::Symbol(s_ref) => s_ref,
@@ -522,6 +759,74 @@ impl<'a> FunctionBuilder<'a> {
                     }
                     _ => unreachable!("这些情况已在阶段 1 中处理"),
                 }
+            }
+            // 修复：将对可结合运算符的处理移到这里，以防止栈溢出
+            ast::ExprKind::Binary { op, .. } if op.is_associative() => {
+                // --- 对可结合二元运算符进行迭代求值以防止栈溢出 ---
+                let mut operands = Vec::new();
+                let mut current_expr_ref = expr_ref;
+
+                // 1. 迭代地将表达式树扁平化为一个操作数列表
+                // 例如 (a + b) + c -> [a, b, c]
+                loop {
+                    let current_expr = self.ast_ctx.get_expr(current_expr_ref).unwrap();
+                    if let ast::ExprKind::Binary {
+                        lhs,
+                        op: current_op,
+                        rhs,
+                    } = &current_expr.kind
+                    {
+                        if *current_op == op {
+                            operands.push(*rhs);
+                            current_expr_ref = *lhs;
+                            continue;
+                        }
+                    }
+                    operands.push(current_expr_ref);
+                    break;
+                }
+                operands.reverse(); // 我们是从右到左收集的，所以反转以获得正确的求值顺序
+
+                // 2. 迭代地构建表达式
+                let mut accumulated_val = self.build_expr(operands[0])?;
+
+                for &operand_ref in &operands[1..] {
+                    // 这部分逻辑是从 build_binary_expr 中提取和改编的
+                    let mut operand_val = self.build_expr(operand_ref)?;
+                    let mut accum_ty = self.get_value_type(&accumulated_val)?;
+                    let mut operand_ty = self.get_value_type(&operand_val)?;
+
+                    // 类型提升
+                    if accum_ty != operand_ty {
+                        if self.ssa_ctx.types[accum_ty].is_float()
+                            && self.ssa_ctx.types[operand_ty].is_integer()
+                        {
+                            operand_val =
+                                self.append_type_cast(operand_val, operand_ty, accum_ty)?;
+                        } else if self.ssa_ctx.types[accum_ty].is_integer()
+                            && self.ssa_ctx.types[operand_ty].is_float()
+                        {
+                            accumulated_val =
+                                self.append_type_cast(accumulated_val, accum_ty, operand_ty)?;
+                            accum_ty = operand_ty;
+                        }
+                    }
+
+                    let on_float = self.ssa_ctx.types[accum_ty].is_float();
+                    let final_op = if on_float {
+                        self.convert_bin_op_to_float(op)?
+                    } else {
+                        self.convert_bin_op_to_int(op)?
+                    };
+
+                    let inst = ssa::Instruction::Op {
+                        ty: accum_ty,
+                        op: final_op,
+                        vals: ssa::Values::from(vec![accumulated_val, operand_val]),
+                    };
+                    accumulated_val = ssa::Value::InstValue(self.append_inst(inst));
+                }
+                Ok(accumulated_val)
             }
             ast::ExprKind::Binary { lhs, op, rhs } => self.build_binary_expr(lhs, op, rhs),
             ast::ExprKind::Unary { op, expr } => self.build_unary_expr(op, expr),
@@ -584,14 +889,22 @@ impl<'a> FunctionBuilder<'a> {
             }
             ast::ExprKind::Index { .. } => {
                 // 索引表达式作为右值意味着我们想要加载该位置的值。
+                println!(
+                    "[INFO] build_expr: Index expression. Will call build_lval to get address, then load."
+                );
                 // 1. 获取元素的地址（左值）。
                 let ptr_val = self.build_lval(expr_ref)?;
+                println!(
+                    "[INFO] build_expr: ... build_lval returned ptr: {:?}",
+                    ptr_val
+                );
                 let ptr_ty = self.get_value_type(&ptr_val)?;
                 let pointee_ty = self.ssa_ctx.get_pointee_type(ptr_ty)?;
 
                 // 2. 如果元素本身是数组（例如 `a[i]` from `int a[M][N]`），
-                //    那么它的值是一个指向其第一个元素的指针（退化）。
+                //    那么它的值是一个指向其第一个元素的指针（数组退化）。
                 if self.ssa_ctx.types[pointee_ty].is_aggregate() {
+                    println!("[INFO] build_expr: ... Element is an array, decaying to pointer.");
                     let elem_ty = self.ssa_ctx.types[pointee_ty]
                         .as_aggregate()
                         .unwrap()
@@ -599,7 +912,8 @@ impl<'a> FunctionBuilder<'a> {
                     let result_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
                     self.append_bitcast(ptr_val, result_ptr_ty)
                 } else {
-                    // 否则，它是一个标量，加载它。
+                    // 关键修复：否则，它是一个标量，必须加载它。
+                    println!("[INFO] build_expr: ... Element is a scalar, appending load.");
                     Ok(self.append_load(ptr_val, pointee_ty))
                 }
             }
@@ -607,7 +921,9 @@ impl<'a> FunctionBuilder<'a> {
             ast::ExprKind::InitList(_) => Err(CompilerError::ssa_gen_error(
                 "初始化列表不能作为独立表达式使用".to_string(),
             )),
-        }
+        };
+        println!("[INFO] build_expr: Exit. Result: {:?}", result);
+        result
     }
 
     fn build_unary_expr(
@@ -653,18 +969,15 @@ impl<'a> FunctionBuilder<'a> {
 
     fn build_lval(&mut self, expr_ref: ast::ExprRef) -> CEResult<ssa::Value> {
         let expr = self.ast_ctx.get_expr(expr_ref).unwrap().clone();
-        match expr.kind {
+        println!("[INFO] build_lval: Enter. Expr: {:?}", expr.kind);
+        let result = match expr.kind {
             ast::ExprKind::Ident(name) => {
+                println!("[INFO] build_lval: Ident '{}'", name);
                 let (symbol_kind, symbol_value, symbol_ty) = {
                     let symbol = self.symbol_table.lookup(&name).ok_or_else(|| {
                         CompilerError::ssa_gen_error(format!("未找到标识符 '{}'", name))
                     })?;
-                    if !symbol.is_mutable {
-                        return Err(CompilerError::ssa_gen_error(format!(
-                            "不能对不可变符号 '{}' 赋值",
-                            name
-                        )));
-                    }
+                    // 修复：移除可变性检查。build_lval 的职责是获取地址，而不是检查权限。
                     (symbol.kind, symbol.value.clone(), symbol.ty)
                 };
                 self.symbol_table.mark_address_taken(&name);
@@ -690,42 +1003,55 @@ impl<'a> FunctionBuilder<'a> {
                 }
             }
             ast::ExprKind::Index { array, index } => {
-                // 在处理索引之前，我们必须标记基数组的地址已被获取。
-                // 我们需要检查 `array` 表达式是否是一个简单的标识符。
-                let array_expr = self.ast_ctx.get_expr(array).unwrap();
-                if let ast::ExprKind::Ident(array_name) = &array_expr.kind {
-                    self.symbol_table.mark_address_taken(array_name);
-                }
-
-                // `array` 是一个表达式，其计算结果应该是一个指针。
-                // 经过上面的修改，`build_expr(array)` 现在总是返回一个退化后的指针，类型为 `ptr<T>`。
-                let base_ptr = self.build_expr(array)?;
+                println!(
+                    "[INFO] build_lval: Index expression. Building base from r-value and index."
+                );
+                // 修复：索引操作的基址是一个右值（它应该求值为一个指针）。
+                // 例如，在 `a[i]` 中，`a` 首先被求值为一个指向其第一个元素的指针。
+                let base_val = self.build_expr(array)?;
                 let index_val = self.build_expr(index)?;
+                println!(
+                    "[INFO] build_lval: ... Base val: {:?}, Index val: {:?}",
+                    base_val, index_val
+                );
 
-                let base_ptr_ty = self.get_value_type(&base_ptr)?;
-                // `pointee_type` 现在就是我们要索引的元素类型 `T`。
-                let elem_ty = self.ssa_ctx.get_pointee_type(base_ptr_ty)?;
+                // 获取基址指针的类型，并从中推断出元素的类型。
+                // 这一步现在可以正确处理 ptr<i32> (来自函数参数) 和 ptr<[N x T]> (来自局部数组)
+                let base_ptr_ty = self.get_value_type(&base_val)?;
+                let elem_ty = self.ssa_ctx.get_pointee_type(base_ptr_ty).map_err(|_| {
+                    CompilerError::ssa_gen_error(format!(
+                        "索引操作的基址 {:?} 必须是指针类型",
+                        base_val
+                    ))
+                })?;
+
                 let elem_size = self.ssa_ctx.get_type_size(elem_ty);
+                // GEP指令的结果仍然是一个指向元素类型的指针。
+                let result_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
 
+                // GEP指令直接在指针值上操作。
                 let path = vec![ssa::GepStep::Index {
                     scale: elem_size,
                     idx: index_val,
                 }];
 
-                // GEP 指令现在非常直接：基于 `ptr<T>` 进行索引。
                 let gep_inst = ssa::Instruction::GetElemPtr {
-                    ty: base_ptr_ty, // 结果类型与基指针类型相同, ptr<T>
-                    base: base_ptr,
+                    ty: result_ptr_ty,
+                    base: base_val,
                     path,
                 };
                 let inst_ref = self.append_inst(gep_inst);
                 Ok(ssa::Value::InstValue(inst_ref))
             }
             _ => Err(CompilerError::ssa_gen_error("表达式不是一个有效的左值")),
-        }
+        };
+        println!("[INFO] build_lval: Exit. Result: {:?}", result);
+        result
     }
 
     // --- 控制流构建 ---
+
+
 
     fn build_if_stmt(
         &mut self,
@@ -736,9 +1062,15 @@ impl<'a> FunctionBuilder<'a> {
         let then_block = self.create_block();
         let else_block = self.create_block();
         let merge_block = self.create_block();
+
+        // 修复：将条件表达式的结果显式转换为布尔值。
+        // Branch 指令的条件必须是一个布尔类型的 SSA 值，而不是一个字面量。
         let cond_val = self.build_expr(cond_ref)?;
+        let cond_ty = self.get_value_type(&cond_val)?;
+        let cond_bool = self.append_val_to_bool(cond_val, cond_ty)?;
+
         let branch_term = ssa::Control::Branch {
-            cond: cond_val,
+            cond: cond_bool, // 现在 cond_bool 是一个 InstValue(bool)
             then_block,
             then_args: ssa::Values::new(),
             else_block,
@@ -767,6 +1099,9 @@ impl<'a> FunctionBuilder<'a> {
         Ok(())
     }
 
+
+
+    // FIXME : 需要彻底修复被修改的局部变量
     fn build_while_stmt(&mut self, cond_ref: ast::ExprRef, body_ref: ast::StmtRef) -> CEResult<()> {
         let header_block = self.create_block();
         let body_block = self.create_block();
@@ -780,9 +1115,14 @@ impl<'a> FunctionBuilder<'a> {
             exit_block,
         });
         self.switch_to_block(header_block);
+
+        // 修复：同样，将 while 的条件也显式转换为布尔值。
         let cond_val = self.build_expr(cond_ref)?;
+        let cond_ty = self.get_value_type(&cond_val)?;
+        let cond_bool = self.append_val_to_bool(cond_val, cond_ty)?;
+
         let branch_term = ssa::Control::Branch {
-            cond: cond_val,
+            cond: cond_bool,
             then_block: body_block,
             then_args: ssa::Values::new(),
             else_block: exit_block,
@@ -815,7 +1155,7 @@ impl<'a> FunctionBuilder<'a> {
         Ok(ssa::Value::InstValue(inst_ref))
     }
 
-    fn build_binary_expr(
+     fn build_binary_expr(
         &mut self,
         lhs_ref: ast::ExprRef,
         op: ast::BinOp,
@@ -904,7 +1244,8 @@ impl<'a> FunctionBuilder<'a> {
                     then_block: rhs_block,
                     then_args: ssa::Values::new(),
                     else_block: merge_block,
-                    else_args: ssa::Values::from(vec![false_val]),
+                    // 修复：为 false 分支提供参数，实现短路
+                    else_args: ssa::Values::from(vec![false_val.clone()]),
                 };
                 self.terminate_block(term);
             }
@@ -912,13 +1253,14 @@ impl<'a> FunctionBuilder<'a> {
                 let term = ssa::Control::Branch {
                     cond: lhs_bool,
                     then_block: merge_block,
-                    then_args: ssa::Values::from(vec![true_val]),
+                    // 修复：为 true 分支提供参数，实现短路
+                    then_args: ssa::Values::from(vec![true_val.clone()]),
                     else_block: rhs_block,
                     else_args: ssa::Values::new(),
                 };
                 self.terminate_block(term);
             }
-            _ => unreachable!(),
+            _ => unreachable!("build_short_circuit_expr should only be called for And/Or"),
         }
 
         self.switch_to_block(rhs_block);
@@ -931,12 +1273,7 @@ impl<'a> FunctionBuilder<'a> {
         });
 
         self.switch_to_block(merge_block);
-        let block_param_ref = {
-            let mut temp_map: RefMap<BlockParamRef, ()> = RefMap::with_key();
-            temp_map.insert(());
-            temp_map.keys().next().unwrap()
-        };
-
+        // 表达式的结果是合并块的第一个参数（Phi 节点）
         Ok(ssa::Value::BlockParam(merge_block, 0))
     }
 
@@ -1099,12 +1436,20 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     fn append_load(&mut self, ptr: ssa::Value, ty: TypeRef) -> ssa::Value {
+        println!(
+            "[INFO] append_load: Loading type {:?} from ptr {:?}",
+            self.ssa_ctx.types[ty], ptr
+        );
         let load_inst = ssa::Instruction::Load { ty, ptr };
         let inst_ref = self.append_inst(load_inst);
         ssa::Value::InstValue(inst_ref)
     }
 
     fn append_store(&mut self, ptr: ssa::Value, val: ssa::Value) {
+        /*    println!(
+            "[INFO] append_store: Storing value {:?} to ptr {:?}",
+            val, ptr
+        ); */
         let store_inst = ssa::Instruction::Store {
             ty: self.ssa_ctx.unit_ty,
             ptr,

@@ -178,16 +178,43 @@ impl<'a> Mem2RegRunner<'a> {
     fn insert_block_params(&mut self) {
         let dom_frontier = DominanceFrontier::new(self.func(), &self.dom_tree);
 
+        // --- 性能优化：一次性找到所有变量的定义块 ---
+        // 旧方法是为每个变量遍历整个函数，导致 O(V*I) 的复杂度。
+        // 新方法是遍历一次所有指令，构建一个映射，复杂度为 O(I)。
+        let mut all_defining_blocks: HashMap<InstRef, HashSet<BlockRef>> = HashMap::new();
+        let func = self.func();
+        for (block_ref, block_data) in &func.blocks {
+            if let Some(bb) = block_data.as_basic() {
+                for &inst_ref in &bb.inst {
+                    if let Instruction::Store { ptr, .. } = &func.instructions[inst_ref] {
+                        if let Some(alloc_ref) = self.get_alloc_ref_from_ptr(ptr) {
+                            if self.promotable_allocs.contains_key(&alloc_ref) {
+                                all_defining_blocks
+                                    .entry(alloc_ref)
+                                    .or_default()
+                                    .insert(block_ref);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 克隆以避免在循环中同时持有 self 的不可变和可变借用
         let promotable_allocs_clone = self.promotable_allocs.clone();
         for (&alloc_ref, &alloc_ty) in &promotable_allocs_clone {
-            let defining_blocks = self.find_defining_blocks(alloc_ref);
+            // 使用预先计算好的定义块
+            let defining_blocks = match all_defining_blocks.get(&alloc_ref) {
+                Some(blocks) => blocks,
+                None => continue, // 此 alloc 没有 store 指令，无需处理
+            };
+
             if defining_blocks.is_empty() {
                 continue;
             }
 
             let mut phi_blocks = HashSet::new();
-            let mut worklist: VecDeque<BlockRef> = defining_blocks.into_iter().collect();
+            let mut worklist: VecDeque<BlockRef> = defining_blocks.iter().copied().collect();
 
             while let Some(b) = worklist.pop_front() {
                 if let Some(frontier) = dom_frontier.frontiers.get(&b) {
@@ -445,22 +472,8 @@ impl<'a> Mem2RegRunner<'a> {
         }
     }
 
-    fn find_defining_blocks(&self, alloc_ref: InstRef) -> HashSet<BlockRef> {
-        let mut blocks = HashSet::new();
-        let func = self.func();
-        for (block_ref, block_data) in &func.blocks {
-            if let Some(bb) = block_data.as_basic() {
-                for &inst_ref in &bb.inst {
-                    if let Instruction::Store { ptr, .. } = &func.instructions[inst_ref] {
-                        if self.get_alloc_ref_from_ptr(ptr) == Some(alloc_ref) {
-                            blocks.insert(block_ref);
-                        }
-                    }
-                }
-            }
-        }
-        blocks
-    }
+    // 移除旧的、低效的 find_defining_blocks 函数
+    // fn find_defining_blocks(&self, alloc_ref: InstRef) -> HashSet<BlockRef> { ... }
 
     fn get_alloc_ref_from_ptr(&self, ptr: &Value) -> Option<InstRef> {
         if let Value::InstValue(inst_ref) = ptr {

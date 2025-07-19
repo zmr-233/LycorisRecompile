@@ -280,7 +280,8 @@ impl CompilerPass for SSAGenPass {
         CompilerStage::SSA
     }
 
-        fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
+    fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
+        println!("[INFO] SSAGenPass: Starting SSA generation.");
         let ast_ctx = ctx
             .ast_context
             .as_ref()
@@ -294,20 +295,28 @@ impl CompilerPass for SSAGenPass {
 
         // --- 1. 声明内建函数 ---
         self.declare_builtin_functions(&mut ssa_ctx, &mut global_symbols)?;
+        println!("[INFO] SSAGenPass: Declared builtin functions.");
 
         let comp_unit = ast_ctx.get_comp_unit(ast_root).unwrap();
 
-        // --- 2. 第一遍: 声明所有全局常量 ---
-        // 这样常量（如数组维度）在后续的类型解析中就可用了。
+        // --- 2. 第一遍: 声明所有全局常量 (仅标量) ---
+        println!("[INFO] SSAGenPass: Pass 1: Declaring global SCALAR constants.");
         for &decl_ref in &comp_unit.items {
             let decl = ast_ctx.get_decl(decl_ref).unwrap();
             if let ast::DeclKind::Const(const_decl) = &decl.kind {
                 for item in &const_decl.items {
-                    // 注意：此时我们可能无法完全解析依赖于其他常量的数组类型，
-                    // 但对于简单的常量（如 `const int N = 10;`），其类型是直接的。
                     let ty_ref =
                         self.convert_ast_type(&mut ssa_ctx, ast_ctx, &global_symbols, &item.ty)?;
 
+                    // 修复：仅处理非聚合（标量）常量。聚合常量（数组）将在第三遍中作为全局变量处理。
+                    if ssa_ctx.types[ty_ref].is_aggregate() {
+                        continue;
+                    }
+
+                    println!(
+                        "[INFO] SSAGenPass: Declaring const scalar '{}'. Evaluating with ConstEvaluator.",
+                        item.name
+                    );
                     let const_val = {
                         let const_eval = ConstEvaluator::new(ast_ctx, &global_symbols);
                         const_eval.eval(item.init)?
@@ -332,7 +341,7 @@ impl CompilerPass for SSAGenPass {
         }
 
         // --- 3. 第二遍: 声明所有全局函数 ---
-        // 现在可以安全地解析函数签名中依赖于全局常量的类型。
+        println!("[INFO] SSAGenPass: Pass 2: Declaring global functions.");
         for &decl_ref in &comp_unit.items {
             let decl = ast_ctx.get_decl(decl_ref).unwrap();
             if let ast::DeclKind::Function(func_decl) = &decl.kind {
@@ -340,11 +349,18 @@ impl CompilerPass for SSAGenPass {
             }
         }
 
-        // --- 4. 第三遍: 定义全局变量和函数体 ---
+        // --- 4. 第三遍: 定义全局变量、常量数组和函数体 ---
+        println!(
+            "[INFO] SSAGenPass: Pass 3: Defining global variables, const arrays, and function bodies."
+        );
         for &decl_ref in &comp_unit.items {
             let decl = ast_ctx.get_decl(decl_ref).unwrap();
             match &decl.kind {
                 ast::DeclKind::Function(func_decl) => {
+                    println!(
+                        "[INFO] SSAGenPass: Building function '{}' with FunctionBuilder.",
+                        func_decl.name
+                    );
                     let func_symbol = global_symbols.lookup(&func_decl.name).unwrap();
                     let func_ref = func_symbol.value.as_function().unwrap();
                     let mut builder = FunctionBuilder::new(&mut ssa_ctx, ast_ctx, func_ref);
@@ -353,6 +369,7 @@ impl CompilerPass for SSAGenPass {
                 }
                 ast::DeclKind::Var(var_decl) => {
                     for item in &var_decl.items {
+                        println!("[INFO] SSAGenPass: Defining global var '{}'.", item.name);
                         let ty_ref = self.convert_ast_type(
                             &mut ssa_ctx,
                             ast_ctx,
@@ -361,6 +378,10 @@ impl CompilerPass for SSAGenPass {
                         )?;
 
                         let init_val = if let Some(init_expr_ref) = item.init {
+                            println!(
+                                "[INFO] SSAGenPass: Evaluating initializer for global var '{}' with ConstEvaluator.",
+                                item.name
+                            );
                             let const_eval = ConstEvaluator::new(ast_ctx, &global_symbols);
                             Some(const_eval.eval(init_expr_ref)?)
                         } else {
@@ -394,8 +415,55 @@ impl CompilerPass for SSAGenPass {
                         global_symbols.define(symbol);
                     }
                 }
-                ast::DeclKind::Const(_) => {
-                    // 在第一遍中已处理，此处跳过。
+                ast::DeclKind::Const(const_decl) => {
+                    // 修复：在此处理常量数组，它们被视为只读的全局变量
+                    for item in &const_decl.items {
+                        let ty_ref = self.convert_ast_type(
+                            &mut ssa_ctx,
+                            ast_ctx,
+                            &global_symbols,
+                            &item.ty,
+                        )?;
+
+                        // 只处理在第一遍中跳过的聚合类型
+                        if !ssa_ctx.types[ty_ref].is_aggregate() {
+                            continue;
+                        }
+
+                        println!(
+                            "[INFO] SSAGenPass: Defining global const array '{}'.",
+                            item.name
+                        );
+
+                        let const_eval = ConstEvaluator::new(ast_ctx, &global_symbols);
+                        let init_val = Some(const_eval.eval(item.init)?);
+
+                        let mut global_ir_symbol = ssa::Symbol {
+                            id: SymbolRef::default(),
+                            name: item.name.clone(),
+                            ty: ty_ref,
+                            data: init_val,
+                            thunk: None,
+                            linkage: ssa::Linkage::Internal, // Consts are usually internal
+                        };
+                        let symbol_ref = ssa_ctx.globals.insert(global_ir_symbol);
+                        ssa_ctx.globals[symbol_ref].id = symbol_ref;
+
+                        let symbol = Symbol {
+                            name: item.name.clone(),
+                            kind: SymbolKind::GlobalVar, // 关键：作为 GlobalVar 处理
+                            value: ssa::Value::Symbol(symbol_ref),
+                            ty: ssa_ctx.get_pointer_type(ty_ref),
+                            ast_ty: item.ty.clone(),
+                            is_mutable: false, // 关键：但它是不可变的
+                            alloc_inst: None,
+                            scope_depth: 0,
+                            is_address_taken: true,
+                            use_count: 0,
+                            decayed_ptr: None,
+                        };
+                        global_symbols.define(symbol);
+                    }
                 }
             }
         }

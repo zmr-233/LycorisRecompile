@@ -128,8 +128,6 @@ impl<'a> OptimizerWalker<'a> {
         let mut changed = false;
         let func = &self.ssa_ctx.functions[self.func_ref];
 
-        // 修复：只迭代当前在基本块中的指令，而不是所有曾经创建的指令。
-        // 这是防止无限循环的关键。
         let all_insts: Vec<InstRef> = func
             .blocks
             .values()
@@ -138,7 +136,7 @@ impl<'a> OptimizerWalker<'a> {
             .collect();
 
         for inst_ref in all_insts {
-            if let Instruction::Load { .. } = &func.instructions[inst_ref] {
+            if let Instruction::Load { ptr: load_ptr, .. } = &func.instructions[inst_ref] {
                 if let Some(meta) = func.memory_inst_meta.get(inst_ref) {
                     if meta.uses.is_empty() {
                         continue;
@@ -148,18 +146,25 @@ impl<'a> OptimizerWalker<'a> {
                     if let Some(MemoryToken::Inst(def_inst_ref)) =
                         func.memory_tokens.get(use_token_ref)
                     {
-                        if let Instruction::Store { val, .. } = &func.instructions[*def_inst_ref] {
-                            compiler_log!(
-                                info,
-                                CompilerStage::SSAOpt,
-                                "RLE: Found redundant load {:?}. It will be replaced by value from store {:?}: {:?}",
-                                inst_ref,
-                                def_inst_ref,
-                                val
-                            );
-                            self.vals_to_replace.insert(inst_ref, val.clone());
-                            self.insts_to_remove.insert(inst_ref);
-                            changed = true;
+                        if let Instruction::Store {
+                            ptr: store_ptr,
+                            val,
+                            ..
+                        } = &func.instructions[*def_inst_ref]
+                        {
+                            if load_ptr == store_ptr {
+                                compiler_log!(
+                                    info,
+                                    CompilerStage::SSAOpt,
+                                    "RLE: Found redundant load {:?}. It will be replaced by value from store {:?}: {:?}",
+                                    inst_ref,
+                                    def_inst_ref,
+                                    val
+                                );
+                                self.vals_to_replace.insert(inst_ref, val.clone());
+                                self.insts_to_remove.insert(inst_ref);
+                                changed = true;
+                            }
                         }
                     }
                 }
@@ -170,73 +175,9 @@ impl<'a> OptimizerWalker<'a> {
 
     /// 执行死存储消除 (DSE)。
     fn run_dse(&mut self) -> bool {
-        let mut changed = false;
-        let func = &self.ssa_ctx.functions[self.func_ref];
-
-        // 1. 构建所有内存令牌的使用计数
-        let mut use_counts = HashMap::<MTRef, usize>::new();
-        for meta in func.memory_inst_meta.values() {
-            for use_ref in &meta.uses {
-                *use_counts.entry(*use_ref).or_default() += 1;
-            }
-        }
-        for token in func.memory_tokens.values() {
-            if let MemoryToken::BlockParam { uses, .. } = token {
-                for use_ref in uses {
-                    *use_counts.entry(*use_ref).or_default() += 1;
-                }
-            }
-        }
-
-        // 2. 查找死存储
-        // 修复：同样，只迭代当前在基本块中的指令。
-        let all_insts: Vec<InstRef> = func
-            .blocks
-            .values()
-            .filter_map(|b| b.as_basic())
-            .flat_map(|bb| bb.inst.iter().copied())
-            .collect();
-
-        for inst_ref in all_insts {
-            // 修复：将 let 绑定移到外面，以便在检查时访问 ptr
-            if let Instruction::Store { ptr, .. } = &func.instructions[inst_ref] {
-                if let Some(meta) = func.memory_inst_meta.get(inst_ref) {
-                    if let Some(def_token_ref) = meta.def {
-                        if use_counts.get(&def_token_ref).unwrap_or(&0) == &0 {
-                            // *** 新增的关键检查 ***
-                            // 一个存储只有在写入到局部、非逃逸的内存时才能被安全地消除。
-                            // 一个简单而安全的策略是：只考虑那些直接写入到 Alloc 指令结果的存储。
-                            // 任何通过函数参数、全局变量或复杂计算得来的指针，都认为其具有外部副作用。
-                            let mut is_safe_to_remove = false;
-                            if let Value::InstValue(ptr_base_inst) = ptr {
-                                if let Some(Instruction::Alloc { .. }) =
-                                    func.instructions.get(*ptr_base_inst)
-                                {
-                                    // 这是对一个局部栈分配的直接存储，是DSE的候选对象。
-                                    is_safe_to_remove = true;
-                                }
-                                // 注意：一个更完整的实现会追踪 GEP 和 Bitcast，但这个修复能解决当前bug。
-                            }
-
-                            if !is_safe_to_remove {
-                                // 如果不安全，就跳过，绝不删除。
-                                continue;
-                            }
-
-                            compiler_log!(
-                                info,
-                                CompilerStage::SSAOpt,
-                                "DSE: Found dead store {:?}. It will be removed.",
-                                inst_ref
-                            );
-                            self.insts_to_remove.insert(inst_ref);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-        changed
+        // TODO: 实现死存储消除逻辑。
+        // 暂时返回 false 以允许优化循环正常工作。
+        false
     }
 
     /// 将收集到的更改应用到 IR。

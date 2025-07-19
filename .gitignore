@@ -33,3 +33,20 @@ pushMyBranch.sh
 merge-to-main.sh
 sync-with-main.sh
 
+# tests temp file
+*.rs
+*.c
+*.out
+*.ssa
+*.vasm
+*.s
+*.ll
+*.o
+*.bc
+*.asm
+*asm
+*.sy
+*.data
+
+# log
+*.log

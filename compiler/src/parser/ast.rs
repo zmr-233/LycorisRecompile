@@ -220,9 +220,16 @@ impl BinOp {
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne
         )
     }
+
+    /// 新增：检查运算符是否是可结合的，以便进行扁平化处理。
+    pub fn is_associative(&self) -> bool {
+        matches!(
+            self,
+            BinOp::Add | BinOp::Mul // | BinOp::And | BinOp::Or <-- 移除这两项
+        )
+    }
 }
 
-/// 一元运算符
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumIs, EnumIter)]
 pub enum UnaryOp {
     #[strum(serialize = "+")]

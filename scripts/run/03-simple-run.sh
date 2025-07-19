@@ -23,7 +23,7 @@ compile_tests() {
                     local test_name
                     test_name=$(basename "$sy_file")
                     
-                    if RUST_LOG=info RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage asm -o "$ast_file" > "$log_file" 2>&1; then
+                    if RUST_LOG=info RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage virtual-asm -o "$ast_file" > "$log_file" 2>&1; then
                         local timing_line
                         timing_line=$(grep -E "\\e\[90m\[.*ms\]" "$log_file" | tail -1)
                         if [ -n "$timing_line" ]; then

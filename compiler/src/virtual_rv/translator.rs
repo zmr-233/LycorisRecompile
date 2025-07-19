@@ -3,7 +3,60 @@ use crate::{
     prelude::*,
     ssa::ir::{self as ssa, Instruction, Op, TypeData, Value},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// Helper to get successors from an SSA terminator.
+fn get_successors(term: &ssa::Control) -> Vec<BlockRef> {
+    match term {
+        ssa::Control::Jump { target, .. } => vec![*target],
+        ssa::Control::Branch {
+            then_block,
+            else_block,
+            ..
+        } => vec![*then_block, *else_block],
+        ssa::Control::Select {
+            targets, fallback, ..
+        } => {
+            let mut succs = targets.clone();
+            succs.push(*fallback);
+            succs
+        }
+        ssa::Control::Return { .. } | ssa::Control::Unreachable => vec![],
+    }
+}
+
+/// Computes a Reverse Post-Order (RPO) traversal of the function's CFG.
+/// This ensures that we translate blocks in an order where definitions are likely
+/// to precede uses, which is crucial for our single-pass translation.
+fn compute_rpo(func: &ssa::Function) -> Vec<BlockRef> {
+    let mut visited = HashSet::new();
+    let mut post_order = Vec::new();
+
+    fn post_order_traverse(
+        block_ref: BlockRef,
+        func: &ssa::Function,
+        visited: &mut HashSet<BlockRef>,
+        post_order: &mut Vec<BlockRef>,
+    ) {
+        visited.insert(block_ref);
+        if let Some(block) = func.blocks.get(block_ref).and_then(|b| b.as_basic()) {
+            if let Some(term) = &block.term {
+                for succ in get_successors(term) {
+                    if !visited.contains(&succ) {
+                        post_order_traverse(succ, func, visited, post_order);
+                    }
+                }
+            }
+        }
+        post_order.push(block_ref);
+    }
+
+    if !func.blocks.is_empty() {
+        post_order_traverse(func.entry, func, &mut visited, &mut post_order);
+    }
+
+    post_order.into_iter().rev().collect()
+}
 
 /// Top-level translator, responsible for converting an entire SSAContext to a VirtRvProg.
 pub struct Translator<'a> {
@@ -111,25 +164,38 @@ impl<'a> FunctionTranslator<'a> {
         self.init_blocks_and_params()?;
 
         // --- Phase 1: Instruction Selection ---
-        // We must clone the block list to work around the borrow checker, as
-        // translate_instruction needs mutable access to self.
-        for (block_ref, ssa_block) in self.ssa_func.blocks.clone().iter() {
-            if let Some(bb) = ssa_block.as_basic() {
-                let vr_label = self.block_map[&block_ref];
-                let mut insts = Vec::new();
-                for &inst_ref in &bb.inst {
-                    self.translate_instruction(inst_ref, &mut insts)?;
-                }
-                self.vr_func.blocks.get_mut(&vr_label).unwrap().insts = insts;
+        // We must iterate in Reverse Post-Order (RPO) to ensure that definitions
+        // are translated before their uses, especially across basic blocks.
+        let rpo = compute_rpo(self.ssa_func);
+        for block_ref in rpo {
+            // We need to clone the instruction list to work around the borrow checker,
+            // as translate_instruction needs mutable access to self.
+            let inst_list = self.ssa_func.blocks[block_ref]
+                .as_basic()
+                .unwrap()
+                .inst
+                .clone();
+
+            let vr_label = self.block_map[&block_ref];
+            let mut insts = Vec::new();
+            for inst_ref in inst_list {
+                self.translate_instruction(inst_ref, &mut insts)?;
             }
+            self.vr_func.blocks.get_mut(&vr_label).unwrap().insts = insts;
         }
 
         // --- Phase 2: Terminator Translation & Phi Node Elimination ---
-        for (block_ref, ssa_block) in self.ssa_func.blocks.iter() {
-            if let Some(bb) = ssa_block.as_basic() {
-                if let Some(term) = &bb.term {
-                    self.translate_terminator(block_ref, term.clone())?;
-                }
+        // The order here is less critical, but using RPO is consistent.
+        let rpo_for_term = compute_rpo(self.ssa_func);
+        for block_ref in rpo_for_term {
+            // We need to clone the terminator to avoid borrow checker issues.
+            let term_opt = self.ssa_func.blocks[block_ref]
+                .as_basic()
+                .unwrap()
+                .term
+                .clone();
+            if let Some(term) = term_opt {
+                self.translate_terminator(block_ref, term)?;
             }
         }
 
@@ -606,27 +672,51 @@ impl<'a> FunctionTranslator<'a> {
         let successor_block_data = self.ssa_func.blocks[successor_ref].as_basic().unwrap();
         let predecessor_vr_label = self.block_map[&predecessor_ref];
 
-        // Collect all moves to be inserted into a temporary vector to avoid complex
-        // borrowing issues with `self`.
-        let mut moves_to_insert = Vec::new();
+        // --- FIX for Parallel Copy Semantics ---
+        // A temporary vector to hold all instructions generated in this function
+        // to avoid borrowing issues with `self`.
+        let mut insts_to_insert = Vec::new();
 
-        for (i, &param_ty) in successor_block_data.params.iter().enumerate() {
-            let ssa_phi_dest = Value::BlockParam(successor_ref, i);
-            let ssa_phi_src = &args[i];
+        // A map to hold the temporary registers we create for each source value.
+        // We map by the index `i` of the phi node/argument.
+        let mut src_to_temp_map: HashMap<usize, Reg> = HashMap::new();
 
+        // Phase 1: Copy all source values into new temporary registers.
+        // This prevents a destination register from being overwritten before its
+        // original value has been used as a source for another move.
+        for (i, ssa_phi_src) in args.iter().enumerate() {
+            let param_ty = successor_block_data.params[i];
             if self.ssa_ctx.types[param_ty].is_float() {
-                let dest_fslot = self.fvalue_map[&ssa_phi_dest];
-                // Materialize the source operand, generating instructions into our temporary vector.
                 let src_fslot =
-                    self.materialize_float_operand(ssa_phi_src, &mut moves_to_insert)?;
-                if dest_fslot != src_fslot {
-                    moves_to_insert.push(vr::VirtRvInst::FmvD(dest_fslot, src_fslot));
-                }
+                    self.materialize_float_operand(ssa_phi_src, &mut insts_to_insert)?;
+                let temp_fslot = self.new_fslot();
+                insts_to_insert.push(vr::VirtRvInst::FmvD(temp_fslot, src_fslot));
+                src_to_temp_map.insert(i, Reg::F(temp_fslot));
             } else {
-                let dest_slot = self.value_map[&ssa_phi_dest];
-                let src_slot = self.materialize_int_operand(ssa_phi_src, &mut moves_to_insert)?;
-                if dest_slot != src_slot {
-                    moves_to_insert.push(vr::VirtRvInst::Mv(dest_slot, src_slot));
+                let src_slot = self.materialize_int_operand(ssa_phi_src, &mut insts_to_insert)?;
+                let temp_slot = self.new_slot();
+                insts_to_insert.push(vr::VirtRvInst::Mv(temp_slot, src_slot));
+                src_to_temp_map.insert(i, Reg::I(temp_slot));
+            }
+        }
+
+        // Phase 2: Move from the temporary registers to the final PHI destinations.
+        for (i, _) in successor_block_data.params.iter().enumerate() {
+            let ssa_phi_dest = Value::BlockParam(successor_ref, i);
+            let temp_reg = src_to_temp_map[&i];
+
+            match temp_reg {
+                Reg::F(temp_fslot) => {
+                    let dest_fslot = self.fvalue_map[&ssa_phi_dest];
+                    if dest_fslot != temp_fslot {
+                        insts_to_insert.push(vr::VirtRvInst::FmvD(dest_fslot, temp_fslot));
+                    }
+                }
+                Reg::I(temp_slot) => {
+                    let dest_slot = self.value_map[&ssa_phi_dest];
+                    if dest_slot != temp_slot {
+                        insts_to_insert.push(vr::VirtRvInst::Mv(dest_slot, temp_slot));
+                    }
                 }
             }
         }
@@ -637,7 +727,7 @@ impl<'a> FunctionTranslator<'a> {
             .get_mut(&predecessor_vr_label)
             .unwrap()
             .insts
-            .append(&mut moves_to_insert);
+            .append(&mut insts_to_insert);
         Ok(())
     }
 
@@ -699,11 +789,20 @@ impl<'a> FunctionTranslator<'a> {
     ) -> CEResult<vr::FSlot> {
         match val {
             Value::Float32(f) => {
+                // 1. 将 32 位浮点数的位模式加载到一个整数寄存器中。
                 let temp_slot = self.new_slot();
                 insts.push(vr::VirtRvInst::Li(temp_slot, f.to_bits() as i64));
-                let fslot = self.new_fslot();
-                insts.push(vr::VirtRvInst::FmvXW(fslot, temp_slot));
-                Ok(fslot)
+
+                // 2. 将这些位从整数寄存器移动到一个临时的浮点寄存器。
+                //    这个寄存器现在持有一个单精度值。
+                let temp_fslot = self.new_fslot();
+                insts.push(vr::VirtRvInst::FmvXW(temp_fslot, temp_slot));
+
+                // 3. (关键修复) 将单精度值转换为双精度值。
+                let final_fslot = self.new_fslot();
+                insts.push(vr::VirtRvInst::FcvtDS(final_fslot, temp_fslot));
+
+                Ok(final_fslot)
             }
             _ => self.get_fslot_for_val(val),
         }
