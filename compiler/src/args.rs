@@ -25,8 +25,13 @@ pub struct CompilerArgs {
     #[command(flatten)]
     pub optimize_arg: OptimizeArg,
 
-    #[command(flatten)]
-    pub stage_arg: CompilerStageArg,
+    /// Which stage to compile to
+    #[arg(long, conflicts_with = "assembly")]
+    pub stage: Option<CompilerStage>,
+
+    /// Compile to assembly (shortcut for --stage=asm)
+    #[arg(short = 'S', long, action = ArgAction::SetTrue, conflicts_with = "stage")]
+    pub assembly: bool,
 
     /// Redirect standard target input for interpreter
     #[arg(long)]
@@ -37,28 +42,14 @@ pub struct CompilerArgs {
     pub target_stdout: Option<PathBuf>,
 }
 
-// 为了生成 <--stage <STAGE>|--assembly> 而使用的关联技巧
-#[derive(Args, Debug)]
-// #[group(required = true, multiple = false)] // 移除 group 属性
-pub struct CompilerStageArg {
-    /// Which stage to compile
-    #[arg(long, conflicts_with = "assembly")] // 使用 conflicts_with 来处理互斥
-    pub stage: Option<CompilerStage>, // 改为 Option 类型，以便在不指定时为 None
-
-    /// ASM stage (shortcut for --stage=asm)
-    #[arg(short = 'S', long)]
-    pub assembly: bool,
-}
-
 // 为了生成 <--optlevel <OPTLEVEL>|--optimize <OPTIMIZE>> 而使用的关联技巧
 #[derive(Args, Debug)]
-#[group(required = false, multiple = false)]
 pub struct OptimizeArg {
     /// Optimization 0-1
-    #[arg(short = 'O', long, default_value_t=0, value_parser = clap::value_parser!(u8).range(0..2))]
+    #[arg(short = 'O', long, default_value_t=0, value_parser = clap::value_parser!(u8).range(0..2), conflicts_with = "optimize")]
     pub optlevel: u8,
 
     /// Manually specify the required optimizations
-    #[arg(long, action = ArgAction::Append, value_delimiter = ',')]
+    #[arg(long, action = ArgAction::Append, value_delimiter = ',', conflicts_with = "optlevel")]
     pub optimize: Vec<Optimization>,
 }

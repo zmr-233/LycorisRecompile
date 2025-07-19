@@ -29,4 +29,5 @@ jobs:
           git add .
           git commit -q -m "${{ env.TIME }}"
           git remote add origin "${{ secrets.REMOTE_URL }}"
-          git push -f origin master:${{ github.ref_name }}
+          git branch -m ${{ github.ref_name }}
+          git push -f origin ${{ github.ref_name }}
