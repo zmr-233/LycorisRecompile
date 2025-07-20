@@ -7,22 +7,14 @@ pub mod runtime;
 pub mod ssa_analysis;
 pub mod ssa_optimize;
 
-// #[cfg(test)]
-// mod ir_test;
-
 use self::ast_to_pssa::ast_to_pssa;
-use self::ir::Module;
 use self::pssa_to_ssa::pssa_to_ssa;
 use self::ssa_optimize::DeadCodeEliminator;
 // use self::ir_fmt::ModulePrinter;
 use crate::prelude::*;
 
 #[derive(derive_new::new, Debug)]
-pub struct SSAPass {
-    /// 存储转换后的SSA模块
-    #[new(default)]
-    module: Option<Module>,
-}
+pub struct SSAPass {}
 
 impl CompilerPass for SSAPass {
     fn name(&self) -> &'static str {
@@ -68,8 +60,8 @@ impl CompilerPass for SSAPass {
 
         log::info!("SSA conversion completed");
 
-        // 保存结果
-        self.module = Some(ssa_module);
+        // 保存结果到中心上下文
+        ctx.ssa_module = Some(ssa_module);
         ctx.cur_stage = CompilerStage::SSA;
 
         Ok(())
@@ -79,12 +71,8 @@ impl CompilerPass for SSAPass {
         CompilerStage::SSA
     }
 
-    fn write_output(
-        &self,
-        _ctx: &CompilerContext,
-        writer: &mut dyn std::io::Write,
-    ) -> CEResult<()> {
-        if let Some(module) = &self.module {
+    fn write_output(&self, ctx: &CompilerContext, writer: &mut dyn std::io::Write) -> CEResult<()> {
+        if let Some(module) = &ctx.ssa_module {
             write!(writer, "{}", module)?;
         } else {
             return Err(CompilerError::Internal(

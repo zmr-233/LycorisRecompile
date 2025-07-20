@@ -1,11 +1,8 @@
-//! 支配树算法实现
-//!
-//! 基于Semi-NCA算法（参考Cranelift实现）
-//! 用于计算基本块的支配关系，是SSA构造的基础
+//! Dominator Tree Analysis -- Semi-NCA
 
 use crate::prelude::*;
 use crate::ssa::ir::*;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 /// 支配树结构
 #[derive(Debug, Clone)]
@@ -29,11 +26,11 @@ pub struct DominatorTree {
 
 impl DominatorTree {
     /// 计算函数的支配树
-    pub fn compute(func: &Function) -> Self {
+    pub fn compute(module: &Module, func: &Function) -> Self {
         let entry = func.entry;
 
         // 1. 计算逆后序遍历(RPO)
-        let (rpo, rpo_number) = compute_rpo(func, entry);
+        let (rpo, rpo_number) = compute_rpo(module, func, entry);
 
         // 2. 初始化数据结构
         let mut idom = HashMap::new();
@@ -189,6 +186,7 @@ impl DominatorTree {
 
 /// 计算逆后序遍历
 fn compute_rpo(
+    module: &Module,
     func: &Function,
     entry: BasicBlockRef,
 ) -> (Vec<BasicBlockRef>, HashMap<BasicBlockRef, usize>) {
@@ -197,6 +195,7 @@ fn compute_rpo(
 
     // DFS后序遍历
     fn dfs(
+        module: &Module,
         func: &Function,
         block: BasicBlockRef,
         visited: &mut HashSet<BasicBlockRef>,
@@ -207,15 +206,15 @@ fn compute_rpo(
         }
 
         // 访问后继
-        let successors = get_successors(func, block);
+        let successors = get_successors(module, func, block);
         for &succ in &successors {
-            dfs(func, succ, visited, post_order);
+            dfs(module, func, succ, visited, post_order);
         }
 
         post_order.push(block);
     }
 
-    dfs(func, entry, &mut visited, &mut post_order);
+    dfs(module, func, entry, &mut visited, &mut post_order);
 
     // 逆转得到逆后序
     post_order.reverse();
@@ -238,8 +237,8 @@ fn get_predecessors(func: &Function, block: BasicBlockRef) -> Option<&Vec<BasicB
 }
 
 /// 获取块的后继
-fn get_successors(func: &Function, block: BasicBlockRef) -> Vec<BasicBlockRef> {
-    let bb = &func.blocks[block];
+fn get_successors(module: &Module, _func: &Function, block: BasicBlockRef) -> Vec<BasicBlockRef> {
+    let bb = &module.ref_pool.basic_blocks[block];
     match &bb.terminator {
         Terminator::Jump { target, .. } => vec![*target],
         Terminator::Branch {

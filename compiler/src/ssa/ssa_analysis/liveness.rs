@@ -24,7 +24,7 @@ pub struct LivenessInfo {
 
 impl LivenessInfo {
     /// 计算函数的活跃性信息
-    pub fn compute(func: &Function) -> Self {
+    pub fn compute(module: &Module, func: &Function) -> Self {
         let mut live_in: HashMap<BasicBlockRef, HashSet<String>> = HashMap::new();
         let mut live_out: HashMap<BasicBlockRef, HashSet<String>> = HashMap::new();
         let mut defs: HashMap<BasicBlockRef, HashSet<String>> = HashMap::new();
@@ -37,7 +37,19 @@ impl LivenessInfo {
             .expect("Missing SSA construction info for liveness analysis");
 
         // 1. 初始化每个块的def和use集合
-        for (block, _) in func.blocks.iter() {
+        // 收集函数中的所有块
+        let mut all_blocks = HashSet::new();
+        all_blocks.insert(func.entry); // 添加入口块
+
+        // 从SSA构造信息中收集所有提到的块
+        for (block, preds) in &construction_info.block_predecessors {
+            all_blocks.insert(*block);
+            for &pred in preds {
+                all_blocks.insert(pred);
+            }
+        }
+
+        for &block in &all_blocks {
             let mut block_defs = HashSet::new();
             let mut block_uses = HashSet::new();
 
@@ -60,7 +72,7 @@ impl LivenessInfo {
             }
 
             // 分析块内的指令，收集更多的use信息
-            analyze_block_instructions(func, block, &mut block_uses, &block_defs);
+            analyze_block_instructions(module, func, block, &mut block_uses, &block_defs);
 
             defs.insert(block, block_defs);
             uses.insert(block, block_uses);
@@ -74,8 +86,9 @@ impl LivenessInfo {
             changed = false;
 
             // 按逆序处理块（从后向前）
-            let blocks: Vec<_> = func.blocks.iter().collect();
-            for (block, bb) in blocks.into_iter().rev() {
+            let blocks: Vec<_> = all_blocks.iter().cloned().collect();
+            for block in blocks.into_iter().rev() {
+                let bb = &module.ref_pool.basic_blocks[block];
                 let mut new_live_out = HashSet::new();
 
                 // live_out[B] = ∪ live_in[S] for all successors S of B
@@ -167,7 +180,8 @@ impl LivenessInfo {
 
 /// 分析块内的指令，收集变量使用信息
 fn analyze_block_instructions(
-    func: &Function,
+    module: &Module,
+    _func: &Function,
     block: BasicBlockRef,
     _uses: &mut HashSet<String>,
     _defs: &HashSet<String>,
@@ -177,7 +191,7 @@ fn analyze_block_instructions(
     // 在完整实现中，应该遍历块内的所有指令，分析Value的使用
 
     // 分析终结指令中的变量使用
-    let bb = &func.blocks[block];
+    let bb = &module.ref_pool.basic_blocks[block];
     match &bb.terminator {
         Terminator::Branch { .. } => {
             // 条件变量被使用

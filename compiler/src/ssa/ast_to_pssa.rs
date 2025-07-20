@@ -13,7 +13,7 @@ use crate::prelude::*;
 use core::panic;
 use std::collections::{HashMap, HashSet};
 
-/// PSSA构建器 - 参考Cranelift的SSABuilder设计
+/// PSSA构建 - 参考Cranelift的SSABuilder设计
 pub struct AstToPSSABuilder {
     /// 生成的模块
     pub module: Module,
@@ -65,9 +65,9 @@ impl AstToPSSABuilder {
         let mut module = Module::new(module_name);
 
         // 预加载SysY2022运行时库函数
-        let external_functions = create_runtime_functions(&mut module.types);
+        let external_functions = create_runtime_functions(&mut module);
         for func in external_functions {
-            module.functions.insert(func);
+            module.ref_pool.functions.insert(func);
         }
 
         Self {
@@ -110,14 +110,14 @@ impl AstToPSSABuilder {
     fn finalize_module(&mut self) {
         // SSA构造信息已经在每个函数处理完成后通过save_function_ssa_info保存
         // 这里可以进行一些全局的后处理或验证
-
-        // 例如：验证所有函数都有SSA构造信息
+        // 例如验证所有函数都有SSA构造信息
         let errors: Vec<_> = self
             .module
+            .ref_pool
             .functions
             .iter()
             .filter_map(|(_func_ref, func)| {
-                if func.ssa_construction_info.is_none() && func.blocks.len() > 0 {
+                if func.ssa_construction_info.is_none() && !func.is_external {
                     Some(format!(
                         "Function '{}' missing SSA construction info",
                         func.name
@@ -260,12 +260,13 @@ impl AstToPSSABuilder {
 
     fn current_function(&self) -> &Function {
         let func_ref = self.cur_func.expect("No current function");
-        &self.module.functions[func_ref]
+        &self.module.ref_pool.functions[func_ref]
     }
 
+    #[allow(dead_code)]
     fn current_function_mut(&mut self) -> &mut Function {
         let func_ref = self.cur_func.expect("No current function");
-        &mut self.module.functions[func_ref]
+        &mut self.module.ref_pool.functions[func_ref]
     }
 
     fn set_current_function(&mut self, func: FunctionRef) {
@@ -294,7 +295,7 @@ impl AstToPSSABuilder {
                 .collect(),
         };
 
-        self.module.functions[func_ref].ssa_construction_info = Some(construction_info);
+        self.module.ref_pool.functions[func_ref].ssa_construction_info = Some(construction_info);
     }
 
     fn set_current_block(&mut self, block: BasicBlockRef) {
@@ -303,7 +304,7 @@ impl AstToPSSABuilder {
 
     fn current_block_mut(&mut self) -> &mut BasicBlock {
         let block = self.cur_block.expect("No current block");
-        self.current_function_mut().get_block_mut(block)
+        &mut self.module.ref_pool.basic_blocks[block]
     }
 
     /// 获取值的类型
@@ -311,32 +312,28 @@ impl AstToPSSABuilder {
     fn value_type(&self, val: Value) -> TypeRef {
         match val {
             Value::Const { c: const_val } => match const_val {
-                ConstValue::Unit => self.module.types.unit_ty(),
-                ConstValue::Bool { .. } => self.module.types.bool_ty(),
-                ConstValue::Int32 { .. } => self.module.types.int32_ty(),
-                ConstValue::Float32 { .. } => self.module.types.float32_ty(),
+                ConstValue::Unit => self.module.unit_ty(),
+                ConstValue::Bool { .. } => self.module.bool_ty(),
+                ConstValue::Int32 { .. } => self.module.int32_ty(),
+                ConstValue::Float32 { .. } => self.module.float32_ty(),
             },
-            Value::Inst { inst: inst_ref } => {
-                let func = self.current_function();
-                func.insts.type_of(inst_ref)
-            }
+            Value::Inst { inst: inst_ref } => self.module.ref_pool.type_of(inst_ref),
             Value::FnParam { idx } => {
                 let func = self.current_function();
                 func.param_type(idx)
             }
             Value::BlockParam { block, idx } => {
-                let func = self.current_function();
-                let block_data = &func.blocks[block];
+                let block_data = &self.module.ref_pool.basic_blocks[block];
                 block_data.params[idx as usize]
             }
-            Value::GlobalSymbol { sym: global_ref } => self.module.globals[global_ref].ty,
+            Value::GlobalSymbol { sym: global_ref } => self.module.ref_pool.globals[global_ref].ty,
             Value::GlobalMem { .. } => {
                 // 全局内存引用的类型需要特殊处理
-                self.module.types.unit_ty() // 临时返回unit类型
+                self.module.unit_ty() // 临时返回unit类型
             }
             Value::ArrayMem { .. } => {
                 // 数组内存引用的类型需要特殊处理
-                self.module.types.unit_ty() // 临时返回unit类型
+                self.module.unit_ty() // 临时返回unit类型
             }
             placeholder @ Value::Placeholder { .. } => {
                 // 占位符值的类型是根据记录的变量类型来确定
@@ -356,18 +353,19 @@ impl AstToPSSABuilder {
     fn mem_placeholder(&mut self) -> ArrayMemRef {
         let mem = ArrayMem {
             version: 0,
-            base_type: self.module.types.unit_ty(),
+            base_type: self.module.unit_ty(),
             dims: ArrayDims::new(vec![]),
             total_size: 0,
             access_pattern: AccessPattern::Unknown,
             location: MemoryLocation::Unknown,
             is_const: false, // 占位符默认非常量
         };
-        self.current_function_mut().array_mems.insert(mem)
+        self.module.ref_pool.array_mems.insert(mem)
     }
 
     fn find_function(&self, name: &str) -> Option<FunctionRef> {
         self.module
+            .ref_pool
             .functions
             .find_str(name, |f: &Function| f.name.as_str())
     }
@@ -378,9 +376,9 @@ impl AstToPSSABuilder {
 
     fn convert_base_type(&mut self, base_ty: ast::BaseType) -> TypeRef {
         match base_ty {
-            ast::BaseType::Int => self.module.types.int32_ty(),
-            ast::BaseType::Float => self.module.types.float32_ty(),
-            ast::BaseType::Void => self.module.types.unit_ty(),
+            ast::BaseType::Int => self.module.int32_ty(),
+            ast::BaseType::Float => self.module.float32_ty(),
+            ast::BaseType::Void => self.module.unit_ty(),
         }
     }
 
@@ -389,15 +387,16 @@ impl AstToPSSABuilder {
             self.convert_base_type(ty.base)
         } else {
             let elem_ty = self.convert_base_type(ty.base);
-            let dims = ty.dimensions.iter().map(|d| d.map(|v| v as u32)).collect();
-            self.module.types.arptr_ty(elem_ty, dims)
+            let dims: Vec<Option<u32>> =
+                ty.dimensions.iter().map(|d| d.map(|v| v as u32)).collect();
+            self.module.arptr_ty(elem_ty, dims)
         }
     }
 
     fn binary_result_type(&self, op: Op, lhs_ty: TypeRef, _rhs_ty: TypeRef) -> TypeRef {
         match op {
             Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::And | Op::Or => {
-                self.module.types.bool_ty()
+                self.module.bool_ty()
             }
             _ => lhs_ty,
         }
@@ -409,14 +408,13 @@ impl AstToPSSABuilder {
 
     fn create_push_inst(&mut self, inst: Instruction, ty: TypeRef, span: Option<Span>) -> Value {
         let block = self.cur_block.expect("No current block");
-        let func = self.current_function_mut();
-        let inst_ref = func.insts.create_inst(inst, ty, span);
-        func.blocks[block].push_inst(inst_ref);
+        let inst_ref = self.module.ref_pool.create_inst(inst, ty, span);
+        self.module.ref_pool.basic_blocks[block].push_inst(inst_ref);
         Value::Inst { inst: inst_ref }
     }
 
     fn create_block(&mut self) -> BasicBlockRef {
-        let block = self.current_function_mut().create_block();
+        let block = self.module.ref_pool.create_block();
         self.declare_block(block);
         block
     }
@@ -431,7 +429,7 @@ impl AstToPSSABuilder {
         self.create_push_inst(inst, ty, None)
     }
 
-    fn create_jump(&mut self, target: BasicBlockRef, args: ValueVec) {
+    fn create_jump(&mut self, target: BasicBlockRef, args: ValueVecRef) {
         let cur_block = self.cur_block.unwrap();
         self.current_block_mut()
             .set_terminator(Terminator::Jump { target, args });
@@ -443,9 +441,9 @@ impl AstToPSSABuilder {
         &mut self,
         cond: Value,
         then_target: BasicBlockRef,
-        then_args: ValueVec,
+        then_args: ValueVecRef,
         else_target: BasicBlockRef,
-        else_args: ValueVec,
+        else_args: ValueVecRef,
     ) {
         let cur_block = self.cur_block.unwrap();
         self.current_block_mut().set_terminator(Terminator::Branch {
@@ -469,7 +467,7 @@ impl AstToPSSABuilder {
 
     /// 获取数组元素类型
     fn get_array_elem_type(&self, array_ty: TypeRef) -> TypeRef {
-        match &self.module.types.types[array_ty] {
+        match self.module.get_ty(array_ty) {
             TypeData::ArrayPtr { elem, .. } => *elem,
             _ => panic!("Expected array type"),
         }
@@ -527,6 +525,8 @@ impl AstToPSSABuilder {
 
         // 截断多余的元素
         values.truncate(total_size);
+
+        let values = self.module.ref_pool.intern_values(values);
 
         ArrayInit::List { vals: values }
     }
@@ -715,10 +715,13 @@ impl AstToPSSABuilder {
                 ast::ExprKind::Float(val) => Some(ConstValue::Float32 { val: *val }),
                 ast::ExprKind::Ident(name) => {
                     // 查找全局常量
-                    if let Some(global_ref) =
-                        self.module.globals.find_str(name, |g| g.name.as_str())
+                    if let Some(global_ref) = self
+                        .module
+                        .ref_pool
+                        .globals
+                        .find_str(name, |g| g.name.as_str())
                     {
-                        let global = &self.module.globals[global_ref];
+                        let global = &self.module.ref_pool.globals[global_ref];
                         if global.is_const {
                             match &global.init {
                                 GlobalInit::Const { val: const_val } => Some(const_val.clone()),
@@ -830,7 +833,7 @@ impl AstToPSSABuilder {
 
     /// 创建默认值 - 零值
     fn make_default_value(&mut self, ty: TypeRef) -> Value {
-        match self.module.types.get_ty(ty) {
+        match self.module.get_ty(ty) {
             TypeData::Unit => Value::unit_val(),
             TypeData::Bool => Value::bool_val(false),
             TypeData::Int32 => Value::int32_val(0),
@@ -868,8 +871,13 @@ impl AstToPSSABuilder {
 
         // 查找全局变量
         if self.global_variables.contains(name) {
-            if let Some(global_ref) = self.module.globals.find_str(name, |g| g.name.as_str()) {
-                let global = &self.module.globals[global_ref];
+            if let Some(global_ref) = self
+                .module
+                .ref_pool
+                .globals
+                .find_str(name, |g| g.name.as_str())
+            {
+                let global = &self.module.ref_pool.globals[global_ref];
                 let ty = global.ty;
                 let global_val = Value::GlobalSymbol { sym: global_ref };
 
@@ -946,8 +954,13 @@ impl AstToPSSABuilder {
             ret: ret_ty,
         };
 
-        let func = Function::new(func_decl.name.clone(), signature, &self.module.types);
-        let func_ref = self.module.functions.insert(func);
+        let mut func = Function::new(func_decl.name.clone(), signature);
+
+        // 创建真正的入口块
+        let entry_block = self.module.ref_pool.create_block();
+        func.entry = entry_block;
+
+        let func_ref = self.module.ref_pool.functions.insert(func);
 
         if func_decl.name == "main" {
             self.module.entry = Some(func_ref);
@@ -968,13 +981,13 @@ impl AstToPSSABuilder {
         match &expr.kind {
             ast::ExprKind::Int(val) => {
                 let const_val = ConstValue::Int32 { val: *val };
-                let ty = self.module.types.int32_ty();
+                let ty = self.module.int32_ty();
                 Some((Value::Const { c: const_val }, ty))
             }
 
             ast::ExprKind::Float(val) => {
                 let const_val = ConstValue::Float32 { val: *val };
-                let ty = self.module.types.float32_ty();
+                let ty = self.module.float32_ty();
                 Some((Value::Const { c: const_val }, ty))
             }
 
@@ -993,7 +1006,7 @@ impl AstToPSSABuilder {
 
             ast::ExprKind::Unary { op, expr } => {
                 let ret @ (val, ty) = self.convert_expr(ctx, *expr)?;
-                let is_float = self.module.types.is_float32(ty);
+                let is_float = self.module.is_float32(ty);
                 match op {
                     ast::UnaryOp::Plus => Some(ret),
                     ast::UnaryOp::Minus if is_float => {
@@ -1005,7 +1018,7 @@ impl AstToPSSABuilder {
                         Some((result, ty))
                     }
                     ast::UnaryOp::Not => {
-                        let bool_ty = self.module.types.bool_ty();
+                        let bool_ty = self.module.bool_ty();
                         let result = self.create_unary(UnaryOp::Not, val, bool_ty);
                         Some((result, bool_ty))
                     }
@@ -1021,7 +1034,12 @@ impl AstToPSSABuilder {
                     return None;
                 };
 
-                let result_ty = self.module.functions[func_ref].signature.ret;
+                let result_ty = self.module.ref_pool.functions[func_ref].signature.ret;
+
+                // 收集外部函数使用情况
+                if self.module.ref_pool.functions[func_ref].is_external {
+                    self.module.used_external_functions.insert(func.clone());
+                }
 
                 // 转换参数
                 let mut arg_vals = Vec::new();
@@ -1031,6 +1049,7 @@ impl AstToPSSABuilder {
                 }
 
                 // 创建函数调用指令
+                let arg_vals = self.module.ref_pool.intern_values(arg_vals);
                 let inst = Instruction::Call {
                     func: func_ref,
                     args: arg_vals,
@@ -1044,8 +1063,9 @@ impl AstToPSSABuilder {
                 let (base_array, indices) = self.collect_array_indices(ctx, *array, *index)?;
                 let (array_val, array_ty) = self.convert_expr(ctx, base_array)?;
 
-                match self.module.types.get_ty(array_ty) {
+                match self.module.get_ty(array_ty) {
                     TypeData::ArrayPtr { elem, dims } => {
+                        let dims = self.module.get_dims(*dims);
                         if indices.len() > dims.len() {
                             self.add_error(format!(
                                 "Too many indices: array has {} dimensions but {} indices provided",
@@ -1061,7 +1081,7 @@ impl AstToPSSABuilder {
                         } else {
                             // 部分访问，返回子数组指针类型 -- 注意也是展平的
                             let remaining_dims = dims[indices.len()..].to_vec();
-                            self.module.types.arptr_ty(*elem, remaining_dims)
+                            self.module.arptr_ty(*elem, remaining_dims)
                         };
 
                         let mut index_values = Vec::new();
@@ -1072,6 +1092,7 @@ impl AstToPSSABuilder {
 
                         let mem_ref = self.mem_placeholder();
                         let mem = Value::ArrayMem { mem: mem_ref };
+                        let index_values = self.module.ref_pool.intern_values(index_values);
                         let inst = Instruction::ArrayGet {
                             mem,
                             ptr: array_val,
@@ -1091,7 +1112,7 @@ impl AstToPSSABuilder {
                 if let Some(first_expr) = exprs.first() {
                     self.convert_expr(ctx, *first_expr)
                 } else {
-                    let int32_ty = self.module.types.int32_ty();
+                    let int32_ty = self.module.int32_ty();
                     Some((Value::int32_val(0), int32_ty))
                 }
             }
@@ -1101,7 +1122,7 @@ impl AstToPSSABuilder {
     }
 
     fn convert_binary_op(&self, op: ast::BinOp, lhs_ty: TypeRef) -> Op {
-        let is_float = self.module.types.is_float32(lhs_ty);
+        let is_float = self.module.is_float32(lhs_ty);
 
         match op {
             ast::BinOp::Add if is_float => Op::FAdd,
@@ -1168,13 +1189,15 @@ impl AstToPSSABuilder {
         let merge_block = self.create_block();
 
         // 条件分支 -- 前驱关系已经自动声明
-        self.create_branch(cond_val, then_block, vec![], else_block, vec![]);
+        let empty_args = self.module.ref_pool.intern_values(vec![]);
+        self.create_branch(cond_val, then_block, empty_args, else_block, empty_args);
 
         // then分支
         self.set_current_block(then_block);
         self.visit_stmt(ctx, then_stmt);
         if !self.block_has_terminator(then_block) {
-            self.create_jump(merge_block, vec![]);
+            let empty_args = self.module.ref_pool.intern_values(vec![]);
+            self.create_jump(merge_block, empty_args);
         }
 
         // else分支
@@ -1183,7 +1206,8 @@ impl AstToPSSABuilder {
             self.visit_stmt(ctx, else_stmt);
         }
         if !self.block_has_terminator(else_block) {
-            self.create_jump(merge_block, vec![]);
+            let empty_args = self.module.ref_pool.intern_values(vec![]);
+            self.create_jump(merge_block, empty_args);
         }
 
         // 合并块
@@ -1198,7 +1222,8 @@ impl AstToPSSABuilder {
         let exit_block = self.create_block();
 
         // 跳转到条件块
-        self.create_jump(cond_block, vec![]);
+        let empty_args = self.module.ref_pool.intern_values(vec![]);
+        self.create_jump(cond_block, empty_args);
 
         // FIX: 在转换条件之前推入循环栈
         // 因为循环条件表达式也是循环的一部分，要依靠循环栈检测是否在循环内并直接插入 @placeholder
@@ -1207,7 +1232,8 @@ impl AstToPSSABuilder {
         // 条件判断
         self.set_current_block(cond_block);
         let (cond_val, _) = self.convert_expr(ctx, cond).unwrap();
-        self.create_branch(cond_val, body_block, vec![], exit_block, vec![]);
+        let empty_args = self.module.ref_pool.intern_values(vec![]);
+        self.create_branch(cond_val, body_block, empty_args, exit_block, empty_args);
 
         // 循环体
         self.set_current_block(body_block);
@@ -1215,7 +1241,8 @@ impl AstToPSSABuilder {
         // 检查当前块（可能已经不是原始的body_block了，比如if语句的merge_block）
         let current_block = self.cur_block.unwrap();
         if !self.block_has_terminator(current_block) {
-            self.create_jump(cond_block, vec![]);
+            let empty_args = self.module.ref_pool.intern_values(vec![]);
+            self.create_jump(cond_block, empty_args);
         }
         self.loop_stack.pop();
 
@@ -1240,6 +1267,7 @@ impl AstToPSSABuilder {
                         // 全局变量赋值
                         let global_ref = self
                             .module
+                            .ref_pool
                             .globals
                             .find_str(name, |g| g.name.as_str())
                             .unwrap();
@@ -1252,7 +1280,7 @@ impl AstToPSSABuilder {
                                 global: global_val,
                                 value: rval_val,
                             },
-                            self.module.types.unit_ty(),
+                            self.module.unit_ty(),
                             None,
                         );
                     } else {
@@ -1311,6 +1339,7 @@ impl AstToPSSABuilder {
 
                 let mem_ref = self.mem_placeholder();
                 let mem_val = Value::ArrayMem { mem: mem_ref };
+                let index_values = self.module.ref_pool.intern_values(index_values);
 
                 let new_array = self.create_push_inst(
                     Instruction::ArrayPut {
@@ -1367,7 +1396,7 @@ impl AstToPSSABuilder {
                         is_const: false,
                         span: None,
                     };
-                    self.module.globals.insert(global);
+                    self.module.ref_pool.globals.insert(global);
                 } else {
                     // 局部标量变量
                     let val = if let Some(init_expr) = item.init {
@@ -1412,6 +1441,7 @@ impl AstToPSSABuilder {
                     let init = if let Some(init_expr) = item.init {
                         // 解析全局数组初始化列表
                         let init_values = self.parse_array_init_to_global(ctx, init_expr, &item.ty);
+                        let init_values = self.module.ref_pool.global_init_vecs.insert(init_values);
                         GlobalInit::Array { vals: init_values }
                     } else {
                         GlobalInit::Zero // 没有初始化时使用零初始化
@@ -1425,20 +1455,22 @@ impl AstToPSSABuilder {
                         span: None,
                     };
                     log::debug!("Creating global array: {}, type: {:?}", item.name, ty);
-                    self.module.globals.insert(global);
+                    self.module.ref_pool.globals.insert(global);
                 } else {
                     // 局部数组
                     let mem_ref = self.mem_placeholder();
                     let mem = Value::ArrayMem { mem: mem_ref };
 
+                    let dims_vec: Vec<Option<u32>> = item
+                        .ty
+                        .dimensions
+                        .iter()
+                        .map(|d| d.map(|v| v as u32))
+                        .collect();
+                    let dims_ref = self.module.ref_pool.type_dims.insert(dims_vec);
                     let desc = ArrayDesc {
                         elem: self.convert_base_type(item.ty.base),
-                        dims: item
-                            .ty
-                            .dimensions
-                            .iter()
-                            .map(|d| d.map(|v| v as u32))
-                            .collect(),
+                        dims: dims_ref,
                         is_param: false,
                         is_const: false, // 普通数组变量
                     };
@@ -1478,7 +1510,7 @@ impl AstToPSSABuilder {
                             is_const: true,
                             span: None,
                         };
-                        self.module.globals.insert(global);
+                        self.module.ref_pool.globals.insert(global);
                     }
                 } else {
                     // TODO: 局部常量 - 直接常量求值 ?
@@ -1500,14 +1532,16 @@ impl AstToPSSABuilder {
                 if self.cur_func.is_some() {
                     // 局部数组常量
                     let elem_ty = self.get_array_elem_type(ty);
+                    let dims_vec: Vec<Option<u32>> = item
+                        .ty
+                        .dimensions
+                        .iter()
+                        .map(|d| d.map(|v| v as u32))
+                        .collect();
+                    let dims_ref = self.module.ref_pool.type_dims.insert(dims_vec);
                     let desc = ArrayDesc {
                         elem: elem_ty,
-                        dims: item
-                            .ty
-                            .dimensions
-                            .iter()
-                            .map(|d| d.map(|v| v as u32))
-                            .collect(),
+                        dims: dims_ref,
                         is_param: false,
                         is_const: true, // const flag
                     };
@@ -1528,6 +1562,7 @@ impl AstToPSSABuilder {
                     // 全局常量数组
                     // 解析初始化列表 -- 常量数组必须有初始化
                     let init_values = self.parse_array_init_to_global(ctx, item.init, &item.ty);
+                    let init_values = self.module.ref_pool.global_init_vecs.insert(init_values);
                     let global = Global {
                         name: item.name.clone(),
                         ty,
@@ -1535,7 +1570,7 @@ impl AstToPSSABuilder {
                         is_const: true,
                         span: None,
                     };
-                    self.module.globals.insert(global);
+                    self.module.ref_pool.globals.insert(global);
                 }
             }
         }
@@ -1568,7 +1603,7 @@ impl AstToPSSABuilder {
         let cur_block = self.cur_block.unwrap();
         if !self.block_has_terminator(cur_block) {
             let ret_ty = self.current_function().signature.ret;
-            let ret_val = if ret_ty == self.module.types.unit_ty() {
+            let ret_val = if ret_ty == self.module.unit_ty() {
                 None
             } else {
                 // 函数返回值只有基本类型 Void/Int/Float
@@ -1585,8 +1620,10 @@ impl AstToPSSABuilder {
     }
 
     fn block_has_terminator(&self, block: BasicBlockRef) -> bool {
-        let func = self.current_function();
-        !matches!(func.blocks[block].terminator, Terminator::Unreachable)
+        !matches!(
+            self.module.ref_pool.basic_blocks[block].terminator,
+            Terminator::Unreachable
+        )
     }
 }
 
@@ -1651,7 +1688,8 @@ impl AstVisitor for AstToPSSABuilder {
 
                 ast::StmtKind::Break => {
                     if let Some(&(_, break_target)) = self.loop_stack.last() {
-                        self.create_jump(break_target, vec![]);
+                        let empty_args = self.module.ref_pool.intern_values(vec![]);
+                        self.create_jump(break_target, empty_args);
                     } else {
                         self.add_error("Break outside loop".to_string());
                     }
@@ -1659,7 +1697,8 @@ impl AstVisitor for AstToPSSABuilder {
 
                 ast::StmtKind::Continue => {
                     if let Some(&(continue_target, _)) = self.loop_stack.last() {
-                        self.create_jump(continue_target, vec![]);
+                        let empty_args = self.module.ref_pool.intern_values(vec![]);
+                        self.create_jump(continue_target, empty_args);
                     } else {
                         self.add_error("Continue outside loop".to_string());
                     }

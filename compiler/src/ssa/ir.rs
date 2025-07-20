@@ -52,19 +52,8 @@ use std::collections::{HashMap, HashSet};
 // 类型系统
 //==============================================================================
 
-/// 类型池
-#[derive(Debug, Clone, Default)]
-pub struct TypePool {
-    pub types: RefMap<TypeRef, TypeData>,
-    // 缓存最常见类型
-    pub unit_t: TypeRef,
-    pub bool_t: TypeRef,
-    pub int32_t: TypeRef,
-    pub float32_t: TypeRef,
-}
-
 /// 类型数据
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TypeData {
     Unit,
     Bool,
@@ -73,18 +62,18 @@ pub enum TypeData {
     // 多维数组平铺为单层 ArrayPtr
     // 例如 int[2][3] 应该是 ArrayPtr { elem: int32, dims: [Some(2), Some(3)] }
     ArrayPtr {
-        elem: TypeRef,   // 元素类型
-        dims: U32OptVec, // 维度 -- None表示未知维度
+        elem: TypeRef,      // 元素类型
+        dims: U32OptVecRef, // 维度 -- None表示未知维度
     },
 }
 
 /// 数组描述 -- 仅仅用于ArrayAlloc构造数组使用
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArrayDesc {
     /// 元素类型
     pub elem: TypeRef,
     /// 维度信息（None表示未知，用于函数参数）
-    pub dims: U32OptVec,
+    pub dims: U32OptVecRef,
     /// 是否为参数
     pub is_param: bool,
     /// 是否为常量数组
@@ -169,12 +158,12 @@ pub struct ArrayMem {
 pub struct ArrayDims {
     /// 各维度大小
     pub sizes: U32Vec,
-    /// 各维度步长（用于多维索引计算）
+    /// 各维度步长
     pub strides: U32Vec,
 }
 
 /// 访问模式
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessPattern {
     /// 顺序访问
     Sequential,
@@ -187,7 +176,7 @@ pub enum AccessPattern {
 }
 
 /// 内存位置
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryLocation {
     Unknown,
     Stack { offset: u32 },
@@ -261,17 +250,10 @@ pub enum UnaryOp {
 // 指令集
 //==============================================================================
 
-/// 指令池
-#[derive(Debug, Clone)]
-pub struct InstPool {
-    /// 指令存储
-    pub insts: RefMap<InstructionRef, InstData>,
-    /// 指令元数据
-    pub metadata: RefSecMap<InstructionRef, InstMetadata>,
-}
+// InstPool已删除 - 所有RefMap已移至RefMapPool统一管理
 
 /// 指令数据
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstData {
     pub inst: Instruction, // 指令类型
     pub ty: TypeRef,       // 结果类型
@@ -279,7 +261,7 @@ pub struct InstData {
 }
 
 /// 指令元数据
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct InstMetadata {
     /// 是否有副作用
     pub has_side_effect: bool,
@@ -296,7 +278,7 @@ pub struct InstMetadata {
 }
 
 /// 指令定义
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Instruction {
     // === 算术运算 ===
     /// 二元运算
@@ -306,7 +288,10 @@ pub enum Instruction {
 
     // === 控制流 ===
     /// 函数调用
-    Call { func: FunctionRef, args: ValueVec },
+    Call {
+        func: FunctionRef,
+        args: ValueVecRef,
+    },
 
     // === 类型转换 ===
     /// 类型转换
@@ -334,25 +319,25 @@ pub enum Instruction {
     },
     /// 读取数组元素
     ArrayGet {
-        mem: Value,        // 初始内存版本
-        ptr: Value,        // 数组指针 必须是前序ArrayAlloc/Put的结果
-        indices: ValueVec, // 多维索引
+        mem: Value,           // 初始内存版本
+        ptr: Value,           // 数组指针 必须是前序ArrayAlloc/Put的结果
+        indices: ValueVecRef, // 多维索引
     },
     /// 更新数组元素 -- 产生新版本
     ArrayPut {
         mem: Value, // 注意是当前所使用的内存版本, 而不是新定义的 (新定义的可能在下一个ArrayGet的mem)
         ptr: Value, // 数组指针
-        indices: ValueVec, // 多维索引
+        indices: ValueVecRef, // 多维索引
         value: Value, // 要存储的值
     },
 }
 
 /// 数组初始化模式
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArrayInit {
-    Zero,                    // 零初始化 -- 全为0/全局数组
-    List { vals: ValueVec }, // 使用初始化列表
-    Undef,                   // 未定义 -- 局部数组
+    Zero,                       // 零初始化 -- 全为0/全局数组
+    List { vals: ValueVecRef }, // 使用初始化列表
+    Undef,                      // 未定义 -- 局部数组
 }
 
 //==============================================================================
@@ -370,11 +355,11 @@ pub struct Global {
 }
 
 /// 全局初始值
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlobalInit {
-    Zero,                          // 零初始化
-    Const { val: ConstValue },     // 常量值
-    Array { vals: GlobalInitVec }, // 数组初始化列表
+    Zero,                             // 零初始化
+    Const { val: ConstValue },        // 常量值
+    Array { vals: GlobalInitVecRef }, // 数组初始化列表
 }
 
 /// 基本块
@@ -391,20 +376,20 @@ pub struct BasicBlock {
 }
 
 /// 终结指令
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Terminator {
     /// 无条件跳转
     Jump {
         target: BasicBlockRef,
-        args: ValueVec,
+        args: ValueVecRef,
     },
     /// 条件分支
     Branch {
         cond: Value,
         then_target: BasicBlockRef,
-        then_args: ValueVec,
+        then_args: ValueVecRef,
         else_target: BasicBlockRef,
-        else_args: ValueVec,
+        else_args: ValueVecRef,
     },
     /// 函数返回
     Return { value: ValueOpt },
@@ -436,19 +421,13 @@ pub struct SSAConstructionInfo {
     pub placeholder_values: HashMap<(BasicBlockRef, Value), (String, TypeRef)>,
 }
 
-/// 函数定义
+/// 简化的函数定义 - RefMap已移至RefMapPool统一管理
 #[derive(Debug, Clone)]
 pub struct Function {
     /// 函数名
     pub name: String,
     /// 函数签名
     pub signature: FunctionSignature,
-    /// 基本块
-    pub blocks: RefMap<BasicBlockRef, BasicBlock>,
-    /// 指令池
-    pub insts: InstPool,
-    /// 数组内存池
-    pub array_mems: RefMap<ArrayMemRef, ArrayMem>,
     /// 入口块
     pub entry: BasicBlockRef,
     /// 源码位置
@@ -473,18 +452,21 @@ pub struct FunctionSignature {
 pub struct Module {
     /// 模块名称
     pub name: String,
-    /// 全局符号表
-    pub globals: RefMap<GlobalRef, Global>,
-    /// 函数表
-    pub functions: RefMap<FunctionRef, Function>,
-    /// 类型池
-    pub types: TypePool,
+    /// 统一的RefMap管理池
+    pub ref_pool: RefMapPool,
+    /// 常用类型缓存
+    pub unit_t: TypeRef,
+    pub bool_t: TypeRef,
+    pub int32_t: TypeRef,
+    pub float32_t: TypeRef,
     /// 入口函数
     pub entry: Option<FunctionRef>,
+    /// 已使用的外部函数名称集合
+    pub used_external_functions: HashSet<String>,
 }
 
 //==============================================================================
-// ISLE 别名 -- 由于ISLE只能处理单一类型，不能处理诸如Vec<u32>这样的复合类型
+// 统一RefMap管理池 -- 集中管理所有RefMap, 因为ISLE无法处理 Vec<_> 故只能增加 VecRef
 //==============================================================================
 
 pub type ValueVec = Vec<Value>;
@@ -493,3 +475,26 @@ pub type GlobalInitVec = Vec<GlobalInit>;
 pub type U32Vec = Vec<u32>;
 pub type U32OptVec = Vec<Option<u32>>;
 pub type SpanOpt = Option<Span>;
+
+/// 统一引用映射池
+#[derive(Debug, Clone)]
+pub struct RefMapPool {
+    // === Type ===
+    pub types: RefMap<TypeRef, TypeData>,
+    pub type_dims: RefMap<U32OptVecRef, U32OptVec>,
+
+    // === Vec ===
+    pub value_vecs: RefMap<ValueVecRef, ValueVec>,
+    pub global_init_vecs: RefMap<GlobalInitVecRef, GlobalInitVec>,
+    pub u32_vecs: RefMap<U32VecRef, U32Vec>,
+
+    // === Inst & Metadata ===
+    pub instructions: RefMap<InstructionRef, InstData>,
+    pub inst_metadata: RefSecMap<InstructionRef, InstMetadata>,
+
+    // === Core IR struct ===
+    pub basic_blocks: RefMap<BasicBlockRef, BasicBlock>,
+    pub functions: RefMap<FunctionRef, Function>,
+    pub globals: RefMap<GlobalRef, Global>,
+    pub array_mems: RefMap<ArrayMemRef, ArrayMem>,
+}

@@ -21,13 +21,18 @@ impl DeadCodeEliminator {
     pub fn eliminate_module(module: &mut Module) -> Result<bool, String> {
         let mut changed = false;
 
-        // 对每个函数执行死代码消除
-        for (func_ref, func) in &mut module.functions {
-            if func.is_external {
-                continue;
-            }
+        // 收集所有非外部函数的引用，避免借用冲突
+        let func_refs: Vec<_> = module
+            .ref_pool
+            .functions
+            .iter()
+            .filter(|(_, func)| !func.is_external)
+            .map(|(func_ref, _)| func_ref)
+            .collect();
 
-            if Self::eliminate_function(func, func_ref)? {
+        // 对每个函数执行死代码消除
+        for func_ref in func_refs {
+            if Self::eliminate_function(module, func_ref)? {
                 changed = true;
             }
         }
@@ -36,43 +41,63 @@ impl DeadCodeEliminator {
     }
 
     /// 对单个函数执行死代码消除
-    fn eliminate_function(func: &mut Function, func_ref: FunctionRef) -> Result<bool, String> {
+    fn eliminate_function(module: &mut Module, func_ref: FunctionRef) -> Result<bool, String> {
         // 1. 计算可达块
-        let reachable_blocks = Self::compute_reachable_blocks(func)?;
+        let reachable_blocks = Self::compute_reachable_blocks(module, func_ref)?;
 
         // 2. 收集不可达块
-        let unreachable_blocks: Vec<BasicBlockRef> = func
-            .blocks
-            .keys()
-            .filter(|&block| !reachable_blocks.contains(&block))
+        let all_blocks: Vec<BasicBlockRef> = {
+            let func = &module.ref_pool.functions[func_ref];
+            let mut blocks = HashSet::new();
+            blocks.insert(func.entry);
+
+            // 从SSA构造信息收集所有块
+            if let Some(info) = &func.ssa_construction_info {
+                for (block, preds) in &info.block_predecessors {
+                    blocks.insert(*block);
+                    for &pred in preds {
+                        blocks.insert(pred);
+                    }
+                }
+            }
+            blocks.into_iter().collect()
+        };
+
+        let unreachable_blocks: Vec<BasicBlockRef> = all_blocks
+            .iter()
+            .filter(|&block| !reachable_blocks.contains(block))
+            .cloned()
             .collect();
 
         if unreachable_blocks.is_empty() {
             return Ok(false);
         }
 
+        let func_name = module.ref_pool.functions[func_ref].name.clone();
         log::debug!(
             "Function '{}': found {} unreachable blocks out of {} total blocks",
-            func.name,
+            func_name,
             unreachable_blocks.len(),
-            func.blocks.len()
+            all_blocks.len()
         );
 
-        // 3. 使用统一接口删除不可达块
+        // 3. 删除不可达块
         for &block_ref in &unreachable_blocks {
             log::debug!(
                 "Removing unreachable block {} from function '{}'",
                 block_ref,
-                func.name
+                func_name
             );
-            func.remove_block(block_ref);
+            module.ref_pool.basic_blocks.remove(block_ref);
         }
 
         // 4. 清理引用到不可达块的跳转
-        Self::cleanup_block_references(func, &unreachable_blocks)?;
+        Self::cleanup_block_references(module, func_ref, &unreachable_blocks)?;
 
         // 5. 清理SSA构造信息中的不可达块相关数据
-        if let Some(construction_info) = &mut func.ssa_construction_info {
+        if let Some(construction_info) =
+            &mut module.ref_pool.functions[func_ref].ssa_construction_info
+        {
             // 清理placeholder_values中引用不可达块的条目
             construction_info
                 .placeholder_values
@@ -93,9 +118,14 @@ impl DeadCodeEliminator {
     }
 
     /// 计算从入口块开始的所有可达块
-    fn compute_reachable_blocks(func: &Function) -> Result<HashSet<BasicBlockRef>, String> {
+    fn compute_reachable_blocks(
+        module: &Module,
+        func_ref: FunctionRef,
+    ) -> Result<HashSet<BasicBlockRef>, String> {
         let mut reachable = HashSet::new();
         let mut worklist = VecDeque::new();
+
+        let func = &module.ref_pool.functions[func_ref];
 
         // 从入口块开始
         worklist.push_back(func.entry);
@@ -103,7 +133,7 @@ impl DeadCodeEliminator {
 
         // BFS遍历可达块
         while let Some(current_block) = worklist.pop_front() {
-            if let Some(block) = func.blocks.get(current_block) {
+            if let Some(block) = module.ref_pool.basic_blocks.get(current_block) {
                 // 获取后继块
                 let successors = match &block.terminator {
                     Terminator::Jump { target, .. } => vec![*target],
@@ -132,14 +162,17 @@ impl DeadCodeEliminator {
 
     /// 清理对不可达块的引用
     fn cleanup_block_references(
-        func: &mut Function,
+        module: &Module,
+        func_ref: FunctionRef,
         unreachable_blocks: &[BasicBlockRef],
     ) -> Result<(), String> {
+        let func = &module.ref_pool.functions[func_ref];
+
         // 检查是否有可达块引用了不可达块
-        for (block_ref, block) in &func.blocks {
+        for (block_ref, block) in module.ref_pool.basic_blocks.iter() {
             match &block.terminator {
                 Terminator::Jump { target, .. } => {
-                    if unreachable_blocks.contains(target) {
+                    if unreachable_blocks.contains(&target) {
                         return Err(format!(
                             "Reachable block {} jumps to unreachable block {} in function '{}'",
                             block_ref, target, func.name
@@ -151,13 +184,13 @@ impl DeadCodeEliminator {
                     else_target,
                     ..
                 } => {
-                    if unreachable_blocks.contains(then_target) {
+                    if unreachable_blocks.contains(&then_target) {
                         return Err(format!(
                             "Reachable block {} branches to unreachable then-block {} in function '{}'",
                             block_ref, then_target, func.name
                         ));
                     }
-                    if unreachable_blocks.contains(else_target) {
+                    if unreachable_blocks.contains(&else_target) {
                         return Err(format!(
                             "Reachable block {} branches to unreachable else-block {} in function '{}'",
                             block_ref, else_target, func.name

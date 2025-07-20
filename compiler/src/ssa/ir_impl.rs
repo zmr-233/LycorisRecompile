@@ -1,75 +1,11 @@
 //! SSA IR 方法实现
 use super::ir::*;
 use crate::prelude::*;
+use std::collections::HashSet;
 
 //==============================================================================
-// 类型系统
+// 类型系统 -- 无
 //==============================================================================
-
-impl TypePool {
-    pub fn new() -> Self {
-        let mut types: RefMap<TypeRef, TypeData> = RefMap::with_key();
-        let unit_t = types.insert(TypeData::Unit);
-        let bool_t = types.insert(TypeData::Bool);
-        let int32_t = types.insert(TypeData::Int32);
-        let float32_t = types.insert(TypeData::Float32);
-        Self {
-            types,
-            unit_t,
-            bool_t,
-            int32_t,
-            float32_t,
-        }
-    }
-
-    pub fn unit_ty(&self) -> TypeRef {
-        self.unit_t
-    }
-
-    pub fn bool_ty(&self) -> TypeRef {
-        self.bool_t
-    }
-
-    pub fn int32_ty(&self) -> TypeRef {
-        self.int32_t
-    }
-
-    pub fn float32_ty(&self) -> TypeRef {
-        self.float32_t
-    }
-
-    // 注意: intern 最坏时间复杂度会达 O(n)
-    pub fn arptr_ty(&mut self, elem: TypeRef, dims: U32OptVec) -> TypeRef {
-        self.types.intern(TypeData::ArrayPtr { elem, dims })
-    }
-
-    pub fn get_ty(&self, ty: TypeRef) -> &TypeData {
-        &self.types[ty]
-    }
-
-    /// 获取类型字节大小
-    pub fn size_ty(&self, ty: TypeRef) -> u32 {
-        match self.get_ty(ty) {
-            TypeData::Unit => 0,
-            TypeData::Bool => 1,
-            TypeData::Int32 => 4,
-            TypeData::Float32 => 4,
-            TypeData::ArrayPtr { .. } => 8,
-        }
-    }
-
-    pub fn is_numeric(&self, ty: TypeRef) -> bool {
-        matches!(self.get_ty(ty), TypeData::Int32 | TypeData::Float32)
-    }
-
-    pub fn is_int32(&self, ty: TypeRef) -> bool {
-        matches!(self.get_ty(ty), TypeData::Int32)
-    }
-
-    pub fn is_float32(&self, ty: TypeRef) -> bool {
-        matches!(self.get_ty(ty), TypeData::Float32)
-    }
-}
 
 //==============================================================================
 // 值系统
@@ -221,89 +157,7 @@ impl ArrayDims {
 // 操作集
 //==============================================================================
 
-impl Default for InstPool {
-    fn default() -> Self {
-        Self {
-            insts: RefMap::with_key(),
-            metadata: RefSecMap::new(),
-        }
-    }
-}
-
-//==============================================================================
-// 指令集
-//==============================================================================
-
-impl InstPool {
-    /// 创建新指令
-    pub fn create_inst(
-        &mut self,
-        inst: Instruction,
-        ty: TypeRef,
-        span: Option<Span>,
-    ) -> InstructionRef {
-        let inst_ref = self.insts.insert(InstData { inst, ty, span });
-
-        let metadata = InstMetadata::default(); // 设置默认元数据
-
-        self.metadata.insert(inst_ref, metadata);
-        inst_ref
-    }
-
-    /// 获取指令
-    pub fn get_inst(&self, inst: InstructionRef) -> &InstData {
-        &self.insts[inst]
-    }
-
-    /// 获取指令类型
-    pub fn type_of(&self, inst: InstructionRef) -> TypeRef {
-        self.insts[inst].ty
-    }
-}
-
-impl Instruction {
-    /// 获取指令使用的值
-    pub fn uses(&self) -> Vec<&Value> {
-        match self {
-            Instruction::Binary { lhs, rhs, .. } => vec![lhs, rhs],
-            Instruction::Unary { val, .. } => vec![val],
-            Instruction::Call { args, .. } => args.iter().collect(),
-            Instruction::Cast { val, .. } => vec![val],
-            Instruction::GlobalGet { mem, global } => vec![mem, global],
-            Instruction::GlobalSet { mem, global, value } => vec![mem, global, value],
-            Instruction::ArrayAlloc { mem, .. } => vec![mem],
-            Instruction::ArrayGet {
-                mem, ptr, indices, ..
-            } => {
-                let mut uses = vec![mem, ptr];
-                uses.extend(indices.iter());
-                uses
-            }
-            Instruction::ArrayPut {
-                mem,
-                ptr,
-                indices,
-                value,
-                ..
-            } => {
-                let mut uses = vec![mem, ptr];
-                uses.extend(indices.iter());
-                uses.push(value);
-                uses
-            }
-        }
-    }
-
-    /// 判断指令是否有副作用
-    pub fn is_side_effect(&self) -> bool {
-        matches!(
-            self,
-            Instruction::Call { .. }
-                | Instruction::ArrayAlloc { .. }
-                | Instruction::ArrayPut { .. }
-        )
-    }
-}
+// InstPool 实现已移至 RefMapPool
 
 //==============================================================================
 // 核心模块结构
@@ -336,17 +190,11 @@ impl BasicBlock {
 }
 
 impl Function {
-    pub fn new(name: String, signature: FunctionSignature, _type_pool: &TypePool) -> Self {
-        let mut blocks = RefMap::with_key();
-        let entry = blocks.insert(BasicBlock::new());
-
+    pub fn new(name: String, signature: FunctionSignature) -> Self {
         Self {
             name,
             signature,
-            blocks,
-            insts: InstPool::default(),
-            array_mems: RefMap::with_key(),
-            entry,
+            entry: BasicBlockRef::default(), // 临时值，稍后会设置
             span: None,
             ssa_construction_info: None,
             is_external: false,
@@ -358,9 +206,6 @@ impl Function {
         Self {
             name,
             signature,
-            blocks: RefMap::with_key(),
-            insts: InstPool::default(),
-            array_mems: RefMap::with_key(),
             entry: BasicBlockRef::default(), // 没有入口块
             span: None,
             ssa_construction_info: None,
@@ -368,19 +213,7 @@ impl Function {
         }
     }
 
-    /// 创建新基本块
-    pub fn create_block(&mut self) -> BasicBlockRef {
-        self.blocks.insert(BasicBlock::new())
-    }
-
-    /// 获得基本块
-    pub fn get_block(&self, block: BasicBlockRef) -> &BasicBlock {
-        &self.blocks[block]
-    }
-
-    pub fn get_block_mut(&mut self, block: BasicBlockRef) -> &mut BasicBlock {
-        &mut self.blocks[block]
-    }
+    // 基本块操作已移至RefMapPool
 
     /// 获取函数参数值
     pub fn param(&self, idx: u32) -> Value {
@@ -398,86 +231,116 @@ impl Function {
         self.is_external
     }
 
-    /// 删除基本块及其所有指令
-    /// 返回是否成功删除
-    pub fn remove_block(&mut self, block_ref: BasicBlockRef) -> bool {
-        if let Some(block) = self.blocks.remove(block_ref) {
-            // 删除块中的所有指令
-            for inst_ref in &block.insts {
-                self.insts.insts.remove(*inst_ref);
-            }
-            true
-        } else {
-            false
-        }
-    }
-
-    /// 批量删除基本块
-    /// 返回实际删除的块数
-    pub fn remove_blocks(&mut self, blocks: &[BasicBlockRef]) -> usize {
-        let mut removed = 0;
-        for &block_ref in blocks {
-            if self.remove_block(block_ref) {
-                removed += 1;
-            }
-        }
-        removed
-    }
-
-    /// 删除单个指令
-    pub fn remove_instruction(&mut self, inst_ref: InstructionRef) -> Option<InstData> {
-        self.insts.insts.remove(inst_ref)
-    }
-
-    /// 从基本块中移除指令引用（不删除指令本身）
-    pub fn remove_instruction_from_block(
-        &mut self,
-        block_ref: BasicBlockRef,
-        inst_ref: InstructionRef,
-    ) -> bool {
-        if let Some(block) = self.blocks.get_mut(block_ref) {
-            if let Some(pos) = block.insts.iter().position(|&r| r == inst_ref) {
-                block.insts.remove(pos);
-                return true;
-            }
-        }
-        false
-    }
+    // 块和指令操作已移至RefMapPool
 }
 
 impl Module {
     pub fn new(name: String) -> Self {
+        let mut ref_pool = RefMapPool::new();
+
+        // 初始化常用类型
+        let unit_t = ref_pool.types.insert(TypeData::Unit);
+        let bool_t = ref_pool.types.insert(TypeData::Bool);
+        let int32_t = ref_pool.types.insert(TypeData::Int32);
+        let float32_t = ref_pool.types.insert(TypeData::Float32);
+
         Self {
             name,
-            globals: RefMap::<GlobalRef, Global>::with_key(),
-            functions: RefMap::<FunctionRef, Function>::with_key(),
-            types: TypePool::new(),
+            ref_pool,
+            unit_t,
+            bool_t,
+            int32_t,
+            float32_t,
             entry: None,
+            used_external_functions: HashSet::new(),
         }
     }
 
     /// 设置入口函数
     pub fn set_entry(&mut self, func: FunctionRef) -> Result<(), String> {
-        if self.functions[func].name != "main" {
+        if self.ref_pool.functions[func].name != "main" {
             return Err("Entry function must be named 'main'".to_string());
         }
         self.entry = Some(func);
         Ok(())
     }
 
+    // === 类型管理方法 ===
+
+    /// 获取常用类型
+    pub fn unit_ty(&self) -> TypeRef {
+        self.unit_t
+    }
+
+    pub fn bool_ty(&self) -> TypeRef {
+        self.bool_t
+    }
+
+    pub fn int32_ty(&self) -> TypeRef {
+        self.int32_t
+    }
+
+    pub fn float32_ty(&self) -> TypeRef {
+        self.float32_t
+    }
+
+    /// 创建数组指针类型
+    pub fn arptr_ty(&mut self, elem: TypeRef, dims: U32OptVec) -> TypeRef {
+        let dims = self.ref_pool.type_dims.intern(dims);
+        self.ref_pool
+            .types
+            .intern(TypeData::ArrayPtr { elem, dims })
+    }
+
+    /// 获取类型数据
+    pub fn get_ty(&self, ty: TypeRef) -> &TypeData {
+        &self.ref_pool.types[ty]
+    }
+
+    /// 获取类型字节大小
+    pub fn size_ty(&self, ty: TypeRef) -> u32 {
+        match self.get_ty(ty) {
+            TypeData::Unit => 0,
+            TypeData::Bool => 1,
+            TypeData::Int32 => 4,
+            TypeData::Float32 => 4,
+            TypeData::ArrayPtr { .. } => 8,
+        }
+    }
+
+    pub fn is_numeric(&self, ty: TypeRef) -> bool {
+        matches!(self.get_ty(ty), TypeData::Int32 | TypeData::Float32)
+    }
+
+    pub fn is_int32(&self, ty: TypeRef) -> bool {
+        matches!(self.get_ty(ty), TypeData::Int32)
+    }
+
+    pub fn is_float32(&self, ty: TypeRef) -> bool {
+        matches!(self.get_ty(ty), TypeData::Float32)
+    }
+
+    pub fn get_dims(&self, dims_ref: U32OptVecRef) -> &U32OptVec {
+        &self.ref_pool.type_dims[dims_ref]
+    }
+
+    pub fn get_dims_mut(&mut self, dims_ref: U32OptVecRef) -> &mut U32OptVec {
+        &mut self.ref_pool.type_dims[dims_ref]
+    }
+
     /// 验证模块中不存在占位符 -- 发现占位符说明SSA构造有严重问题
     pub fn validate_no_placeholders(&self) -> Result<(), String> {
-        for (_func_ref, func) in &self.functions {
+        for (_func_ref, func) in &self.ref_pool.functions {
             // 跳过外部函数
             if func.is_external {
                 continue;
             }
 
-            for (block_ref, block) in &func.blocks {
+            for (block_ref, block) in &self.ref_pool.basic_blocks {
                 // 检查终结指令中的值
                 match &block.terminator {
                     Terminator::Jump { args, .. } => {
-                        for arg in args {
+                        for arg in &self.ref_pool.value_vecs[*args] {
                             if let Value::Placeholder { id } = arg {
                                 return Err(format!(
                                     "Found placeholder @placeholder.{} in jump args of block {} in function '{}'",
@@ -498,7 +361,7 @@ impl Module {
                                 id, block_ref, func.name
                             ));
                         }
-                        for arg in then_args {
+                        for arg in &self.ref_pool.value_vecs[*then_args] {
                             if let Value::Placeholder { id } = arg {
                                 return Err(format!(
                                     "Found placeholder @placeholder.{} in branch then args of block {} in function '{}'",
@@ -506,7 +369,7 @@ impl Module {
                                 ));
                             }
                         }
-                        for arg in else_args {
+                        for arg in &self.ref_pool.value_vecs[*else_args] {
                             if let Value::Placeholder { id } = arg {
                                 return Err(format!(
                                     "Found placeholder @placeholder.{} in branch else args of block {} in function '{}'",
@@ -528,7 +391,7 @@ impl Module {
 
                 // 检查普通指令中的值
                 for inst_ref in &block.insts {
-                    if let Some(inst_data) = func.insts.insts.get(*inst_ref) {
+                    if let Some(inst_data) = self.ref_pool.instructions.get(*inst_ref) {
                         self.validate_instruction_values(
                             &inst_data.inst,
                             *inst_ref,
@@ -567,7 +430,7 @@ impl Module {
                 check_value(val)?;
             }
             Instruction::Call { args, .. } => {
-                for arg in args {
+                for arg in &self.ref_pool.value_vecs[*args] {
                     check_value(arg)?;
                 }
             }
@@ -586,7 +449,7 @@ impl Module {
             Instruction::ArrayAlloc { mem, init, .. } => {
                 check_value(mem)?;
                 if let ArrayInit::List { vals } = init {
-                    for val in vals {
+                    for val in &self.ref_pool.value_vecs[*vals] {
                         check_value(val)?;
                     }
                 }
@@ -594,7 +457,7 @@ impl Module {
             Instruction::ArrayGet { mem, ptr, indices } => {
                 check_value(mem)?;
                 check_value(ptr)?;
-                for idx in indices {
+                for idx in &self.ref_pool.value_vecs[*indices] {
                     check_value(idx)?;
                 }
             }
@@ -606,7 +469,7 @@ impl Module {
             } => {
                 check_value(mem)?;
                 check_value(ptr)?;
-                for idx in indices {
+                for idx in &self.ref_pool.value_vecs[*indices] {
                     check_value(idx)?;
                 }
                 check_value(value)?;
@@ -621,7 +484,7 @@ impl Module {
         // 1. 确保有入口函数
         if self.entry.is_none() {
             // 尝试自动查找main函数
-            for (func_ref, func) in &self.functions {
+            for (func_ref, func) in &self.ref_pool.functions {
                 if func.name == "main" {
                     self.entry = Some(func_ref);
                     break;
@@ -633,9 +496,9 @@ impl Module {
         }
 
         // 2. 验证所有函数的SSA性质
-        for (_, func) in &self.functions {
+        for (_, _func) in &self.ref_pool.functions {
             // 确保所有基本块都有终结指令
-            for (_block_ref, block) in &func.blocks {
+            for (_block_ref, block) in &self.ref_pool.basic_blocks {
                 match &block.terminator {
                     Terminator::Unreachable => {
                         // Unreachable块是允许的
@@ -666,5 +529,150 @@ impl Module {
         // }
 
         Ok(())
+    }
+}
+
+//==============================================================================
+// RefMapPool 实现
+//==============================================================================
+
+impl Default for RefMapPool {
+    fn default() -> Self {
+        Self {
+            types: RefMap::with_key(),
+            type_dims: RefMap::with_key(),
+            value_vecs: RefMap::with_key(),
+            global_init_vecs: RefMap::with_key(),
+            u32_vecs: RefMap::with_key(),
+            instructions: RefMap::with_key(),
+            inst_metadata: RefSecMap::new(),
+            basic_blocks: RefMap::with_key(),
+            functions: RefMap::with_key(),
+            globals: RefMap::with_key(),
+            array_mems: RefMap::with_key(),
+        }
+    }
+}
+
+impl RefMapPool {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    // === ValueVec统一管理接口 ===
+
+    /// 统一的ValueVec插入 - 使用intern避免重复
+    pub fn intern_values(&mut self, values: ValueVec) -> ValueVecRef {
+        self.value_vecs.intern(values)
+    }
+
+    /// 获取ValueVec
+    pub fn get_values(&self, vref: ValueVecRef) -> &ValueVec {
+        &self.value_vecs[vref]
+    }
+
+    // === 语义化访问方法（保持清晰的语义） ===
+
+    /// 函数调用参数
+    pub fn get_call_args(&self, vref: ValueVecRef) -> &ValueVec {
+        self.get_values(vref)
+    }
+
+    /// 数组索引
+    pub fn get_array_indices(&self, vref: ValueVecRef) -> &ValueVec {
+        self.get_values(vref)
+    }
+
+    /// 跳转参数  
+    pub fn get_jump_args(&self, vref: ValueVecRef) -> &ValueVec {
+        self.get_values(vref)
+    }
+
+    /// 分支参数
+    pub fn get_branch_args(&self, vref: ValueVecRef) -> &ValueVec {
+        self.get_values(vref)
+    }
+
+    // === 快捷访问方法 ===
+
+    /// 创建指令
+    pub fn create_inst(
+        &mut self,
+        inst: Instruction,
+        ty: TypeRef,
+        span: Option<Span>,
+    ) -> InstructionRef {
+        let inst_ref = self.instructions.insert(InstData { inst, ty, span });
+        let metadata = InstMetadata::default();
+        self.inst_metadata.insert(inst_ref, metadata);
+        inst_ref
+    }
+
+    /// 获取指令
+    pub fn get_inst(&self, inst: InstructionRef) -> &InstData {
+        &self.instructions[inst]
+    }
+
+    /// 创建基本块
+    pub fn create_block(&mut self) -> BasicBlockRef {
+        self.basic_blocks.insert(BasicBlock::new())
+    }
+
+    /// 获取基本块
+    pub fn get_block(&self, block: BasicBlockRef) -> &BasicBlock {
+        &self.basic_blocks[block]
+    }
+
+    /// 获取基本块（可变引用）
+    pub fn get_block_mut(&mut self, block: BasicBlockRef) -> &mut BasicBlock {
+        &mut self.basic_blocks[block]
+    }
+
+    /// 获取指令类型
+    pub fn type_of(&self, inst: InstructionRef) -> TypeRef {
+        self.instructions[inst].ty
+    }
+
+    /// 获取指令使用的值
+    pub fn uses(&self, inst: InstructionRef) -> Vec<&Value> {
+        let inst_data = self.get_inst(inst);
+        match &inst_data.inst {
+            Instruction::Binary { lhs, rhs, .. } => vec![lhs, rhs],
+            Instruction::Unary { val, .. } => vec![val],
+            Instruction::Call { args, .. } => self.value_vecs[*args].iter().collect(),
+            Instruction::Cast { val, .. } => vec![val],
+            Instruction::GlobalGet { mem, global } => vec![mem, global],
+            Instruction::GlobalSet { mem, global, value } => vec![mem, global, value],
+            Instruction::ArrayAlloc { mem, .. } => vec![mem],
+            Instruction::ArrayGet {
+                mem, ptr, indices, ..
+            } => {
+                let mut uses = vec![mem, ptr];
+                uses.extend(self.value_vecs[*indices].iter());
+                uses
+            }
+            Instruction::ArrayPut {
+                mem,
+                ptr,
+                indices,
+                value,
+                ..
+            } => {
+                let mut uses = vec![mem, ptr];
+                uses.extend(self.value_vecs[*indices].iter());
+                uses.push(value);
+                uses
+            }
+        }
+    }
+
+    /// 判断指令是否有副作用
+    pub fn is_side_effect(&self, inst: InstructionRef) -> bool {
+        matches!(
+            self.get_inst(inst).inst,
+            Instruction::Call { .. }
+                | Instruction::ArrayAlloc { .. }
+                | Instruction::ArrayPut { .. }
+        )
     }
 }

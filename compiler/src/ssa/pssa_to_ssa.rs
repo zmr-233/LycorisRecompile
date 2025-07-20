@@ -26,13 +26,14 @@ impl PSSAToSSAConverter {
     pub fn convert(&mut self, mut module: Module) -> Result<Module, String> {
         // 处理每个函数
         let func_refs: Vec<_> = module
+            .ref_pool
             .functions
             .iter()
             .filter(|(_, f)| {
-                let has_blocks = !f.blocks.is_empty();
+                let has_blocks = !module.ref_pool.basic_blocks.is_empty(); // 检查是否有基本块
                 // log::debug!("Function '{}' has blocks: {}", f.name, has_blocks);
-                // 外部函数也没有块
-                has_blocks
+                // 外部函数没有块
+                has_blocks && !f.is_external
             }) // 只处理有函数体的函数
             .map(|(k, _)| k)
             .collect();
@@ -54,15 +55,15 @@ impl PSSAToSSAConverter {
         func_ref: FunctionRef,
     ) -> Result<(), String> {
         // 跳过外部函数 -- 没有函数体的函数
-        let func = &module.functions[func_ref];
-        if func.blocks.is_empty() {
+        let func = &module.ref_pool.functions[func_ref];
+        if func.is_external {
             // 外部函数没有函数体
             return Ok(());
         }
 
         // 获取SSA构造信息
         let construction_info = {
-            let func = &module.functions[func_ref];
+            let func = &module.ref_pool.functions[func_ref];
             func.ssa_construction_info.clone().ok_or_else(|| {
                 format!("Missing SSA construction info for function {}", func.name)
             })?
@@ -72,7 +73,7 @@ impl PSSAToSSAConverter {
         // if !construction_info.placeholder_values.is_empty() {
         //     log::debug!(
         //         "Placeholder values mapping for function {}:",
-        //         module.functions[func_ref].name
+        //         module.ref_pool.functions[func_ref].name
         //     );
         //     for ((block, val), (var_name, _ty)) in &construction_info.placeholder_values {
         //         log::debug!("  Block {}, {:?} -> Variable '{}'", block, val, var_name);
@@ -112,7 +113,7 @@ impl PSSAToSSAConverter {
         }
 
         // 清理构造信息
-        module.functions[func_ref].ssa_construction_info = None;
+        module.ref_pool.functions[func_ref].ssa_construction_info = None;
 
         Ok(())
     }
@@ -245,14 +246,14 @@ impl PSSAToSSAConverter {
         phi_locations: &HashMap<String, HashSet<BasicBlockRef>>,
         construction_info: &SSAConstructionInfo,
     ) -> Result<HashMap<(BasicBlockRef, String), u32>, String> {
-        let func = &mut module.functions[func_ref];
+        // let func = &mut module.ref_pool.functions[func_ref];
 
         // 记录每个变量在每个块的BlockParam索引
         let mut block_param_map: HashMap<(BasicBlockRef, String), u32> = HashMap::new();
 
         // 1. 扫描所有块，找出第一阶段已经添加的块参数
         // 2. 这些参数是在ast_to_pssa阶段为了处理变量作用域而手动添加的
-        for (block_ref, block) in &func.blocks {
+        for (block_ref, block) in &module.ref_pool.basic_blocks {
             if !block.params.is_empty() {
                 // 3. 这个块已经有参数，需要找出对应的变量
                 // 4. 查找哪些变量在这个块中有BlockParam定义
@@ -287,17 +288,12 @@ impl PSSAToSSAConverter {
                 }
 
                 // 获取变量类型
-                let var_ty = self.determine_variable_type(
-                    &module.types,
-                    func,
-                    var,
-                    block,
-                    construction_info,
-                )?;
+                let var_ty =
+                    self.determine_variable_type(module, func_ref, var, block, construction_info)?;
 
                 // 添加BlockParam
-                let param_idx = func.blocks[block].params.len() as u32;
-                func.blocks[block].params.push(var_ty);
+                let param_idx = module.ref_pool.basic_blocks[block].params.len() as u32;
+                module.ref_pool.basic_blocks[block].params.push(var_ty);
 
                 // 记录映射
                 block_param_map.insert((block, var.clone()), param_idx);
@@ -310,8 +306,8 @@ impl PSSAToSSAConverter {
     /// 确定变量类型
     fn determine_variable_type(
         &self,
-        types: &TypePool,
-        func: &Function,
+        module: &Module,
+        func_ref: FunctionRef,
         var: &str,
         block: BasicBlockRef,
         construction_info: &SSAConstructionInfo,
@@ -324,11 +320,12 @@ impl PSSAToSSAConverter {
         }
 
         // 然后从变量定义中查找类型
+        let func = &module.ref_pool.functions[func_ref];
         if let Some(defs) = construction_info.variables.get(var) {
             for val in defs.values() {
                 match val {
                     Value::Inst { inst: inst_ref } => {
-                        if let Some(inst_data) = func.insts.insts.get(*inst_ref) {
+                        if let Some(inst_data) = module.ref_pool.instructions.get(*inst_ref) {
                             return Ok(inst_data.ty);
                         }
                     }
@@ -339,10 +336,10 @@ impl PSSAToSSAConverter {
                     }
                     Value::Const { c } => {
                         return Ok(match c {
-                            ConstValue::Unit => types.unit_ty(),
-                            ConstValue::Bool { .. } => types.bool_ty(),
-                            ConstValue::Int32 { .. } => types.int32_ty(),
-                            ConstValue::Float32 { .. } => types.float32_ty(),
+                            ConstValue::Unit => module.unit_ty(),
+                            ConstValue::Bool { .. } => module.bool_ty(),
+                            ConstValue::Int32 { .. } => module.int32_ty(),
+                            ConstValue::Float32 { .. } => module.float32_ty(),
                         });
                     }
                     Value::Placeholder { .. } => {
@@ -379,7 +376,7 @@ impl PSSAToSSAConverter {
 
         // 初始化全局变量到变量栈
         // 占位符问题关键: 确保全局变量在重命名开始时就在栈中
-        for (global_ref, global) in module.globals.iter() {
+        for (global_ref, global) in module.ref_pool.globals.iter() {
             var_stacks.insert(
                 global.name.clone(),
                 vec![Value::GlobalSymbol { sym: global_ref }],
@@ -400,12 +397,12 @@ impl PSSAToSSAConverter {
 
         // 获取支配树
         let dom_tree = analysis_ctx.dominator_tree(module);
-        let entry_block = module.functions[func_ref].entry;
+        let entry_block = module.ref_pool.functions[func_ref].entry;
 
         // 从入口块开始，按支配树顺序遍历
         Self::rename_block_static(
-            &mut module.functions[func_ref],
-            &module.types,
+            module,
+            func_ref,
             construction_info,
             dom_tree,
             entry_block,
@@ -419,8 +416,8 @@ impl PSSAToSSAConverter {
 
     /// 递归重命名块
     fn rename_block_static(
-        func: &mut Function,
-        types: &TypePool,
+        module: &mut Module,
+        func_ref: FunctionRef,
         construction_info: &SSAConstructionInfo,
         dom_tree: &crate::ssa::ssa_analysis::DominatorTree,
         block: BasicBlockRef,
@@ -536,8 +533,10 @@ impl PSSAToSSAConverter {
 
         // 3. 处理块内的指令
         // 遍历指令，更新使用和定义
-        for &inst_ref in &func.blocks[block].insts {
-            if let Some(inst_data) = func.insts.insts.get_mut(inst_ref) {
+        let num_insts = module.ref_pool.basic_blocks[block].insts.len();
+        for i in 0..num_insts {
+            let inst_ref = module.ref_pool.basic_blocks[block].insts[i];
+            if let Some(inst_data) = module.ref_pool.instructions.get_mut(inst_ref) {
                 match &mut inst_data.inst {
                     Instruction::Binary { lhs, rhs, .. } => {
                         *lhs =
@@ -550,14 +549,25 @@ impl PSSAToSSAConverter {
                             Self::lookup_value_static(val, var_stacks, block, construction_info)?;
                     }
                     Instruction::Call { args, .. } => {
-                        for arg in args {
-                            *arg = Self::lookup_value_static(
+                        let mut new_args = Vec::new();
+                        let old_args = *args;
+                        for arg in &module.ref_pool.value_vecs[old_args] {
+                            new_args.push(Self::lookup_value_static(
                                 arg,
                                 var_stacks,
                                 block,
                                 construction_info,
-                            )?;
+                            )?);
                         }
+                        // drop(inst_data);
+                        let new_args_ref = module.ref_pool.intern_values(new_args);
+                        // Get the instruction again and update it
+                        if let Some(inst_data) = module.ref_pool.instructions.get_mut(inst_ref) {
+                            if let Instruction::Call { args, .. } = &mut inst_data.inst {
+                                *args = new_args_ref;
+                            }
+                        }
+                        continue;
                     }
                     Instruction::Cast { val, .. } => {
                         *val =
@@ -590,14 +600,23 @@ impl PSSAToSSAConverter {
                             Self::lookup_value_static(mem, var_stacks, block, construction_info)?;
                         *ptr =
                             Self::lookup_value_static(ptr, var_stacks, block, construction_info)?;
-                        for idx in indices {
-                            *idx = Self::lookup_value_static(
+                        let mut new_indices = Vec::new();
+                        let old_indices = *indices;
+                        for idx in &module.ref_pool.value_vecs[old_indices] {
+                            new_indices.push(Self::lookup_value_static(
                                 idx,
                                 var_stacks,
                                 block,
                                 construction_info,
-                            )?;
+                            )?);
                         }
+                        let new_indices_ref = module.ref_pool.intern_values(new_indices);
+                        if let Some(inst_data) = module.ref_pool.instructions.get_mut(inst_ref) {
+                            if let Instruction::ArrayGet { indices, .. } = &mut inst_data.inst {
+                                *indices = new_indices_ref;
+                            }
+                        }
+                        continue;
                     }
                     Instruction::ArrayPut {
                         mem,
@@ -609,16 +628,26 @@ impl PSSAToSSAConverter {
                             Self::lookup_value_static(mem, var_stacks, block, construction_info)?;
                         *ptr =
                             Self::lookup_value_static(ptr, var_stacks, block, construction_info)?;
-                        for idx in indices {
-                            *idx = Self::lookup_value_static(
+                        let mut new_indices = Vec::new();
+                        let old_indices = *indices;
+                        for idx in &module.ref_pool.value_vecs[old_indices] {
+                            new_indices.push(Self::lookup_value_static(
                                 idx,
                                 var_stacks,
                                 block,
                                 construction_info,
-                            )?;
+                            )?);
                         }
                         *value =
                             Self::lookup_value_static(value, var_stacks, block, construction_info)?;
+                        let new_indices_ref = module.ref_pool.intern_values(new_indices);
+
+                        if let Some(inst_data) = module.ref_pool.instructions.get_mut(inst_ref) {
+                            if let Instruction::ArrayPut { indices, .. } = &mut inst_data.inst {
+                                *indices = new_indices_ref;
+                            }
+                        }
+                        continue;
                     }
                     _ => {}
                 }
@@ -626,7 +655,7 @@ impl PSSAToSSAConverter {
         }
 
         // 4. 处理后继块的参数
-        let successors = match &func.blocks[block].terminator {
+        let successors = match &module.ref_pool.basic_blocks[block].terminator {
             Terminator::Jump { target, .. } => vec![*target],
             Terminator::Branch {
                 then_target,
@@ -673,7 +702,7 @@ impl PSSAToSSAConverter {
 
         // 更新终结指令的参数
         // 克隆终结指令以避免借用冲突
-        let terminator_clone = func.blocks[block].terminator.clone();
+        let terminator_clone = module.ref_pool.basic_blocks[block].terminator.clone();
         match terminator_clone {
             Terminator::Jump { target, .. } => {
                 if let Some(jump_args_for_target) = jump_args.get(&(block, target)) {
@@ -683,9 +712,9 @@ impl PSSAToSSAConverter {
                         target,
                         jump_args_for_target
                     );
-                    func.blocks[block].terminator = Terminator::Jump {
+                    module.ref_pool.basic_blocks[block].terminator = Terminator::Jump {
                         target,
-                        args: jump_args_for_target.clone(),
+                        args: module.ref_pool.intern_values(jump_args_for_target.clone()),
                     };
                 } else {
                     log::debug!("No jump args found for block {} to block {}", block, target);
@@ -710,12 +739,12 @@ impl PSSAToSSAConverter {
                     .cloned()
                     .unwrap_or_default();
 
-                func.blocks[block].terminator = Terminator::Branch {
+                module.ref_pool.basic_blocks[block].terminator = Terminator::Branch {
                     cond: new_cond,
                     then_target,
-                    then_args: then_args_new,
+                    then_args: module.ref_pool.intern_values(then_args_new),
                     else_target,
-                    else_args: else_args_new,
+                    else_args: module.ref_pool.intern_values(else_args_new),
                 };
             }
             Terminator::Return { value } => {
@@ -723,7 +752,7 @@ impl PSSAToSSAConverter {
                 if let Some(val) = value {
                     let new_val =
                         Self::lookup_value_static(&val, var_stacks, block, construction_info)?;
-                    func.blocks[block].terminator = Terminator::Return {
+                    module.ref_pool.basic_blocks[block].terminator = Terminator::Return {
                         value: Some(new_val),
                     };
                 }
@@ -735,8 +764,8 @@ impl PSSAToSSAConverter {
         if let Some(children) = dom_tree.children.get(&block) {
             for &child in children {
                 Self::rename_block_static(
-                    func,
-                    types,
+                    module,
+                    func_ref,
                     construction_info,
                     dom_tree,
                     child,
@@ -758,6 +787,7 @@ impl PSSAToSSAConverter {
     }
 
     /// 查找值 -- 处理变量引用和占位符
+    /// TODO: 该函数相当复杂
     fn lookup_value_static(
         val: &Value,
         var_stacks: &HashMap<String, ValueVec>,
@@ -802,7 +832,7 @@ impl PSSAToSSAConverter {
                     }
                 }
 
-                // 第三轮：如果没有找到块参数，再考虑其他值（但警告可能的自引用）
+                // 第三轮：如果没有找到块参数，再考虑其他值 -- 但警告可能的自引用
                 for &current_val in stack.iter().rev() {
                     if !matches!(current_val, Value::Placeholder { .. }) {
                         log::warn!(

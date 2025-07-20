@@ -36,8 +36,8 @@ impl SSAAnalysisContext {
     /// 获取支配树 -- 延迟计算
     pub fn dominator_tree(&mut self, module: &Module) -> &DominatorTree {
         if self.dominator_tree.is_none() {
-            let func = &module.functions[self.function];
-            self.dominator_tree = Some(DominatorTree::compute(func));
+            let func = &module.ref_pool.functions[self.function];
+            self.dominator_tree = Some(DominatorTree::compute(module, func));
         }
         self.dominator_tree.as_ref().unwrap()
     }
@@ -53,7 +53,7 @@ impl SSAAnalysisContext {
         let _ = self.dominator_tree(module);
 
         if self.dominance_frontiers.is_none() {
-            let func = &module.functions[self.function];
+            let func = &module.ref_pool.functions[self.function];
             let dom_tree = self.dominator_tree.as_ref().unwrap();
             self.dominance_frontiers = Some(DominanceFrontiers::compute(func, dom_tree));
         }
@@ -63,8 +63,8 @@ impl SSAAnalysisContext {
     /// 获取活跃性分析结果 -- 延迟计算
     pub fn liveness_info(&mut self, module: &Module) -> &LivenessInfo {
         if self.liveness_info.is_none() {
-            let func = &module.functions[self.function];
-            self.liveness_info = Some(LivenessInfo::compute(func));
+            let func = &module.ref_pool.functions[self.function];
+            self.liveness_info = Some(LivenessInfo::compute(module, func));
         }
         self.liveness_info.as_ref().unwrap()
     }
@@ -82,7 +82,7 @@ impl SSAAnalysisContext {
         &mut self,
         module: &Module,
     ) -> HashMap<String, HashSet<BasicBlockRef>> {
-        let func = &module.functions[self.function];
+        let func = &module.ref_pool.functions[self.function];
         let construction_info = func
             .ssa_construction_info
             .as_ref()

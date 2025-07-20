@@ -8,19 +8,18 @@ use crate::prelude::*;
 use std::fmt::{self, Write};
 
 //==============================================================================
-// 模块级别格式化
+// Module Formatter
 //==============================================================================
 
 impl Module {
-    /// 格式化整个模块
     pub fn format_module(&self) -> String {
         let mut result = String::new();
         writeln!(&mut result, "Module '{}' {{", self.name).unwrap();
 
         // 输出所有全局变量
-        if !self.globals.is_empty() {
+        if !self.ref_pool.globals.is_empty() {
             writeln!(&mut result, "    # Global variables:").unwrap();
-            for (_global_ref, global) in self.globals.iter() {
+            for (_global_ref, global) in self.ref_pool.globals.iter() {
                 writeln!(
                     &mut result,
                     "    @{} : {} = {}",
@@ -37,7 +36,7 @@ impl Module {
         let mut definitions = Vec::new();
         let mut all_externals = Vec::new();
 
-        for (_, func) in self.functions.iter() {
+        for (_, func) in self.ref_pool.functions.iter() {
             if func.is_external {
                 all_externals.push(func);
             } else {
@@ -45,32 +44,24 @@ impl Module {
             }
         }
 
-        // 先输出函数定义，函数之间空行
+        // A. 有函数体的函数
         for (i, func) in definitions.iter().enumerate() {
             if i > 0 {
-                writeln!(&mut result).unwrap(); // 函数定义之间加空行
+                writeln!(&mut result).unwrap();
             }
             write!(&mut result, "{}", self.format_function(func)).unwrap();
         }
 
-        // 收集被使用的外部函数
-        let mut used_externals = std::collections::HashSet::new();
-        for (_, func) in self.functions.iter() {
-            if !func.is_external {
-                self.collect_used_externals(func, &mut used_externals);
-            }
-        }
-
-        // 最后紧凑打印被使用的外部函数声明
+        // B. 外部函数声明
         let mut used_external_funcs: Vec<_> = all_externals
             .into_iter()
-            .filter(|func| used_externals.contains(&func.name))
+            .filter(|func| self.used_external_functions.contains(&func.name))
             .collect();
         used_external_funcs.sort_by(|a, b| a.name.cmp(&b.name));
 
         if !used_external_funcs.is_empty() {
             if !definitions.is_empty() {
-                writeln!(&mut result).unwrap(); // 定义和声明之间加空行
+                writeln!(&mut result).unwrap();
             }
             for func in used_external_funcs {
                 write!(&mut result, "{}", self.format_function(func)).unwrap();
@@ -115,7 +106,7 @@ impl Module {
         // 内部函数显示完整函数体
         writeln!(&mut result, " {{").unwrap();
 
-        // SSA 构造信息（调试用）
+        // SSA 构造信息 -- 调试用
         if let Some(info) = &func.ssa_construction_info {
             writeln!(&mut result, "        # SSA 构造信息:").unwrap();
             if !info.undef_vars.is_empty() {
@@ -128,13 +119,46 @@ impl Module {
         }
 
         // 输出所有基本块
-        for (block_ref, block) in func.blocks.iter() {
-            write!(
-                &mut result,
-                "{}",
-                self.format_basic_block(block_ref, block, func)
-            )
-            .unwrap();
+        // 从函数的入口块开始，遍历所有可达的块
+        let mut visited = std::collections::HashSet::new();
+        let mut worklist = std::collections::VecDeque::new();
+
+        if let Some(_entry_block) = self.ref_pool.basic_blocks.get(func.entry) {
+            worklist.push_back(func.entry);
+            visited.insert(func.entry);
+
+            while let Some(block_ref) = worklist.pop_front() {
+                if let Some(block) = self.ref_pool.basic_blocks.get(block_ref) {
+                    write!(
+                        &mut result,
+                        "{}",
+                        self.format_basic_block(block_ref, block, func)
+                    )
+                    .unwrap();
+
+                    // 添加后继块到工作列表
+                    match &block.terminator {
+                        Terminator::Jump { target, .. } => {
+                            if visited.insert(*target) {
+                                worklist.push_back(*target);
+                            }
+                        }
+                        Terminator::Branch {
+                            then_target,
+                            else_target,
+                            ..
+                        } => {
+                            if visited.insert(*then_target) {
+                                worklist.push_back(*then_target);
+                            }
+                            if visited.insert(*else_target) {
+                                worklist.push_back(*else_target);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
 
         writeln!(&mut result, "    }}").unwrap();
@@ -169,12 +193,12 @@ impl Module {
         writeln!(&mut result).unwrap();
 
         // 普通指令
-        for inst_ref in &block.insts {
-            if let Some(inst_data) = func.insts.insts.get(*inst_ref) {
+        for &inst_ref in &block.insts {
+            if let Some(inst_data) = self.ref_pool.instructions.get(inst_ref) {
                 writeln!(
                     &mut result,
                     "{}",
-                    self.format_instruction(*inst_ref, inst_data, func)
+                    self.format_instruction(inst_ref, inst_data, func)
                 )
                 .unwrap();
             }
@@ -212,8 +236,12 @@ impl Module {
                 func: func_ref,
                 args,
             } => {
-                let args_str: Vec<_> = args.iter().map(|arg| self.format_value(arg)).collect();
+                let args_str: Vec<_> = self.ref_pool.value_vecs[*args]
+                    .iter()
+                    .map(|arg| self.format_value(arg))
+                    .collect();
                 let func_name = self
+                    .ref_pool
                     .functions
                     .get(*func_ref)
                     .map(|f| f.name.as_str())
@@ -259,8 +287,10 @@ impl Module {
                 )
             }
             Instruction::ArrayGet { mem, ptr, indices } => {
-                let indices_str: Vec<_> =
-                    indices.iter().map(|idx| self.format_value(idx)).collect();
+                let indices_str: Vec<_> = self.ref_pool.value_vecs[*indices]
+                    .iter()
+                    .map(|idx| self.format_value(idx))
+                    .collect();
                 format!(
                     "        {} = array.get {} {} [{}]",
                     result_str,
@@ -275,8 +305,10 @@ impl Module {
                 indices,
                 value,
             } => {
-                let indices_str: Vec<_> =
-                    indices.iter().map(|idx| self.format_value(idx)).collect();
+                let indices_str: Vec<_> = self.ref_pool.value_vecs[*indices]
+                    .iter()
+                    .map(|idx| self.format_value(idx))
+                    .collect();
                 format!(
                     "        {} = array.put {} {} [{}] = {}",
                     result_str,
@@ -293,10 +325,13 @@ impl Module {
     pub fn format_terminator(&self, terminator: &Terminator) -> String {
         match terminator {
             Terminator::Jump { target, args } => {
-                if args.is_empty() {
+                if self.ref_pool.value_vecs[*args].is_empty() {
                     format!("        jump {}", target)
                 } else {
-                    let args_str: Vec<_> = args.iter().map(|arg| self.format_value(arg)).collect();
+                    let args_str: Vec<_> = self.ref_pool.value_vecs[*args]
+                        .iter()
+                        .map(|arg| self.format_value(arg))
+                        .collect();
                     format!("        jump {}({})", target, args_str.join(", "))
                 }
             }
@@ -312,18 +347,22 @@ impl Module {
                 // then 分支
                 result.push_str("then ");
                 result.push_str(&then_target.to_string());
-                if !then_args.is_empty() {
-                    let args_str: Vec<_> =
-                        then_args.iter().map(|arg| self.format_value(arg)).collect();
+                if !self.ref_pool.value_vecs[*then_args].is_empty() {
+                    let args_str: Vec<_> = self.ref_pool.value_vecs[*then_args]
+                        .iter()
+                        .map(|arg| self.format_value(arg))
+                        .collect();
                     result.push_str(&format!("({})", args_str.join(", ")));
                 }
 
                 // else 分支
                 result.push_str(" else ");
                 result.push_str(&else_target.to_string());
-                if !else_args.is_empty() {
-                    let args_str: Vec<_> =
-                        else_args.iter().map(|arg| self.format_value(arg)).collect();
+                if !self.ref_pool.value_vecs[*else_args].is_empty() {
+                    let args_str: Vec<_> = self.ref_pool.value_vecs[*else_args]
+                        .iter()
+                        .map(|arg| self.format_value(arg))
+                        .collect();
                     result.push_str(&format!("({})", args_str.join(", ")));
                 }
 
@@ -341,7 +380,7 @@ impl Module {
     pub fn format_value(&self, val: &Value) -> String {
         match val {
             Value::GlobalSymbol { sym: global_ref } => {
-                if let Some(global) = self.globals.get(*global_ref) {
+                if let Some(global) = self.ref_pool.globals.get(*global_ref) {
                     format!("@{}", global.name)
                 } else {
                     format!("@{}", global_ref)
@@ -353,13 +392,14 @@ impl Module {
 
     /// 格式化类型引用
     pub fn format_type_ref(&self, ty_ref: TypeRef) -> String {
-        match self.types.types.get(ty_ref) {
-            Some(TypeData::Unit) => "unit".to_string(),
-            Some(TypeData::Bool) => "bool".to_string(),
-            Some(TypeData::Int32) => "i32".to_string(),
-            Some(TypeData::Float32) => "f32".to_string(),
-            Some(TypeData::ArrayPtr { elem, dims }) => {
-                let dims_str: Vec<_> = dims
+        match self.get_ty(ty_ref) {
+            TypeData::Unit => "unit".to_string(),
+            TypeData::Bool => "bool".to_string(),
+            TypeData::Int32 => "i32".to_string(),
+            TypeData::Float32 => "f32".to_string(),
+            TypeData::ArrayPtr { elem, dims } => {
+                let dims_vec = self.get_dims(*dims);
+                let dims_str: Vec<_> = dims_vec
                     .iter()
                     .map(|d| match d {
                         Some(size) => size.to_string(),
@@ -372,7 +412,6 @@ impl Module {
                     dims_str.join(", ")
                 )
             }
-            None => format!("unknown_type_{}", ty_ref),
         }
     }
 
@@ -382,7 +421,10 @@ impl Module {
             GlobalInit::Zero => "zeroinit".to_string(),
             GlobalInit::Const { val: c } => c.to_string(),
             GlobalInit::Array { vals } => {
-                let vals_str: Vec<_> = vals.iter().map(|v| self.format_global_init(v)).collect();
+                let vals_str: Vec<_> = self.ref_pool.global_init_vecs[*vals]
+                    .iter()
+                    .map(|v| self.format_global_init(v))
+                    .collect();
                 format!("{{ {} }}", vals_str.join(", "))
             }
         }
@@ -390,8 +432,7 @@ impl Module {
 
     /// 格式化数组描述
     pub fn format_array_desc(&self, desc: &ArrayDesc) -> String {
-        let dims_str: Vec<_> = desc
-            .dims
+        let dims_str: Vec<_> = self.ref_pool.type_dims[desc.dims]
             .iter()
             .map(|d| match d {
                 Some(size) => size.to_string(),
@@ -421,44 +462,29 @@ impl Module {
             ArrayInit::Zero => "zeroinit".to_string(),
             ArrayInit::Undef => "undef".to_string(),
             ArrayInit::List { vals } => {
-                let vals_str: Vec<_> = vals.iter().map(|v| self.format_value(v)).collect();
+                let vals_str: Vec<_> = self.ref_pool.value_vecs[*vals]
+                    .iter()
+                    .map(|v| self.format_value(v))
+                    .collect();
                 format!("{{ {} }}", vals_str.join(", "))
-            }
-        }
-    }
-
-    /// 收集函数中使用的外部函数
-    fn collect_used_externals(
-        &self,
-        func: &Function,
-        used_externals: &mut std::collections::HashSet<String>,
-    ) {
-        for (_, block) in func.blocks.iter() {
-            for inst_ref in &block.insts {
-                if let Some(inst_data) = func.insts.insts.get(*inst_ref) {
-                    if let Instruction::Call { func: func_ref, .. } = &inst_data.inst {
-                        if let Some(called_func) = self.functions.get(*func_ref) {
-                            if called_func.is_external {
-                                used_externals.insert(called_func.name.clone());
-                            }
-                        }
-                    }
-                }
             }
         }
     }
 }
 
 //==============================================================================
-// 独立格式化函数
+// 独立格式化函数 - 暂时注释掉直到架构修复
 //==============================================================================
+
+// TODO: 所有独立格式化函数需要重新设计以适应新的RefMapPool架构
+// 在新架构中，Function不再直接包含blocks和insts，这些都在RefMapPool中管理
+
+/*
 
 /// 格式化函数（独立函数版本）
 pub fn format_function_standalone(
     func: &Function,
-    types: &TypePool,
-    functions: &RefMap<FunctionRef, Function>,
-    globals: &RefMap<GlobalRef, Global>,
+    module: &Module,
 ) -> String {
     let mut result = String::new();
 
@@ -471,7 +497,7 @@ pub fn format_function_standalone(
         .params
         .iter()
         .enumerate()
-        .map(|(i, ty)| format!("arg.{}: {}", i, format_type_standalone(types, *ty)))
+        .map(|(i, ty)| format!("arg.{}: {}", i, format_type_standalone(module, *ty)))
         .collect();
     write!(&mut result, "{}", params.join(", ")).unwrap();
 
@@ -479,7 +505,7 @@ pub fn format_function_standalone(
     write!(
         &mut result,
         ") -> {}",
-        format_type_standalone(types, func.signature.ret)
+        format_type_standalone(module, func.signature.ret)
     )
     .unwrap();
 
@@ -509,7 +535,7 @@ pub fn format_function_standalone(
         write!(
             &mut result,
             "{}",
-            format_basic_block_standalone(block_ref, block, func, types, functions, globals)
+            format_basic_block_standalone(block_ref, block, func, module)
         )
         .unwrap();
     }
@@ -523,9 +549,7 @@ pub fn format_basic_block_standalone(
     block_ref: BasicBlockRef,
     block: &BasicBlock,
     func: &Function,
-    types: &TypePool,
-    functions: &RefMap<FunctionRef, Function>,
-    globals: &RefMap<GlobalRef, Global>,
+    module: &Module,
 ) -> String {
     let mut result = String::new();
 
@@ -539,7 +563,7 @@ pub fn format_basic_block_standalone(
             .params
             .iter()
             .enumerate()
-            .map(|(i, ty)| format!("p{}: {}", i, format_type_standalone(types, *ty)))
+            .map(|(i, ty)| format!("p{}: {}", i, format_type_standalone(module, *ty)))
             .collect();
         write!(&mut result, "{}", params.join(", ")).unwrap();
         write!(&mut result, ")").unwrap();
@@ -553,7 +577,7 @@ pub fn format_basic_block_standalone(
             writeln!(
                 &mut result,
                 "{}",
-                format_instruction_standalone(*inst_ref, inst_data, types, functions, globals)
+                format_instruction_standalone(*inst_ref, inst_data, module)
             )
             .unwrap();
         }
@@ -563,7 +587,7 @@ pub fn format_basic_block_standalone(
     writeln!(
         &mut result,
         "{}",
-        format_terminator_standalone(&block.terminator, globals)
+        format_terminator_standalone(&block.terminator, module)
     )
     .unwrap();
 
@@ -574,9 +598,7 @@ pub fn format_basic_block_standalone(
 pub fn format_instruction_standalone(
     inst_ref: InstructionRef,
     inst_data: &InstData,
-    types: &TypePool,
-    functions: &RefMap<FunctionRef, Function>,
-    globals: &RefMap<GlobalRef, Global>,
+    module: &Module,
 ) -> String {
     let result_str = format!("%inst.{}", inst_ref);
 
@@ -585,9 +607,9 @@ pub fn format_instruction_standalone(
             format!(
                 "        {} = {} {} {}",
                 result_str,
-                format_value_standalone(lhs, globals),
+                format_value_standalone(lhs, module),
                 op,
-                format_value_standalone(rhs, globals)
+                format_value_standalone(rhs, module)
             )
         }
         Instruction::Unary { op, val } => {
@@ -595,7 +617,7 @@ pub fn format_instruction_standalone(
                 "        {} = {} {}",
                 result_str,
                 op,
-                format_value_standalone(val, globals)
+                format_value_standalone(val, module)
             )
         }
         Instruction::Call {
@@ -604,9 +626,9 @@ pub fn format_instruction_standalone(
         } => {
             let args_str: Vec<_> = args
                 .iter()
-                .map(|arg| format_value_standalone(arg, globals))
+                .map(|arg| format_value_standalone(arg, module))
                 .collect();
-            let func_name = functions
+            let func_name = module.ref_pool.functions
                 .get(*func_ref)
                 .map(|f| f.name.as_str())
                 .unwrap_or("unknown");
@@ -621,45 +643,45 @@ pub fn format_instruction_standalone(
             format!(
                 "        {} = cast {} to {}",
                 result_str,
-                format_value_standalone(val, globals),
-                format_type_standalone(types, *to)
+                format_value_standalone(val, module),
+                format_type_standalone(module, *to)
             )
         }
         Instruction::GlobalGet { mem, global } => {
             format!(
                 "        {} = global.get {} {}",
                 result_str,
-                format_value_standalone(mem, globals),
-                format_value_standalone(global, globals)
+                format_value_standalone(mem, module),
+                format_value_standalone(global, module)
             )
         }
         Instruction::GlobalSet { mem, global, value } => {
             format!(
                 "        global.set {} {} = {}",
-                format_value_standalone(mem, globals),
-                format_value_standalone(global, globals),
-                format_value_standalone(value, globals)
+                format_value_standalone(mem, module),
+                format_value_standalone(global, module),
+                format_value_standalone(value, module)
             )
         }
         Instruction::ArrayAlloc { mem, desc, init } => {
             format!(
                 "        {} = array.alloc {} {} {}",
                 result_str,
-                format_value_standalone(mem, globals),
-                format_array_desc_standalone(desc, types),
-                format_array_init_standalone(init, globals)
+                format_value_standalone(mem, module),
+                format_array_desc_standalone(desc, module),
+                format_array_init_standalone(init, module)
             )
         }
         Instruction::ArrayGet { mem, ptr, indices } => {
             let indices_str: Vec<_> = indices
                 .iter()
-                .map(|idx| format_value_standalone(idx, globals))
+                .map(|idx| format_value_standalone(idx, module))
                 .collect();
             format!(
                 "        {} = array.get {} {} [{}]",
                 result_str,
-                format_value_standalone(mem, globals),
-                format_value_standalone(ptr, globals),
+                format_value_standalone(mem, module),
+                format_value_standalone(ptr, module),
                 indices_str.join(", ")
             )
         }
@@ -671,15 +693,15 @@ pub fn format_instruction_standalone(
         } => {
             let indices_str: Vec<_> = indices
                 .iter()
-                .map(|idx| format_value_standalone(idx, globals))
+                .map(|idx| format_value_standalone(idx, module))
                 .collect();
             format!(
                 "        {} = array.put {} {} [{}] = {}",
                 result_str,
-                format_value_standalone(mem, globals),
-                format_value_standalone(ptr, globals),
+                format_value_standalone(mem, module),
+                format_value_standalone(ptr, module),
                 indices_str.join(", "),
-                format_value_standalone(value, globals)
+                format_value_standalone(value, module)
             )
         }
     }
@@ -688,7 +710,7 @@ pub fn format_instruction_standalone(
 /// 格式化终结指令（独立函数版本）
 pub fn format_terminator_standalone(
     terminator: &Terminator,
-    globals: &RefMap<GlobalRef, Global>,
+    module: &Module,
 ) -> String {
     match terminator {
         Terminator::Jump { target, args } => {
@@ -697,7 +719,7 @@ pub fn format_terminator_standalone(
             } else {
                 let args_str: Vec<_> = args
                     .iter()
-                    .map(|arg| format_value_standalone(arg, globals))
+                    .map(|arg| format_value_standalone(arg, module))
                     .collect();
                 format!("        jump {}({})", target, args_str.join(", "))
             }
@@ -709,7 +731,7 @@ pub fn format_terminator_standalone(
             else_target,
             else_args,
         } => {
-            let mut result = format!("        branch {} ", format_value_standalone(cond, globals));
+            let mut result = format!("        branch {} ", format_value_standalone(cond, module));
 
             // then 分支
             result.push_str("then ");
@@ -717,7 +739,7 @@ pub fn format_terminator_standalone(
             if !then_args.is_empty() {
                 let args_str: Vec<_> = then_args
                     .iter()
-                    .map(|arg| format_value_standalone(arg, globals))
+                    .map(|arg| format_value_standalone(arg, module))
                     .collect();
                 result.push_str(&format!("({})", args_str.join(", ")));
             }
@@ -728,7 +750,7 @@ pub fn format_terminator_standalone(
             if !else_args.is_empty() {
                 let args_str: Vec<_> = else_args
                     .iter()
-                    .map(|arg| format_value_standalone(arg, globals))
+                    .map(|arg| format_value_standalone(arg, module))
                     .collect();
                 result.push_str(&format!("({})", args_str.join(", ")));
             }
@@ -737,17 +759,17 @@ pub fn format_terminator_standalone(
         }
         Terminator::Return { value } => match value {
             None => "        return".to_string(),
-            Some(val) => format!("        return {}", format_value_standalone(val, globals)),
+            Some(val) => format!("        return {}", format_value_standalone(val, module)),
         },
         Terminator::Unreachable => "        unreachable".to_string(),
     }
 }
 
 /// 格式化值（独立函数版本，带全局变量名称）
-pub fn format_value_standalone(val: &Value, globals: &RefMap<GlobalRef, Global>) -> String {
+pub fn format_value_standalone(val: &Value, module: &Module) -> String {
     match val {
         Value::GlobalSymbol { sym: global_ref } => {
-            if let Some(global) = globals.get(*global_ref) {
+            if let Some(global) = module.ref_pool.globals.get(*global_ref) {
                 format!("@{}", global.name)
             } else {
                 format!("@{}", global_ref)
@@ -758,14 +780,15 @@ pub fn format_value_standalone(val: &Value, globals: &RefMap<GlobalRef, Global>)
 }
 
 /// 格式化类型（独立函数版本）
-pub fn format_type_standalone(types: &TypePool, ty_ref: TypeRef) -> String {
-    match types.types.get(ty_ref) {
-        Some(TypeData::Unit) => "unit".to_string(),
-        Some(TypeData::Bool) => "bool".to_string(),
-        Some(TypeData::Int32) => "i32".to_string(),
-        Some(TypeData::Float32) => "f32".to_string(),
-        Some(TypeData::ArrayPtr { elem, dims }) => {
-            let dims_str: Vec<_> = dims
+pub fn format_type_standalone(module: &Module, ty_ref: TypeRef) -> String {
+    match module.get_ty(ty_ref) {
+        TypeData::Unit => "unit".to_string(),
+        TypeData::Bool => "bool".to_string(),
+        TypeData::Int32 => "i32".to_string(),
+        TypeData::Float32 => "f32".to_string(),
+        TypeData::ArrayPtr { elem, dims } => {
+            let dims_vec = module.get_dims(*dims);
+            let dims_str: Vec<_> = dims_vec
                 .iter()
                 .map(|d| match d {
                     Some(size) => size.to_string(),
@@ -774,18 +797,17 @@ pub fn format_type_standalone(types: &TypePool, ty_ref: TypeRef) -> String {
                 .collect();
             format!(
                 "ptr<{}[{}]>",
-                format_type_standalone(types, *elem),
+                format_type_standalone(module, *elem),
                 dims_str.join(", ")
             )
         }
-        None => format!("unknown_type_{}", ty_ref),
     }
 }
 
 /// 格式化数组描述（独立函数版本）
-pub fn format_array_desc_standalone(desc: &ArrayDesc, types: &TypePool) -> String {
-    let dims_str: Vec<_> = desc
-        .dims
+pub fn format_array_desc_standalone(desc: &ArrayDesc, module: &Module) -> String {
+    let dims_vec = module.get_dims(desc.dims);
+    let dims_str: Vec<_> = dims_vec
         .iter()
         .map(|d| match d {
             Some(size) => size.to_string(),
@@ -795,7 +817,7 @@ pub fn format_array_desc_standalone(desc: &ArrayDesc, types: &TypePool) -> Strin
 
     let mut result = format!(
         "{}[{}]",
-        format_type_standalone(types, desc.elem),
+        format_type_standalone(module, desc.elem),
         dims_str.join(", ")
     );
 
@@ -812,7 +834,7 @@ pub fn format_array_desc_standalone(desc: &ArrayDesc, types: &TypePool) -> Strin
 /// 格式化数组初始化（独立函数版本）
 pub fn format_array_init_standalone(
     init: &ArrayInit,
-    globals: &RefMap<GlobalRef, Global>,
+    module: &Module,
 ) -> String {
     match init {
         ArrayInit::Zero => "zeroinit".to_string(),
@@ -820,7 +842,7 @@ pub fn format_array_init_standalone(
         ArrayInit::List { vals } => {
             let vals_str: Vec<_> = vals
                 .iter()
-                .map(|v| format_value_standalone(v, globals))
+                .map(|v| format_value_standalone(v, module))
                 .collect();
             format!("{{ {} }}", vals_str.join(", "))
         }
@@ -863,22 +885,22 @@ impl<'a> DebugFormatter<'a> {
         // 类型信息
         if self.show_types {
             writeln!(&mut result, "类型池:").unwrap();
-            writeln!(&mut result, "    unit_t: {}", self.module.types.unit_t).unwrap();
-            writeln!(&mut result, "    bool_t: {}", self.module.types.bool_t).unwrap();
-            writeln!(&mut result, "    int32_t: {}", self.module.types.int32_t).unwrap();
+            writeln!(&mut result, "    unit_t: {}", self.module.unit_t).unwrap();
+            writeln!(&mut result, "    bool_t: {}", self.module.bool_t).unwrap();
+            writeln!(&mut result, "    int32_t: {}", self.module.int32_t).unwrap();
             writeln!(
                 &mut result,
                 "    float32_t: {}",
-                self.module.types.float32_t
+                self.module.float32_t
             )
             .unwrap();
             writeln!(&mut result).unwrap();
         }
 
         // 全局变量
-        if !self.module.globals.is_empty() {
+        if !self.module.ref_pool.globals.is_empty() {
             writeln!(&mut result, "全局变量:").unwrap();
-            for (global_ref, global) in self.module.globals.iter() {
+            for (global_ref, global) in self.module.ref_pool.globals.iter() {
                 writeln!(
                     &mut result,
                     "    {} ({}): {} = {}",
@@ -893,7 +915,7 @@ impl<'a> DebugFormatter<'a> {
         }
 
         // 函数
-        for (func_ref, func) in self.module.functions.iter() {
+        for (func_ref, func) in self.module.ref_pool.functions.iter() {
             writeln!(&mut result, "函数 '{}' (ref: {})", func.name, func_ref).unwrap();
 
             if self.show_ssa_info {
@@ -923,6 +945,8 @@ impl<'a> DebugFormatter<'a> {
         result
     }
 }
+
+*/
 
 //==============================================================================
 // Display trait 实现

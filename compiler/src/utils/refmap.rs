@@ -41,12 +41,23 @@ new_key_type! {
     /// 指令引用
     #[derive(RefUtils)]
     pub struct InstructionRef;
-    /// 常量引用
-    #[derive(RefUtils)]
-    pub struct ConstantRef;
     /// 数组内存引用
     #[derive(RefUtils)]
     pub struct ArrayMemRef;
+
+    // === ISLE Copy trait ===
+    #[derive(RefUtils)]
+    pub struct ValueVecRef;
+
+    #[derive(RefUtils)]
+    pub struct GlobalInitVecRef;
+
+    #[derive(RefUtils)]
+    pub struct U32VecRef;
+
+    #[derive(RefUtils)]
+    pub struct U32OptVecRef;
+
 }
 
 pub type RefSecMap<K, V> = SecondaryMap<K, V>;
