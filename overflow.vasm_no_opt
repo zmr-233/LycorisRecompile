@@ -7,179 +7,179 @@ fn main() {
 
 fn overflow_test() {
 .L0:
-    li s273, 2
+    li s273, 1
     mv s32, s273
-    li s274, 12
+    li s274, 0
     mv s33, s274
-    li s275, 22
+    li s275, 8
     mv s34, s275
-    li s276, 0
+    li s276, 17
     mv s35, s276
-    li s277, 0
+    li s277, 19
     mv s36, s277
-    li s278, 19
+    li s278, 14
     mv s37, s278
     li s279, 20
     mv s38, s279
-    li s280, 6
+    li s280, 15
     mv s39, s280
-    li s281, 15
+    li s281, 22
     mv s40, s281
-    li s282, 11
+    li s282, 0
     mv s41, s282
-    li s283, 18
+    li s283, 23
     mv s42, s283
-    li s284, 8
+    li s284, 18
     mv s43, s284
-    li s285, 16
+    li s285, 21
     mv s44, s285
-    li s286, 21
+    li s286, 7
     mv s45, s286
-    li s287, 3
+    li s287, 10
     mv s46, s287
-    li s288, 1
+    li s288, 13
     mv s47, s288
-    li s289, 5
+    li s289, 16
     mv s48, s289
-    li s290, 4
+    li s290, 2
     mv s49, s290
-    li s291, 7
+    li s291, 3
     mv s50, s291
-    li s292, 9
+    li s292, 12
     mv s51, s292
-    li s293, 10
+    li s293, 11
     mv s52, s293
-    li s294, 13
+    li s294, 24
     mv s53, s294
-    li s295, 17
+    li s295, 6
     mv s54, s295
-    li s296, 14
+    li s296, 4
     mv s55, s296
-    li s297, 23
+    li s297, 9
     mv s56, s297
-    li s298, 24
+    li s298, 5
     mv s57, s298
     j .L1
 .L1:
     li s111, 1000
-    slt s110, s36, s111
-    mv s58, s40
-    mv s59, s35
-    mv s60, s48
-    mv s61, s45
+    slt s110, s33, s111
+    mv s58, s41
+    mv s59, s53
+    mv s60, s55
+    mv s61, s56
     mv s62, s36
-    mv s63, s47
-    mv s64, s43
-    mv s65, s49
-    mv s66, s41
-    mv s67, s52
-    mv s68, s56
-    mv s69, s57
-    mv s70, s32
-    mv s71, s55
-    mv s72, s51
-    mv s73, s50
-    mv s74, s34
-    mv s75, s38
-    mv s76, s44
-    mv s77, s39
-    mv s78, s46
-    mv s79, s37
-    mv s80, s53
-    mv s81, s54
-    mv s82, s33
-    mv s83, s42
-    mv s84, s40
-    mv s85, s35
-    mv s86, s48
-    mv s87, s45
+    mv s63, s35
+    mv s64, s54
+    mv s65, s47
+    mv s66, s51
+    mv s67, s38
+    mv s68, s34
+    mv s69, s44
+    mv s70, s48
+    mv s71, s43
+    mv s72, s42
+    mv s73, s49
+    mv s74, s37
+    mv s75, s39
+    mv s76, s57
+    mv s77, s40
+    mv s78, s45
+    mv s79, s46
+    mv s80, s50
+    mv s81, s33
+    mv s82, s32
+    mv s83, s52
+    mv s84, s41
+    mv s85, s53
+    mv s86, s55
+    mv s87, s56
     mv s88, s36
-    mv s89, s47
-    mv s90, s43
-    mv s91, s49
-    mv s92, s41
-    mv s93, s52
-    mv s94, s56
-    mv s95, s57
-    mv s96, s32
-    mv s97, s55
-    mv s98, s51
-    mv s99, s50
-    mv s100, s34
-    mv s101, s38
-    mv s102, s44
-    mv s103, s39
-    mv s104, s46
-    mv s105, s37
-    mv s106, s53
-    mv s107, s54
-    mv s108, s33
-    mv s109, s42
+    mv s89, s35
+    mv s90, s54
+    mv s91, s47
+    mv s92, s51
+    mv s93, s38
+    mv s94, s34
+    mv s95, s44
+    mv s96, s48
+    mv s97, s43
+    mv s98, s42
+    mv s99, s49
+    mv s100, s37
+    mv s101, s39
+    mv s102, s57
+    mv s103, s40
+    mv s104, s45
+    mv s105, s46
+    mv s106, s50
+    mv s107, s33
+    mv s108, s32
+    mv s109, s52
     br s110, then: .L2, else: .L3
 .L2:
     li s114, 1
-    addw s113, s62, s114
-    mulw s115, s63, s60
-    subw s116, s115, s77
-    mulw s117, s73, s64
+    addw s113, s81, s114
+    mulw s115, s82, s76
+    subw s116, s115, s64
+    mulw s117, s78, s68
     addw s118, s116, s117
     li s120, 25
     addw s119, s118, s120
-    mulw s121, s72, s67
-    addw s122, s70, s121
-    subw s123, s122, s66
+    mulw s121, s61, s79
+    addw s122, s73, s121
+    subw s123, s122, s83
     li s125, 25
-    mulw s124, s82, s125
+    mulw s124, s66, s125
     addw s126, s123, s124
-    subw s127, s78, s80
-    mulw s128, s71, s58
+    subw s127, s80, s65
+    mulw s128, s74, s75
     addw s129, s127, s128
     li s131, 25
     addw s130, s129, s131
-    mulw s132, s65, s76
-    subw s133, s132, s81
+    mulw s132, s60, s70
+    subw s133, s132, s63
     li s135, 25
-    divw s134, s83, s135
+    divw s134, s71, s135
     addw s136, s133, s134
-    addw s137, s60, s79
-    subw s138, s137, s75
-    mulw s139, s61, s74
+    addw s137, s76, s62
+    subw s138, s137, s67
+    mulw s139, s69, s77
     addw s140, s138, s139
-    subw s141, s77, s68
-    mulw s142, s69, s69
+    subw s141, s64, s72
+    mulw s142, s59, s59
     addw s143, s141, s142
     li s145, 2
     li s146, 25
     mulw s144, s145, s146
     addw s147, s143, s144
-    mulw s148, s136, s76
-    addw s149, s73, s148
-    subw s150, s149, s81
-    addw s151, s150, s83
-    mulw s152, s136, s76
+    mulw s148, s136, s70
+    addw s149, s78, s148
+    subw s150, s149, s63
+    addw s151, s150, s71
+    mulw s152, s136, s70
     addw s153, s151, s152
-    subw s154, s153, s81
-    addw s155, s154, s83
-    subw s156, s155, s68
-    mulw s157, s69, s69
+    subw s154, s153, s63
+    addw s155, s154, s71
+    subw s156, s155, s72
+    mulw s157, s59, s59
     addw s158, s156, s157
     li s160, 25
     addw s159, s158, s160
-    mulw s161, s136, s76
+    mulw s161, s136, s70
     addw s162, s159, s161
-    subw s163, s162, s81
-    addw s164, s163, s83
-    mulw s165, s136, s76
+    subw s163, s162, s63
+    addw s164, s163, s71
+    mulw s165, s136, s70
     addw s166, s164, s165
-    subw s167, s166, s81
-    addw s168, s167, s83
-    subw s169, s168, s68
-    mulw s170, s69, s69
+    subw s167, s166, s63
+    addw s168, s167, s71
+    subw s169, s168, s72
+    mulw s170, s59, s59
     addw s171, s169, s170
     li s173, 25
     subw s172, s171, s173
     neg s174, s113
-    mulw s175, s64, s174
+    mulw s175, s68, s174
     addw s176, s175, s119
     addw s177, s176, s126
     subw s178, s177, s130
@@ -187,68 +187,68 @@ fn overflow_test() {
     addw s180, s178, s179
     subw s181, s180, s147
     addw s182, s181, s172
-    addw s183, s182, s64
-    subw s184, s183, s72
-    mulw s185, s67, s66
+    addw s183, s182, s68
+    subw s184, s183, s61
+    mulw s185, s79, s83
     addw s186, s184, s185
-    subw s187, s186, s82
-    addw s188, s187, s80
-    mulw s189, s71, s58
+    subw s187, s186, s66
+    addw s188, s187, s65
+    mulw s189, s74, s75
     subw s190, s188, s189
-    mulw s191, s67, s66
-    addw s192, s72, s191
-    subw s193, s192, s82
-    addw s194, s67, s80
-    mulw s195, s71, s58
+    mulw s191, s79, s83
+    addw s192, s61, s191
+    subw s193, s192, s66
+    addw s194, s79, s65
+    mulw s195, s74, s75
     subw s196, s194, s195
-    mulw s197, s66, s76
-    subw s198, s197, s81
-    addw s199, s198, s83
-    addw s200, s82, s79
-    mulw s201, s75, s61
+    mulw s197, s83, s70
+    subw s198, s197, s63
+    addw s199, s198, s71
+    addw s200, s66, s62
+    mulw s201, s67, s69
     subw s202, s200, s201
-    addw s203, s80, s74
-    mulw s204, s68, s69
+    addw s203, s65, s77
+    mulw s204, s72, s59
     subw s205, s203, s204
-    mulw s206, s71, s69
-    addw s207, s58, s172
-    mulw s208, s136, s76
+    mulw s206, s74, s59
+    addw s207, s75, s172
+    mulw s208, s136, s70
     addw s209, s207, s208
-    subw s210, s209, s81
-    addw s211, s210, s83
-    mulw s212, s136, s76
+    subw s210, s209, s63
+    addw s211, s210, s71
+    mulw s212, s136, s70
     addw s213, s211, s212
-    subw s214, s213, s81
-    addw s215, s214, s83
-    subw s216, s215, s68
-    mulw s217, s69, s69
+    subw s214, s213, s63
+    addw s215, s214, s71
+    subw s216, s215, s72
+    mulw s217, s59, s59
     addw s218, s216, s217
     addw s219, s218, s113
     mulw s220, s119, s126
-    addw s221, s76, s220
+    addw s221, s70, s220
     subw s222, s221, s130
-    addw s223, s81, s136
+    addw s223, s63, s136
     mulw s224, s140, s147
     subw s225, s223, s224
-    mulw s226, s83, s172
+    mulw s226, s71, s172
     subw s227, s226, s190
     addw s228, s227, s193
     mulw s229, s196, s199
-    addw s230, s79, s229
+    addw s230, s62, s229
     subw s231, s230, s202
-    addw s232, s75, s205
+    addw s232, s67, s205
     mulw s233, s206, s219
     subw s234, s232, s233
-    mulw s235, s61, s222
+    mulw s235, s69, s222
     subw s236, s235, s225
     addw s237, s236, s228
     mulw s238, s231, s234
-    addw s239, s74, s238
+    addw s239, s77, s238
     subw s240, s239, s237
-    addw s241, s68, s240
-    mulw s242, s68, s69
+    addw s241, s72, s240
+    mulw s242, s72, s59
     subw s243, s241, s242
-    mulw s244, s69, s69
+    mulw s244, s59, s59
     mulw s245, s244, s113
     li s247, 1
     addw s246, s113, s247
@@ -277,34 +277,34 @@ fn overflow_test() {
     addw s270, s269, s243
     addw s271, s270, s245
     addw s272, s271, s245
-    mv s32, s126
-    mv s33, s202
-    mv s34, s240
-    mv s35, s272
-    mv s36, s246
-    mv s37, s231
+    mv s32, s119
+    mv s33, s246
+    mv s34, s190
+    mv s35, s225
+    mv s36, s231
+    mv s37, s206
     mv s38, s234
-    mv s39, s147
-    mv s40, s219
-    mv s41, s199
-    mv s42, s228
-    mv s43, s190
-    mv s44, s222
-    mv s45, s237
-    mv s46, s130
-    mv s47, s119
-    mv s48, s140
-    mv s49, s136
-    mv s50, s172
-    mv s51, s193
-    mv s52, s196
-    mv s53, s205
-    mv s54, s225
-    mv s55, s206
-    mv s56, s243
-    mv s57, s245
+    mv s39, s219
+    mv s40, s240
+    mv s41, s272
+    mv s42, s243
+    mv s43, s228
+    mv s44, s237
+    mv s45, s172
+    mv s46, s196
+    mv s47, s205
+    mv s48, s222
+    mv s49, s126
+    mv s50, s130
+    mv s51, s202
+    mv s52, s199
+    mv s53, s245
+    mv s54, s147
+    mv s55, s136
+    mv s56, s193
+    mv s57, s140
     j .L1
 .L3:
-    call putint (s85)
-    ret s85
+    call putint (s84)
+    ret s84
 }

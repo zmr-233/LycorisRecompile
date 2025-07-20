@@ -183,8 +183,9 @@ impl<'a> SpillCostAnalyzer<'a> {
         for (block_ref, block) in &self.func.blocks {
             if let Some(basic_block) = block.as_basic() {
                 let depth = self.block_loop_depth.get(block_ref).copied().unwrap_or(0);
+
                 let base_weight = if depth > 0 {
-                    LOOP_NEST_WEIGHT.pow(depth)
+                    LOOP_NEST_WEIGHT.checked_pow(depth).unwrap_or(u32::MAX)
                 } else {
                     1
                 };
@@ -197,7 +198,9 @@ impl<'a> SpillCostAnalyzer<'a> {
                     let inst = &self.func.instructions[*inst_ref];
                     for used_val in inst.get_uses() {
                         if let Value::InstValue(def_inst) = *used_val {
-                            *costs.entry(def_inst).unwrap().or_insert(0) += base_weight;
+                            // --- 关键修复 1: 使用 saturating_add 进行累加 ---
+                            let cost = costs.entry(def_inst).unwrap().or_insert(0);
+                            *cost = cost.saturating_add(base_weight);
                         }
                     }
 
@@ -211,7 +214,9 @@ impl<'a> SpillCostAnalyzer<'a> {
                             }
                         }
                         for live_inst in live_at_call {
-                            *costs.entry(live_inst).unwrap().or_insert(0) += CALL_LIVE_BONUS;
+                            // --- 关键修复 2: 对 CALL_LIVE_BONUS 也使用 saturating_add ---
+                            let cost = costs.entry(live_inst).unwrap().or_insert(0);
+                            *cost = cost.saturating_add(CALL_LIVE_BONUS);
                         }
                     }
                 }
@@ -278,4 +283,3 @@ impl GetUses for ssa::Control {
         }
     }
 }
-

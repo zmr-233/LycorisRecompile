@@ -7,6 +7,7 @@
 //! 以及能够直接映射到真实硬件能力的指令集。
 
 use crate::prelude::*;
+use crate::register_alloc::liveness::LiveReg;
 use crate::ssa::ir as ssa;
 use std::collections::HashMap;
 use std::fmt;
@@ -47,7 +48,19 @@ pub enum CallDest {
     None,
 }
 
-/// 虚拟 RISC-V IR 中的单条指令。
+/// 新增：一个通用的操作数枚举，用于 set_operands。
+/// 这使得我们可以用一个统一的接口来修改不同指令的各种操作数。
+#[derive(Debug, Clone)]
+pub enum Operand {
+    Int(Slot),
+    Float(FSlot),
+    Imm(i32),
+    UImm(u32), // 新增：用于表示无符号立即数（如移位量）
+    Args(Vec<Slot>),
+    FArgs(Vec<FSlot>),
+}
+
+/// 虚拟 RISC-V 指令。
 #[derive(Debug, Clone)]
 pub enum VirtRvInst {
     // --- 64位整数算术 (R-Type) ---
@@ -200,9 +213,18 @@ pub struct SpillCosts {
     pub float_costs: HashMap<FSlot, u32>,
 }
 
-//==============================================================================
-// 新增：函数布局信息
-//==============================================================================
+// 新增：为 SpillCosts 实现方法
+impl SpillCosts {
+    /// 获取一个虚拟寄存器的溢出成本。
+    /// 如果未找到，返回一个较高的默认值。
+    pub fn get_cost(&self, reg: LiveReg) -> u32 {
+        const DEFAULT_COST: u32 = 1000;
+        match reg {
+            LiveReg::Int(s) => self.int_costs.get(&s).copied().unwrap_or(DEFAULT_COST),
+            LiveReg::Float(f) => self.float_costs.get(&f).copied().unwrap_or(DEFAULT_COST),
+        }
+    }
+}
 
 /// 存储一个函数最终的内存布局信息。
 #[derive(Debug, Clone, Default)]

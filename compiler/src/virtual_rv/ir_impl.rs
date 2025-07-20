@@ -2,6 +2,235 @@ use super::ir::*; // 导入 ir.rs 中定义的所有公共类型
 use crate::register_alloc::target_info::PhysicalReg; // 导入物理寄存器定义
 use std::fmt; // 导入格式化相关的特质和类型
 
+// --- 新增：为 Operand 实现 From Trait，简化 Rewriter 中的代码 ---
+
+impl From<Slot> for Operand {
+    fn from(s: Slot) -> Self {
+        Operand::Int(s)
+    }
+}
+
+impl From<FSlot> for Operand {
+    fn from(s: FSlot) -> Self {
+        Operand::Float(s)
+    }
+}
+
+impl From<i32> for Operand {
+    fn from(i: i32) -> Self {
+        Operand::Imm(i)
+    }
+}
+
+// 新增：为 u32 实现 From trait
+impl From<u32> for Operand {
+    fn from(i: u32) -> Self {
+        Operand::UImm(i)
+    }
+}
+
+impl From<Vec<Slot>> for Operand {
+    fn from(v: Vec<Slot>) -> Self {
+        Operand::Args(v)
+    }
+}
+
+impl From<Vec<FSlot>> for Operand {
+    fn from(v: Vec<FSlot>) -> Self {
+        Operand::FArgs(v)
+    }
+}
+
+// --- 新增：为 VirtRvInst 实现 set_operands 方法 ---
+
+impl VirtRvInst {
+    /// 根据一个通用的操作数列表来更新指令。
+    /// Rewriter 将使用此方法来设置物化后的物理寄存器。
+    pub fn set_operands(&mut self, ops: &[Operand]) {
+        macro_rules! expect_int {
+            ($op:expr) => {
+                if let Operand::Int(s) = $op {
+                    s
+                } else {
+                    panic!("Expected Int operand")
+                }
+            };
+        }
+        macro_rules! expect_float {
+            ($op:expr) => {
+                if let Operand::Float(s) = $op {
+                    s
+                } else {
+                    panic!("Expected Float operand")
+                }
+            };
+        }
+        macro_rules! expect_imm {
+            ($op:expr) => {
+                if let Operand::Imm(i) = $op {
+                    i
+                } else {
+                    panic!("Expected Imm operand")
+                }
+            };
+        }
+        // 新增：用于提取 u32 立即数的宏
+        macro_rules! expect_uimm {
+            ($op:expr) => {
+                if let Operand::UImm(i) = $op {
+                    i
+                } else {
+                    panic!("Expected UImm operand")
+                }
+            };
+        }
+        // --- 关键修复：修改宏以返回引用，避免所有权问题 ---
+        macro_rules! expect_args {
+            ($op:expr) => {
+                // 返回一个引用 &Vec<Slot> 而不是尝试移出 Vec<Slot>
+                if let Operand::Args(v) = $op {
+                    v
+                } else {
+                    panic!("Expected Args operand")
+                }
+            };
+        }
+        macro_rules! expect_fargs {
+            ($op:expr) => {
+                // 返回一个引用 &Vec<FSlot>
+                if let Operand::FArgs(v) = $op {
+                    v
+                } else {
+                    panic!("Expected FArgs operand")
+                }
+            };
+        }
+
+        use VirtRvInst::*;
+        match self {
+            Add(d, s1, s2)
+            | Sub(d, s1, s2)
+            | Mul(d, s1, s2)
+            | Div(d, s1, s2)
+            | Rem(d, s1, s2)
+            | Divu(d, s1, s2)
+            | Remu(d, s1, s2)
+            | Addw(d, s1, s2)
+            | Subw(d, s1, s2)
+            | Mulw(d, s1, s2)
+            | Divw(d, s1, s2)
+            | Remw(d, s1, s2)
+            | And(d, s1, s2)
+            | Or(d, s1, s2)
+            | Xor(d, s1, s2)
+            | Sll(d, s1, s2)
+            | Srl(d, s1, s2)
+            | Sra(d, s1, s2)
+            | Sllw(d, s1, s2)
+            | Srlw(d, s1, s2)
+            | Sraw(d, s1, s2)
+            | Slt(d, s1, s2)
+            | Sltu(d, s1, s2) => {
+                *d = expect_int!(ops[0]);
+                *s1 = expect_int!(ops[1]);
+                *s2 = expect_int!(ops[2]);
+            }
+            // --- 关键修复：分离 match 分支 ---
+            // 分支 1: 处理带 i32 立即数的指令
+            Addi(d, s, imm)
+            | Addiw(d, s, imm)
+            | Xori(d, s, imm)
+            | Slti(d, s, imm)
+            | Sltiu(d, s, imm) => {
+                *d = expect_int!(ops[0]);
+                *s = expect_int!(ops[1]);
+                *imm = expect_imm!(ops[2]);
+            }
+            // 分支 2: 处理带 u32 立即数（移位量）的指令
+            Slli(d, s, imm)
+            | Srli(d, s, imm)
+            | Srai(d, s, imm)
+            | Slliw(d, s, imm)
+            | Srliw(d, s, imm)
+            | Sraiw(d, s, imm) => {
+                *d = expect_int!(ops[0]);
+                *s = expect_int!(ops[1]);
+                *imm = expect_uimm!(ops[2]);
+            }
+            Seqz(d, s) | Snez(d, s) | SextW(d, s) | Neg(d, s) | Mv(d, s) => {
+                *d = expect_int!(ops[0]);
+                *s = expect_int!(ops[1]);
+            }
+            Lw(d, base, _) | Ld(d, base, _) => {
+                *d = expect_int!(ops[0]);
+                *base = expect_int!(ops[1]);
+            }
+            Sw(src, base, _) | Sd(src, base, _) => {
+                *src = expect_int!(ops[0]);
+                *base = expect_int!(ops[1]);
+            }
+            Fld(d, base, _) => {
+                *d = expect_float!(ops[0]);
+                *base = expect_int!(ops[1]);
+            }
+            Fsd(src, base, _) => {
+                *src = expect_float!(ops[0]);
+                *base = expect_int!(ops[1]);
+            }
+            FaddD(d, s1, s2) | FsubD(d, s1, s2) | FmulD(d, s1, s2) | FdivD(d, s1, s2) => {
+                *d = expect_float!(ops[0]);
+                *s1 = expect_float!(ops[1]);
+                *s2 = expect_float!(ops[2]);
+            }
+            FeqD(d, s1, s2) | FltD(d, s1, s2) | FleD(d, s1, s2) => {
+                *d = expect_int!(ops[0]);
+                *s1 = expect_float!(ops[1]);
+                *s2 = expect_float!(ops[2]);
+            }
+            FcvtDS(d, s) | FnegD(d, s) | FmvD(d, s) => {
+                *d = expect_float!(ops[0]);
+                *s = expect_float!(ops[1]);
+            }
+            FcvtDW(d, s) => {
+                *d = expect_float!(ops[0]);
+                *s = expect_int!(ops[1]);
+            }
+            FcvtWD(d, s) => {
+                *d = expect_int!(ops[0]);
+                *s = expect_float!(ops[1]);
+            }
+            FmvXW(d, s) => {
+                *d = expect_float!(ops[0]);
+                *s = expect_int!(ops[1]);
+            }
+            FmvWX(d, s) => {
+                *d = expect_int!(ops[0]);
+                *s = expect_float!(ops[1]);
+            }
+            Li(d, _) | La(d, _) | Lga(d, _) | StackAlloc { dest: d, .. } => {
+                *d = expect_int!(ops[0]);
+            }
+            Call { args, fargs, .. } => {
+                // --- 关键修复：在调用点克隆 ---
+                // expect_args! 现在返回 &Vec<Slot>，我们在这里克隆它。
+                *args = expect_args!(&ops[0]).clone();
+                *fargs = expect_fargs!(&ops[1]).clone();
+            }
+            CallIndirect {
+                func_ptr,
+                args,
+                fargs,
+                ..
+            } => {
+                *func_ptr = expect_int!(ops[0]);
+                // --- 关键修复：在调用点克隆 ---
+                *args = expect_args!(&ops[1]).clone();
+                *fargs = expect_fargs!(&ops[2]).clone();
+            }
+        }
+    }
+}
+
 //==============================================================================
 // 用于调试的 Display 实现
 //==============================================================================

@@ -28,6 +28,20 @@ pub enum LiveReg {
     Float(vr::FSlot),
 }
 
+// --- 新增 From 实现，解决 linear_scan.rs 中的 trait bound 错误 ---
+// 这允许 Slot 和 FSlot 能够被无缝转换为 LiveReg，满足泛型约束。
+impl From<vr::Slot> for LiveReg {
+    fn from(slot: vr::Slot) -> Self {
+        LiveReg::Int(slot)
+    }
+}
+
+impl From<vr::FSlot> for LiveReg {
+    fn from(fslot: vr::FSlot) -> Self {
+        LiveReg::Float(fslot)
+    }
+}
+
 /// 一个活跃虚拟寄存器的集合。
 pub type LiveSet = HashSet<LiveReg>;
 
@@ -136,20 +150,19 @@ impl<'a> LivenessAnalyzer<'a> {
     }
 
     /// 步骤 3: 求解数据流方程。
-        fn solve_dataflow(&mut self) {
+    fn solve_dataflow(&mut self) {
         // 关键修复：获取控制流图的逆后序（RPO）
         // 这是进行反向数据流分析时最高效的迭代顺序。
-        let rpo: Vec<_> = super::live_interval::get_rpo(self.func).into_iter().rev().collect();
-
+        let rpo = super::live_interval::get_rpo(self.func);
 
         let mut changed = true;
         while changed {
             changed = false;
-            
-            // 关键修复：按逆后序的反向（即后序）遍历块。
+
+            // 关键修复：按逆后序遍历块。
             // 这确保了活跃性信息能以最快的速度在CFG中反向传播，
             // 特别是能正确处理循环，确保循环变量的活跃性被正确计算。
-            for &label in &rpo {
+            for &label in rpo.iter().rev() {
                 // --- 计算 live_out ---
                 // live_out[B] = UNION(live_in[S]) for all successors S of B
                 let mut new_live_out = LiveSet::new();

@@ -73,3 +73,46 @@ impl CompilerPass for AsmEmitterPass {
         Ok(())
     }
 }
+
+// This code would be in your main compiler driver, e.g., src/main.rs
+
+use std::fs::File;
+use std::io::{BufWriter, Write};
+
+// ... other imports ...
+// Assume `pipeline` is your Vec<Box<dyn CompilerPass>>
+
+fn compile_and_write_output(
+    mut pipeline: Vec<Box<dyn CompilerPass>>,
+    mut ctx: CompilerContext,
+    output_path: &str,
+) -> CEResult<()> {
+    // --- 1. 运行所有编译遍 ---
+    for pass in &mut pipeline {
+        pass.run(&mut ctx)?;
+    }
+
+    // --- 2. 准备输出文件 ---
+    // 使用 BufWriter 进一步提高大文件写入性能
+    let output_file =
+        File::create(output_path).map_err(|e| CompilerError::io_error("无法创建输出文件", e))?;
+    let mut writer = BufWriter::new(output_file);
+
+    // --- 3. 调用最后一个 Pass 的 write_output ---
+    if let Some(last_pass) = pipeline.last() {
+        last_pass.write_output(&ctx, &mut writer)?;
+    }
+
+    // --- 4. 关键修复：确保缓冲区被刷新 ---
+    // 在函数结束前，显式调用 flush 是一个好习惯，尽管 drop 也会做这件事。
+    // 这可以确保任何 I/O 错误都能在这里被捕获，而不是在隐式的 drop 中被忽略。
+    writer
+        .flush()
+        .map_err(|e| CompilerError::io_error("刷新输出文件时失败", e))?;
+
+    // 当 `compile_and_write_output` 函数返回时，`writer` 和 `output_file`
+    // 会离开作用域。它们的 Drop 实现会被调用，确保文件被正确关闭。
+    // 程序在此之后再退出，就万无一失了。
+
+    Ok(())
+}

@@ -1240,11 +1240,14 @@ impl<'a> FunctionBuilder<'a> {
         if lhs_ty != rhs_ty {
             let is_lhs_float = self.ssa_ctx.types[lhs_ty].is_float();
             let is_rhs_float = self.ssa_ctx.types[rhs_ty].is_float();
+            // --- 关键修复 1: 将 Bool 视为可提升的整数类型 ---
+            let is_lhs_int_like = self.ssa_ctx.types[lhs_ty].is_integer() || lhs_ty == self.ssa_ctx.bool_ty;
+            let is_rhs_int_like = self.ssa_ctx.types[rhs_ty].is_integer() || rhs_ty == self.ssa_ctx.bool_ty;
 
-            if is_lhs_float && self.ssa_ctx.types[rhs_ty].is_integer() {
+            if is_lhs_float && is_rhs_int_like {
                 rhs_val = self.append_type_cast(rhs_val, rhs_ty, lhs_ty)?;
                 rhs_ty = lhs_ty;
-            } else if self.ssa_ctx.types[lhs_ty].is_integer() && is_rhs_float {
+            } else if is_lhs_int_like && is_rhs_float {
                 lhs_val = self.append_type_cast(lhs_val, lhs_ty, rhs_ty)?;
                 lhs_ty = rhs_ty;
             }
@@ -1380,11 +1383,12 @@ impl<'a> FunctionBuilder<'a> {
         from_ty: TypeRef,
         to_ty: TypeRef,
     ) -> CEResult<ssa::Value> {
-        let from_is_int = self.ssa_ctx.types[from_ty].is_integer();
+        // --- 关键修复 2: 确保 Bool -> Float 的转换也能生成 I2D ---
+        let from_is_int_like = self.ssa_ctx.types[from_ty].is_integer() || from_ty == self.ssa_ctx.bool_ty;
         let to_is_int = self.ssa_ctx.types[to_ty].is_integer();
         let from_is_float = self.ssa_ctx.types[from_ty].is_float();
         let to_is_float = self.ssa_ctx.types[to_ty].is_float();
-        let op = if from_is_int && to_is_float {
+        let op = if from_is_int_like && to_is_float {
             ssa::Op::I2D
         } else if from_is_float && to_is_int {
             ssa::Op::D2I(ssa::RoundMode::RoundTowardZero)

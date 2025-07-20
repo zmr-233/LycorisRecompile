@@ -232,7 +232,7 @@ impl<'a> Mem2RegRunner<'a> {
                                 .entry(f)
                                 .or_default()
                                 .insert(alloc_ref, param_index);
-                            
+
                             initial_phi_blocks.insert(f);
 
                             if !processed.contains(&f) {
@@ -271,10 +271,19 @@ impl<'a> Mem2RegRunner<'a> {
             for succ_ref in successors {
                 for (&alloc_ref, _) in &phis_in_block {
                     // 如果后继块还没有为这个变量设置 Phi，就给它添加一个
-                    if !self.block_params.get(&succ_ref).map_or(false, |p| p.contains_key(&alloc_ref)) {
+                    if !self
+                        .block_params
+                        .get(&succ_ref)
+                        .map_or(false, |p| p.contains_key(&alloc_ref))
+                    {
                         let alloc_ty = self.promotable_allocs[&alloc_ref];
                         let func = self.func_mut();
-                        let block = func.blocks.get_mut(succ_ref).unwrap().as_basic_mut().unwrap();
+                        let block = func
+                            .blocks
+                            .get_mut(succ_ref)
+                            .unwrap()
+                            .as_basic_mut()
+                            .unwrap();
                         let param_index = block.params.len();
                         block.params.push(alloc_ty);
 
@@ -282,7 +291,7 @@ impl<'a> Mem2RegRunner<'a> {
                             .entry(succ_ref)
                             .or_default()
                             .insert(alloc_ref, param_index);
-                        
+
                         // 将这个后继块也加入工作列表，以继续传播
                         propagation_worklist.push_back(succ_ref);
                     }
@@ -554,20 +563,27 @@ fn fill_args(
     args: &mut Values,
     num_total_params: usize,
 ) {
-    // 创建一个正确大小的、使用占位符初始化的向量。
-    // Value::Unit 是一个方便的占位符。
-    let mut ordered_args: Vec<Value> = vec![Value::Unit; num_total_params];
+    // 修复：不完全重写参数列表，而是保留现有参数并追加新参数。
+    // 这可以防止破坏由其他 Pass（如用于短路求值的 IR 构建器）创建的参数。
 
+    // 1. 复制现有参数。
+    let mut new_args = args.0.clone();
+
+    // 2. 将列表大小调整为新的总参数数量，用 Unit 作为临时占位符。
+    //    由于 mem2reg 添加的参数索引总是在现有参数之后，所以这能保留旧参数。
+    new_args.resize(num_total_params, Value::Unit);
+
+    // 3. 在正确的位置填入 mem2reg 管理的变量值。
     for (&alloc_ref, &param_idx) in target_params {
-        // 断言确保索引不会越界，这比 resize 安全得多。
-        assert!(param_idx < ordered_args.len(), "参数索引越界！");
+        // 断言确保索引不会越界。
+        assert!(param_idx < new_args.len(), "参数索引越界！");
 
         let val = renaming_stack[&alloc_ref].last().unwrap().clone();
-        ordered_args[param_idx] = val;
+        new_args[param_idx] = val;
     }
 
-    // 填充最终的 `Values` 结构体。
-    args.0 = ordered_args;
+    // 4. 用构建好的、包含新旧所有参数的列表替换旧列表。
+    args.0 = new_args;
 }
 
 /// 在指令内部替换对某个旧值的所有使用。
@@ -658,6 +674,3 @@ fn replace_uses_in_control(term: &mut Control, old_val: &Value, new_val: &Value)
         Control::Unreachable => {}
     }
 }
-
-
-

@@ -2,10 +2,16 @@ use clap::Parser as _;
 use ferris_says::say;
 use lycoris::{Settings, args::CompilerArgs, prelude::*, utils::log::init_logger};
 use std::io::{BufWriter, stdout};
-
+use std::thread;
+use std::time::Duration;
 fn main() {
     // init_logger(); // 不要在这里初始化
-
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(60));
+        eprintln!("错误：编译时间超过60秒，已超时。");
+        std::process::exit(1);
+    });
+    
     let text = vec![
         " 君が持ってきた漫画\n",
         "くれた知らない名前のお花\n",

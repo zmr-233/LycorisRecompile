@@ -81,36 +81,12 @@ impl<'a> Lowerer<'a> {
 
             match &global.init_data {
                 Some(ssa::Value::Aggregate(vals)) => {
-                    if vals.is_empty() {
-                        let size = self.ssa_ctx.unwrap().get_type_size(global.ty);
-                        self.asm_prog.add_directive(AsmDirective::Space(size));
-                    } else {
-                        for val in vals {
-                            match val {
-                                ssa::Value::Int32(i) => {
-                                    self.asm_prog.add_directive(AsmDirective::Word(*i));
-                                }
-                                ssa::Value::Float32(f) => {
-                                    // 修复：将浮点数作为64位双精度存储
-                                    let f64_val = *f as f64;
-                                    self.asm_prog.add_directive(AsmDirective::DWord(
-                                        f64_val.to_bits() as i64,
-                                    ));
-                                }
-                                _ => {
-                                    return Err(CompilerError::lower_error(format!(
-                                        "不支持的聚合体初始化值: {:?}",
-                                        val
-                                    )));
-                                }
-                            }
-                        }
-                    }
+                    // 修改：调用新的递归辅助函数来处理可能嵌套的聚合体。
+                    self.lower_aggregate_init(vals, global.ty)?;
                 }
                 Some(ssa::Value::Int32(i)) => {
                     self.asm_prog.add_directive(AsmDirective::Word(*i));
                 }
-                // 修复：新增对单个浮点全局变量的处理
                 Some(ssa::Value::Float32(f)) => {
                     let f64_val = *f as f64;
                     self.asm_prog
@@ -128,6 +104,67 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// 新增：递归地降低聚合体（数组/结构体）的初始化列表。
+    /// 此函数会扁平化嵌套的初始化列表，并为未显式初始化的部分添加零填充。
+    fn lower_aggregate_init(&mut self, vals: &[ssa::Value], global_ty: TypeRef) -> CEResult<()> {
+        let ssa_ctx = self.ssa_ctx.unwrap();
+        let total_size = ssa_ctx.get_type_size(global_ty);
+        let mut bytes_written = 0;
+
+        // 定义一个内部的递归辅助函数来处理嵌套。
+        fn emit_values(
+            lowerer: &mut Lowerer,
+            values: &[ssa::Value],
+            bytes_written: &mut u32,
+        ) -> CEResult<()> {
+            for val in values {
+                match val {
+                    // 如果遇到嵌套的聚合体，则递归处理。
+                    ssa::Value::Aggregate(inner_vals) => {
+                        emit_values(lowerer, inner_vals, bytes_written)?;
+                    }
+                    // 处理32位整数。
+                    ssa::Value::Int32(i) => {
+                        lowerer.asm_prog.add_directive(AsmDirective::Word(*i));
+                        *bytes_written += 4; // i32大小为4字节。
+                    }
+                    // 处理32位浮点数，保持其作为64位双精度存储的逻辑。
+                    ssa::Value::Float32(f) => {
+                        let f64_val = *f as f64;
+                        lowerer
+                            .asm_prog
+                            .add_directive(AsmDirective::DWord(f64_val.to_bits() as i64));
+                        *bytes_written += 8; // f64大小为8字节。
+                    }
+                    // 其他类型的值在聚合体初始化中不被支持。
+                    _ => {
+                        return Err(CompilerError::lower_error(format!(
+                            "不支持的聚合体初始化值: {:?}",
+                            val
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        // 开始递归发射值。
+        emit_values(self, vals, &mut bytes_written)?;
+
+        // C语言标准规定，如果初始化列表比聚合体短，
+        // 剩余的元素会被隐式地零初始化。
+        // 我们通过计算已写入的字节数和总大小的差异，
+        // 并使用 .space 指令来填充剩余空间，从而实现这一点。
+        if bytes_written < total_size {
+            let padding = total_size - bytes_written;
+            if padding > 0 {
+                self.asm_prog.add_directive(AsmDirective::Space(padding));
+            }
+        }
+
         Ok(())
     }
 
