@@ -7,8 +7,9 @@
 //! 4. `color`: 实现分支限界图着色算法，找到最优分配方案。
 //! 5. `rewriter`: 根据分配结果重写代码，用物理寄存器替换虚拟寄存器，并插入溢出代码。
 
-pub mod color;
+pub mod greedy;
 pub mod interference;
+pub mod live_interval;
 pub mod liveness;
 pub mod rewriter;
 pub mod target_info;
@@ -33,13 +34,17 @@ impl CompilerPass for RegisterAllocPass {
 
     fn stage(&self) -> CompilerStage {
         // 寄存器分配是生成最终汇编代码前的最后一步 IR 转换。
-        CompilerStage::VirtualASM
+        CompilerStage::VirtualAsmOpt
     }
 
     /// 执行寄存器分配的核心逻辑。
     fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
         let stage = self.stage();
-        compiler_log!(info, stage, "--- Running Register Allocation Pass ---");
+        compiler_log!(
+            info,
+            stage,
+            "--- Running Register Allocation Pass (Greedy) ---"
+        );
 
         let vr_prog = ctx.virtual_rv_prog.as_mut().ok_or_else(|| {
             CompilerError::pipeline_error("在寄存器分配阶段未找到 Virtual RV 程序。")
@@ -53,66 +58,163 @@ impl CompilerPass for RegisterAllocPass {
             }
             regalloc_log!(info, "Allocating registers for function '{}'", func.name);
 
-            // --- 关键修复：参数虚拟化 ---
-            // 在分配开始前，为函数参数生成从物理寄存器到虚拟寄存器的 Mv 指令。
+            // --- 参数虚拟化 (保持不变) ---
             let mut initial_moves = Vec::new();
             let entry_block = func.blocks.get_mut(&func.entry_block).unwrap();
-
-            // 处理整数参数
             for (i, &vreg) in func.args.iter().enumerate() {
                 if let Some(&preg) = target.arg_regs.get(i) {
                     let phys_slot = vr::Slot(preg as u32);
                     initial_moves.push(vr::VirtRvInst::Mv(vreg, phys_slot));
                 }
             }
-            // 处理浮点参数
             for (i, &vreg) in func.fargs.iter().enumerate() {
                 if let Some(&preg) = target.float_arg_regs.get(i) {
-                    // 浮点寄存器需要特殊转换
                     let phys_fslot =
                         vr::FSlot(preg as u32 - (target_info::PhysicalReg::Ft0 as u32));
                     initial_moves.push(vr::VirtRvInst::FmvD(vreg, phys_fslot));
                 }
             }
-            // 将这些 Mv 指令插入到函数入口块的开头
-            initial_moves.append(&mut entry_block.insts);
+            let original_insts = std::mem::take(&mut entry_block.insts);
+            initial_moves.extend(original_insts);
             entry_block.insts = initial_moves;
 
-            // 为每个函数启动一个分配循环。
-            'alloc: loop {
-                // --- 步骤 1: 活跃性分析 ---
-                let liveness = liveness::analyze(func, &target);
+            // 彻底修复：增加一个循环计数器，作为打破无限循环的最终保障。
+            let mut loop_count = 0;
+            const MAX_ALLOC_ITERATIONS: u32 = 500; // 一个合理的上限，防止无限循环
 
-                // --- 步骤 2: 构建干扰图 ---
-                let (interference_graph, _) = interference::build(func, &liveness, &target);
-
-                // --- 步骤 3: 图着色 ---
-                let (allocation, spills) =
-                    color::colorize(&interference_graph, &func.spill_costs, &target);
-
-                // --- 步骤 4: 处理着色结果 ---
-                if spills.is_empty() {
+                    'alloc: loop {
+                loop_count += 1;
+                if loop_count > MAX_ALLOC_ITERATIONS {
                     regalloc_log!(
-                        info,
-                        "Allocation successful for '{}', applying final solution.",
+                        error,
+                        "Register allocator has iterated {} times for function '{}'. Forcing spill of all unhandled registers to break potential infinite loop.",
+                        loop_count,
                         func.name
                     );
+
+                    let liveness = liveness::analyze(func, &target);
+                    let intervals = live_interval::analyze(func, &liveness, &target);
+                    let mut hints = interference::analyze_optimization_hints(func);
+                    let allocator = greedy::GreedyAllocator::new(
+                        &target,
+                        &intervals,
+                        &func.spill_costs,
+                        &mut hints,
+                    );
+                    let (_, unhandled) = allocator.run_with_splitting_support();
+
+                    if !unhandled.is_empty() {
+                        rewriter::rewrite_for_spill(func, &unhandled, &target);
+                        
+                        // 关键修复：重置循环计数器，给分配器一个全新的机会。
+                        loop_count = 0; 
+                        
+                        continue 'alloc;
+                    } else {
+                        // 理论上，如果 unhandled 为空，我们应该已经成功了，
+                        // 但为了安全起见，我们在这里应用最终分配并退出。
+                        let (final_alloc, _) = greedy::GreedyAllocator::new(
+                            &target,
+                            &intervals,
+                            &func.spill_costs,
+                            &mut hints,
+                        ).run_with_splitting_support();
+                        rewriter::apply_allocation(func, &final_alloc);
+                        break 'alloc;
+                    }
+                }
+
+                // --- 步骤 1, 2, 3: 分析、构建区间、Greedy 分配 (保持不变) ---
+                let liveness = liveness::analyze(func, &target);
+                let intervals = live_interval::analyze(func, &liveness, &target);
+                let mut hints = interference::analyze_optimization_hints(func);
+
+                let allocator = greedy::GreedyAllocator::new(
+                    &target,
+                    &intervals,
+                    &func.spill_costs,
+                    &mut hints,
+                );
+                let (allocation, unhandled) = allocator.run_with_splitting_support();
+
+                // --- 步骤 4: 决策：成功、分割还是溢出？ ---
+                if unhandled.is_empty() {
+                    regalloc_log!(info, "Allocation successful for '{}'.", func.name);
                     rewriter::apply_allocation(func, &allocation);
                     break 'alloc;
-                } else {
+                }
+
+                regalloc_log!(
+                    warn,
+                    "Allocation failed for {} intervals. Attempting to split and/or spill.",
+                    unhandled.len()
+                );
+
+                let mut ir_modified_this_cycle = false;
+                let mut regs_to_spill = Vec::new();
+
+                // 阶段 4a: 尝试分割所有未处理的区间
+                for reg in unhandled {
+                    let interval = &intervals[&reg];
+                    let total_length: u32 = interval.ranges.iter().map(|r| r.end - r.start).sum();
+                    const MIN_SPLIT_LENGTH_THRESHOLD: u32 = 30;
+
+                    if total_length < MIN_SPLIT_LENGTH_THRESHOLD {
+                        regalloc_log!(
+                            warn,
+                            "Interval for {:?} is too short (len={}) to split further. Forcing spill.",
+                            reg,
+                            total_length
+                        );
+                        regs_to_spill.push(reg);
+                        continue;
+                    }
+
+                    let success = if interval.ranges.len() > 1 {
+                        rewriter::try_split_global_interval(func, reg, interval, &target)
+                    } else {
+                        rewriter::try_split_local_interval(func, reg, interval, &target)
+                    };
+
+                    if success {
+                        ir_modified_this_cycle = true;
+                    } else {
+                        regs_to_spill.push(reg);
+                    }
+                }
+
+                // 阶段 4b: 溢出所有无法分割或不值得分割的区间
+                if !regs_to_spill.is_empty() {
                     regalloc_log!(
                         warn,
-                        "Spills occurred for '{}'. Rewriting IR and retrying.",
-                        func.name
+                        "Could not split (or chose not to split) {} intervals. Spilling them.",
+                        regs_to_spill.len()
                     );
-                    rewriter::rewrite_for_spill(func, &spills, &target);
+                    rewriter::rewrite_for_spill(func, &regs_to_spill, &target);
+                    ir_modified_this_cycle = true;
+                }
+
+                // 阶段 4c: 决策是否重启循环
+                if ir_modified_this_cycle {
+                    regalloc_log!(
+                        info,
+                        "IR rewritten for splitting/spilling. Restarting allocation cycle."
+                    );
                     continue 'alloc;
+                } else {
+                    panic!(
+                        "Register allocator stuck: unhandled intervals exist but no rewrite occurred."
+                    );
                 }
             }
         }
 
         ctx.cur_stage = stage;
-        compiler_log!(info, stage, "--- Finished Register Allocation Pass ---");
+        compiler_log!(
+            info,
+            stage,
+            "--- Finished Register Allocation Pass (Greedy) ---"
+        );
         Ok(())
     }
 

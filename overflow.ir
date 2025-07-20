@@ -1,0 +1,490 @@
+=== Types ===
+TypeRef(1v1): Unit
+TypeRef(2v1): Bool
+TypeRef(3v1): Int32
+TypeRef(4v1): Float32
+TypeRef(5v1): Function { params: [], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(6v1): Function { params: [], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(7v1): Ptr { pointee: TypeRef(3v1), space: Stack }
+TypeRef(8v1): Function { params: [TypeRef(7v1)], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(9v1): Function { params: [TypeRef(3v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(10v1): Function { params: [TypeRef(3v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(11v1): Function { params: [TypeRef(3v1), TypeRef(7v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(12v1): Function { params: [], ret: TypeRef(4v1), kind: DirectFn }
+TypeRef(13v1): Ptr { pointee: TypeRef(4v1), space: Stack }
+TypeRef(14v1): Function { params: [TypeRef(13v1)], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(15v1): Function { params: [TypeRef(4v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(16v1): Function { params: [TypeRef(3v1), TypeRef(13v1)], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(17v1): Function { params: [], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(18v1): Function { params: [], ret: TypeRef(1v1), kind: DirectFn }
+TypeRef(19v1): Function { params: [], ret: TypeRef(3v1), kind: DirectFn }
+TypeRef(20v1): Function { params: [], ret: TypeRef(3v1), kind: DirectFn }
+
+=== Globals ===
+
+=== Functions ===
+fn getint (FnRef(1v1)) {
+}
+
+fn getch (FnRef(2v1)) {
+}
+
+fn getarray (FnRef(3v1)) {
+}
+
+fn putint (FnRef(4v1)) {
+}
+
+fn putch (FnRef(5v1)) {
+}
+
+fn putarray (FnRef(6v1)) {
+}
+
+fn getfloat (FnRef(7v1)) {
+}
+
+fn getfarray (FnRef(8v1)) {
+}
+
+fn putfloat (FnRef(9v1)) {
+}
+
+fn putfarray (FnRef(10v1)) {
+}
+
+fn starttime (FnRef(11v1)) {
+}
+
+fn stoptime (FnRef(12v1)) {
+}
+
+fn overflow_test (FnRef(13v1)) {
+  BlockRef(1v1):
+    InstRef(1v1): Alloc { ty: TypeRef(7v1), mem: MemRef(1v1), fills: Undef }
+    InstRef(2v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(1v1)), val: Int32(0) }
+    InstRef(3v1): Alloc { ty: TypeRef(7v1), mem: MemRef(2v1), fills: Undef }
+    InstRef(4v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(3v1)), val: Int32(1) }
+    InstRef(5v1): Alloc { ty: TypeRef(7v1), mem: MemRef(3v1), fills: Undef }
+    InstRef(6v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(5v1)), val: Int32(2) }
+    InstRef(7v1): Alloc { ty: TypeRef(7v1), mem: MemRef(4v1), fills: Undef }
+    InstRef(8v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(7v1)), val: Int32(3) }
+    InstRef(9v1): Alloc { ty: TypeRef(7v1), mem: MemRef(5v1), fills: Undef }
+    InstRef(10v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(9v1)), val: Int32(4) }
+    InstRef(11v1): Alloc { ty: TypeRef(7v1), mem: MemRef(6v1), fills: Undef }
+    InstRef(12v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(11v1)), val: Int32(5) }
+    InstRef(13v1): Alloc { ty: TypeRef(7v1), mem: MemRef(7v1), fills: Undef }
+    InstRef(14v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(13v1)), val: Int32(6) }
+    InstRef(15v1): Alloc { ty: TypeRef(7v1), mem: MemRef(8v1), fills: Undef }
+    InstRef(16v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(15v1)), val: Int32(7) }
+    InstRef(17v1): Alloc { ty: TypeRef(7v1), mem: MemRef(9v1), fills: Undef }
+    InstRef(18v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(17v1)), val: Int32(8) }
+    InstRef(19v1): Alloc { ty: TypeRef(7v1), mem: MemRef(10v1), fills: Undef }
+    InstRef(20v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(19v1)), val: Int32(9) }
+    InstRef(21v1): Alloc { ty: TypeRef(7v1), mem: MemRef(11v1), fills: Undef }
+    InstRef(22v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(21v1)), val: Int32(10) }
+    InstRef(23v1): Alloc { ty: TypeRef(7v1), mem: MemRef(12v1), fills: Undef }
+    InstRef(24v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(23v1)), val: Int32(11) }
+    InstRef(25v1): Alloc { ty: TypeRef(7v1), mem: MemRef(13v1), fills: Undef }
+    InstRef(26v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(25v1)), val: Int32(12) }
+    InstRef(27v1): Alloc { ty: TypeRef(7v1), mem: MemRef(14v1), fills: Undef }
+    InstRef(28v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(27v1)), val: Int32(13) }
+    InstRef(29v1): Alloc { ty: TypeRef(7v1), mem: MemRef(15v1), fills: Undef }
+    InstRef(30v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(29v1)), val: Int32(14) }
+    InstRef(31v1): Alloc { ty: TypeRef(7v1), mem: MemRef(16v1), fills: Undef }
+    InstRef(32v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(31v1)), val: Int32(15) }
+    InstRef(33v1): Alloc { ty: TypeRef(7v1), mem: MemRef(17v1), fills: Undef }
+    InstRef(34v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(33v1)), val: Int32(16) }
+    InstRef(35v1): Alloc { ty: TypeRef(7v1), mem: MemRef(18v1), fills: Undef }
+    InstRef(36v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(35v1)), val: Int32(17) }
+    InstRef(37v1): Alloc { ty: TypeRef(7v1), mem: MemRef(19v1), fills: Undef }
+    InstRef(38v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(37v1)), val: Int32(18) }
+    InstRef(39v1): Alloc { ty: TypeRef(7v1), mem: MemRef(20v1), fills: Undef }
+    InstRef(40v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(39v1)), val: Int32(19) }
+    InstRef(41v1): Alloc { ty: TypeRef(7v1), mem: MemRef(21v1), fills: Undef }
+    InstRef(42v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(41v1)), val: Int32(20) }
+    InstRef(43v1): Alloc { ty: TypeRef(7v1), mem: MemRef(22v1), fills: Undef }
+    InstRef(44v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(43v1)), val: Int32(21) }
+    InstRef(45v1): Alloc { ty: TypeRef(7v1), mem: MemRef(23v1), fills: Undef }
+    InstRef(46v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(45v1)), val: Int32(22) }
+    InstRef(47v1): Alloc { ty: TypeRef(7v1), mem: MemRef(24v1), fills: Undef }
+    InstRef(48v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(47v1)), val: Int32(23) }
+    InstRef(49v1): Alloc { ty: TypeRef(7v1), mem: MemRef(25v1), fills: Undef }
+    InstRef(50v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(49v1)), val: Int32(24) }
+    InstRef(51v1): Alloc { ty: TypeRef(7v1), mem: MemRef(26v1), fills: Undef }
+    InstRef(52v1): Alloc { ty: TypeRef(7v1), mem: MemRef(27v1), fills: Undef }
+    InstRef(53v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(52v1)), val: Int32(25) }
+    term: Jump { target: BlockRef(2v1), args: Values([]) }
+  BlockRef(2v1):
+    InstRef(54v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(1v1)) }
+    InstRef(55v1): Op { ty: TypeRef(2v1), op: LtI, vals: Values([InstValue(InstRef(54v1)), Int32(1000)]) }
+    term: Branch { cond: InstValue(InstRef(55v1)), then_block: BlockRef(3v1), then_args: Values([]), else_block: BlockRef(4v1), else_args: Values([]) }
+  BlockRef(3v1):
+    InstRef(56v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(1v1)) }
+    InstRef(57v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(56v1)), Int32(1)]) }
+    InstRef(58v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(1v1)), val: InstValue(InstRef(57v1)) }
+    InstRef(59v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(3v1)) }
+    InstRef(60v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(11v1)) }
+    InstRef(61v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(59v1)), InstValue(InstRef(60v1))]) }
+    InstRef(62v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(13v1)) }
+    InstRef(63v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(61v1)), InstValue(InstRef(62v1))]) }
+    InstRef(64v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(15v1)) }
+    InstRef(65v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(17v1)) }
+    InstRef(66v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(64v1)), InstValue(InstRef(65v1))]) }
+    InstRef(67v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(63v1)), InstValue(InstRef(66v1))]) }
+    InstRef(68v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(52v1)) }
+    InstRef(69v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(67v1)), InstValue(InstRef(68v1))]) }
+    InstRef(70v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(3v1)), val: InstValue(InstRef(69v1)) }
+    InstRef(71v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(5v1)) }
+    InstRef(72v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(19v1)) }
+    InstRef(73v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(21v1)) }
+    InstRef(74v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(72v1)), InstValue(InstRef(73v1))]) }
+    InstRef(75v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(71v1)), InstValue(InstRef(74v1))]) }
+    InstRef(76v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(23v1)) }
+    InstRef(77v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(75v1)), InstValue(InstRef(76v1))]) }
+    InstRef(78v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(25v1)) }
+    InstRef(79v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(52v1)) }
+    InstRef(80v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(78v1)), InstValue(InstRef(79v1))]) }
+    InstRef(81v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(77v1)), InstValue(InstRef(80v1))]) }
+    InstRef(82v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(5v1)), val: InstValue(InstRef(81v1)) }
+    InstRef(83v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(7v1)) }
+    InstRef(84v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(27v1)) }
+    InstRef(85v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(83v1)), InstValue(InstRef(84v1))]) }
+    InstRef(86v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(29v1)) }
+    InstRef(87v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(31v1)) }
+    InstRef(88v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(86v1)), InstValue(InstRef(87v1))]) }
+    InstRef(89v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(85v1)), InstValue(InstRef(88v1))]) }
+    InstRef(90v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(52v1)) }
+    InstRef(91v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(89v1)), InstValue(InstRef(90v1))]) }
+    InstRef(92v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(7v1)), val: InstValue(InstRef(91v1)) }
+    InstRef(93v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(94v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(95v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(93v1)), InstValue(InstRef(94v1))]) }
+    InstRef(96v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(97v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(95v1)), InstValue(InstRef(96v1))]) }
+    InstRef(98v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(99v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(52v1)) }
+    InstRef(100v1): Op { ty: TypeRef(3v1), op: DivI, vals: Values([InstValue(InstRef(98v1)), InstValue(InstRef(99v1))]) }
+    InstRef(101v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(97v1)), InstValue(InstRef(100v1))]) }
+    InstRef(102v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(9v1)), val: InstValue(InstRef(101v1)) }
+    InstRef(103v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(11v1)) }
+    InstRef(104v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(39v1)) }
+    InstRef(105v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(103v1)), InstValue(InstRef(104v1))]) }
+    InstRef(106v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(41v1)) }
+    InstRef(107v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(105v1)), InstValue(InstRef(106v1))]) }
+    InstRef(108v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(43v1)) }
+    InstRef(109v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(45v1)) }
+    InstRef(110v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(108v1)), InstValue(InstRef(109v1))]) }
+    InstRef(111v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(107v1)), InstValue(InstRef(110v1))]) }
+    InstRef(112v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(11v1)), val: InstValue(InstRef(111v1)) }
+    InstRef(113v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(13v1)) }
+    InstRef(114v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(47v1)) }
+    InstRef(115v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(113v1)), InstValue(InstRef(114v1))]) }
+    InstRef(116v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(117v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(118v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(116v1)), InstValue(InstRef(117v1))]) }
+    InstRef(119v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(115v1)), InstValue(InstRef(118v1))]) }
+    InstRef(120v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(52v1)) }
+    InstRef(121v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([Int32(2), InstValue(InstRef(120v1))]) }
+    InstRef(122v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(119v1)), InstValue(InstRef(121v1))]) }
+    InstRef(123v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(13v1)), val: InstValue(InstRef(122v1)) }
+    InstRef(124v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(15v1)) }
+    InstRef(125v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(126v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(127v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(125v1)), InstValue(InstRef(126v1))]) }
+    InstRef(128v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(124v1)), InstValue(InstRef(127v1))]) }
+    InstRef(129v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(130v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(128v1)), InstValue(InstRef(129v1))]) }
+    InstRef(131v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(132v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(130v1)), InstValue(InstRef(131v1))]) }
+    InstRef(133v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(134v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(135v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(133v1)), InstValue(InstRef(134v1))]) }
+    InstRef(136v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(132v1)), InstValue(InstRef(135v1))]) }
+    InstRef(137v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(138v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(136v1)), InstValue(InstRef(137v1))]) }
+    InstRef(139v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(140v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(138v1)), InstValue(InstRef(139v1))]) }
+    InstRef(141v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(47v1)) }
+    InstRef(142v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(140v1)), InstValue(InstRef(141v1))]) }
+    InstRef(143v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(144v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(145v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(143v1)), InstValue(InstRef(144v1))]) }
+    InstRef(146v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(142v1)), InstValue(InstRef(145v1))]) }
+    InstRef(147v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(52v1)) }
+    InstRef(148v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(146v1)), InstValue(InstRef(147v1))]) }
+    InstRef(149v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(15v1)), val: InstValue(InstRef(148v1)) }
+    InstRef(150v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(15v1)) }
+    InstRef(151v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(152v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(153v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(151v1)), InstValue(InstRef(152v1))]) }
+    InstRef(154v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(150v1)), InstValue(InstRef(153v1))]) }
+    InstRef(155v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(156v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(154v1)), InstValue(InstRef(155v1))]) }
+    InstRef(157v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(158v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(156v1)), InstValue(InstRef(157v1))]) }
+    InstRef(159v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(160v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(161v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(159v1)), InstValue(InstRef(160v1))]) }
+    InstRef(162v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(158v1)), InstValue(InstRef(161v1))]) }
+    InstRef(163v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(164v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(162v1)), InstValue(InstRef(163v1))]) }
+    InstRef(165v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(166v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(164v1)), InstValue(InstRef(165v1))]) }
+    InstRef(167v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(47v1)) }
+    InstRef(168v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(166v1)), InstValue(InstRef(167v1))]) }
+    InstRef(169v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(170v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(171v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(169v1)), InstValue(InstRef(170v1))]) }
+    InstRef(172v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(168v1)), InstValue(InstRef(171v1))]) }
+    InstRef(173v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(52v1)) }
+    InstRef(174v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(172v1)), InstValue(InstRef(173v1))]) }
+    InstRef(175v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(15v1)), val: InstValue(InstRef(174v1)) }
+    InstRef(176v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(17v1)) }
+    InstRef(177v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(1v1)) }
+    InstRef(178v1): Op { ty: TypeRef(3v1), op: Neg, vals: Values([InstValue(InstRef(177v1))]) }
+    InstRef(179v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(176v1)), InstValue(InstRef(178v1))]) }
+    InstRef(180v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(3v1)) }
+    InstRef(181v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(179v1)), InstValue(InstRef(180v1))]) }
+    InstRef(182v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(5v1)) }
+    InstRef(183v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(181v1)), InstValue(InstRef(182v1))]) }
+    InstRef(184v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(7v1)) }
+    InstRef(185v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(183v1)), InstValue(InstRef(184v1))]) }
+    InstRef(186v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(187v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(11v1)) }
+    InstRef(188v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(186v1)), InstValue(InstRef(187v1))]) }
+    InstRef(189v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(185v1)), InstValue(InstRef(188v1))]) }
+    InstRef(190v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(13v1)) }
+    InstRef(191v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(189v1)), InstValue(InstRef(190v1))]) }
+    InstRef(192v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(15v1)) }
+    InstRef(193v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(191v1)), InstValue(InstRef(192v1))]) }
+    InstRef(194v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(17v1)) }
+    InstRef(195v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(193v1)), InstValue(InstRef(194v1))]) }
+    InstRef(196v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(19v1)) }
+    InstRef(197v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(195v1)), InstValue(InstRef(196v1))]) }
+    InstRef(198v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(21v1)) }
+    InstRef(199v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(23v1)) }
+    InstRef(200v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(198v1)), InstValue(InstRef(199v1))]) }
+    InstRef(201v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(197v1)), InstValue(InstRef(200v1))]) }
+    InstRef(202v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(25v1)) }
+    InstRef(203v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(201v1)), InstValue(InstRef(202v1))]) }
+    InstRef(204v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(27v1)) }
+    InstRef(205v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(203v1)), InstValue(InstRef(204v1))]) }
+    InstRef(206v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(29v1)) }
+    InstRef(207v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(31v1)) }
+    InstRef(208v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(206v1)), InstValue(InstRef(207v1))]) }
+    InstRef(209v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(205v1)), InstValue(InstRef(208v1))]) }
+    InstRef(210v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(17v1)), val: InstValue(InstRef(209v1)) }
+    InstRef(211v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(19v1)) }
+    InstRef(212v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(21v1)) }
+    InstRef(213v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(23v1)) }
+    InstRef(214v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(212v1)), InstValue(InstRef(213v1))]) }
+    InstRef(215v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(211v1)), InstValue(InstRef(214v1))]) }
+    InstRef(216v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(25v1)) }
+    InstRef(217v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(215v1)), InstValue(InstRef(216v1))]) }
+    InstRef(218v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(19v1)), val: InstValue(InstRef(217v1)) }
+    InstRef(219v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(21v1)) }
+    InstRef(220v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(27v1)) }
+    InstRef(221v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(219v1)), InstValue(InstRef(220v1))]) }
+    InstRef(222v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(29v1)) }
+    InstRef(223v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(31v1)) }
+    InstRef(224v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(222v1)), InstValue(InstRef(223v1))]) }
+    InstRef(225v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(221v1)), InstValue(InstRef(224v1))]) }
+    InstRef(226v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(21v1)), val: InstValue(InstRef(225v1)) }
+    InstRef(227v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(23v1)) }
+    InstRef(228v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(229v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(227v1)), InstValue(InstRef(228v1))]) }
+    InstRef(230v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(231v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(229v1)), InstValue(InstRef(230v1))]) }
+    InstRef(232v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(233v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(231v1)), InstValue(InstRef(232v1))]) }
+    InstRef(234v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(23v1)), val: InstValue(InstRef(233v1)) }
+    InstRef(235v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(25v1)) }
+    InstRef(236v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(39v1)) }
+    InstRef(237v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(235v1)), InstValue(InstRef(236v1))]) }
+    InstRef(238v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(41v1)) }
+    InstRef(239v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(43v1)) }
+    InstRef(240v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(238v1)), InstValue(InstRef(239v1))]) }
+    InstRef(241v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(237v1)), InstValue(InstRef(240v1))]) }
+    InstRef(242v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(25v1)), val: InstValue(InstRef(241v1)) }
+    InstRef(243v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(27v1)) }
+    InstRef(244v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(45v1)) }
+    InstRef(245v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(243v1)), InstValue(InstRef(244v1))]) }
+    InstRef(246v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(47v1)) }
+    InstRef(247v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(248v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(246v1)), InstValue(InstRef(247v1))]) }
+    InstRef(249v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(245v1)), InstValue(InstRef(248v1))]) }
+    InstRef(250v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(27v1)), val: InstValue(InstRef(249v1)) }
+    InstRef(251v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(29v1)) }
+    InstRef(252v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(253v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(251v1)), InstValue(InstRef(252v1))]) }
+    InstRef(254v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(29v1)), val: InstValue(InstRef(253v1)) }
+    InstRef(255v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(31v1)) }
+    InstRef(256v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(15v1)) }
+    InstRef(257v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(255v1)), InstValue(InstRef(256v1))]) }
+    InstRef(258v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(259v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(260v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(258v1)), InstValue(InstRef(259v1))]) }
+    InstRef(261v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(257v1)), InstValue(InstRef(260v1))]) }
+    InstRef(262v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(263v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(261v1)), InstValue(InstRef(262v1))]) }
+    InstRef(264v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(265v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(263v1)), InstValue(InstRef(264v1))]) }
+    InstRef(266v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(267v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(268v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(266v1)), InstValue(InstRef(267v1))]) }
+    InstRef(269v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(265v1)), InstValue(InstRef(268v1))]) }
+    InstRef(270v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(271v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(269v1)), InstValue(InstRef(270v1))]) }
+    InstRef(272v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(273v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(271v1)), InstValue(InstRef(272v1))]) }
+    InstRef(274v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(47v1)) }
+    InstRef(275v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(273v1)), InstValue(InstRef(274v1))]) }
+    InstRef(276v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(277v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(278v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(276v1)), InstValue(InstRef(277v1))]) }
+    InstRef(279v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(275v1)), InstValue(InstRef(278v1))]) }
+    InstRef(280v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(1v1)) }
+    InstRef(281v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(279v1)), InstValue(InstRef(280v1))]) }
+    InstRef(282v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(31v1)), val: InstValue(InstRef(281v1)) }
+    InstRef(283v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(284v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(3v1)) }
+    InstRef(285v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(5v1)) }
+    InstRef(286v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(284v1)), InstValue(InstRef(285v1))]) }
+    InstRef(287v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(283v1)), InstValue(InstRef(286v1))]) }
+    InstRef(288v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(7v1)) }
+    InstRef(289v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(287v1)), InstValue(InstRef(288v1))]) }
+    InstRef(290v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(33v1)), val: InstValue(InstRef(289v1)) }
+    InstRef(291v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(292v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(293v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(291v1)), InstValue(InstRef(292v1))]) }
+    InstRef(294v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(11v1)) }
+    InstRef(295v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(13v1)) }
+    InstRef(296v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(294v1)), InstValue(InstRef(295v1))]) }
+    InstRef(297v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(293v1)), InstValue(InstRef(296v1))]) }
+    InstRef(298v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(35v1)), val: InstValue(InstRef(297v1)) }
+    InstRef(299v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(300v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(15v1)) }
+    InstRef(301v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(299v1)), InstValue(InstRef(300v1))]) }
+    InstRef(302v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(17v1)) }
+    InstRef(303v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(301v1)), InstValue(InstRef(302v1))]) }
+    InstRef(304v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(19v1)) }
+    InstRef(305v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(303v1)), InstValue(InstRef(304v1))]) }
+    InstRef(306v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(37v1)), val: InstValue(InstRef(305v1)) }
+    InstRef(307v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(39v1)) }
+    InstRef(308v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(21v1)) }
+    InstRef(309v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(23v1)) }
+    InstRef(310v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(308v1)), InstValue(InstRef(309v1))]) }
+    InstRef(311v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(307v1)), InstValue(InstRef(310v1))]) }
+    InstRef(312v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(25v1)) }
+    InstRef(313v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(311v1)), InstValue(InstRef(312v1))]) }
+    InstRef(314v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(39v1)), val: InstValue(InstRef(313v1)) }
+    InstRef(315v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(41v1)) }
+    InstRef(316v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(27v1)) }
+    InstRef(317v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(315v1)), InstValue(InstRef(316v1))]) }
+    InstRef(318v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(29v1)) }
+    InstRef(319v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(31v1)) }
+    InstRef(320v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(318v1)), InstValue(InstRef(319v1))]) }
+    InstRef(321v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(317v1)), InstValue(InstRef(320v1))]) }
+    InstRef(322v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(41v1)), val: InstValue(InstRef(321v1)) }
+    InstRef(323v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(43v1)) }
+    InstRef(324v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(325v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(323v1)), InstValue(InstRef(324v1))]) }
+    InstRef(326v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(327v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(325v1)), InstValue(InstRef(326v1))]) }
+    InstRef(328v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(329v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(327v1)), InstValue(InstRef(328v1))]) }
+    InstRef(330v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(43v1)), val: InstValue(InstRef(329v1)) }
+    InstRef(331v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(45v1)) }
+    InstRef(332v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(39v1)) }
+    InstRef(333v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(41v1)) }
+    InstRef(334v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(332v1)), InstValue(InstRef(333v1))]) }
+    InstRef(335v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(331v1)), InstValue(InstRef(334v1))]) }
+    InstRef(336v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(43v1)) }
+    InstRef(337v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(335v1)), InstValue(InstRef(336v1))]) }
+    InstRef(338v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(45v1)), val: InstValue(InstRef(337v1)) }
+    InstRef(339v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(47v1)) }
+    InstRef(340v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(45v1)) }
+    InstRef(341v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(339v1)), InstValue(InstRef(340v1))]) }
+    InstRef(342v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(47v1)) }
+    InstRef(343v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(344v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(342v1)), InstValue(InstRef(343v1))]) }
+    InstRef(345v1): Op { ty: TypeRef(3v1), op: SubI, vals: Values([InstValue(InstRef(341v1)), InstValue(InstRef(344v1))]) }
+    InstRef(346v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(47v1)), val: InstValue(InstRef(345v1)) }
+    InstRef(347v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(348v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(349v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(347v1)), InstValue(InstRef(348v1))]) }
+    InstRef(350v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(49v1)), val: InstValue(InstRef(349v1)) }
+    InstRef(351v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(352v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(1v1)) }
+    InstRef(353v1): Op { ty: TypeRef(3v1), op: MulI, vals: Values([InstValue(InstRef(351v1)), InstValue(InstRef(352v1))]) }
+    InstRef(354v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(49v1)), val: InstValue(InstRef(353v1)) }
+    InstRef(355v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(1v1)) }
+    InstRef(356v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(355v1)), Int32(1)]) }
+    InstRef(357v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(1v1)), val: InstValue(InstRef(356v1)) }
+    InstRef(358v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(1v1)) }
+    InstRef(359v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(3v1)) }
+    InstRef(360v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(358v1)), InstValue(InstRef(359v1))]) }
+    InstRef(361v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(5v1)) }
+    InstRef(362v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(360v1)), InstValue(InstRef(361v1))]) }
+    InstRef(363v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(7v1)) }
+    InstRef(364v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(362v1)), InstValue(InstRef(363v1))]) }
+    InstRef(365v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(9v1)) }
+    InstRef(366v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(364v1)), InstValue(InstRef(365v1))]) }
+    InstRef(367v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(11v1)) }
+    InstRef(368v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(366v1)), InstValue(InstRef(367v1))]) }
+    InstRef(369v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(13v1)) }
+    InstRef(370v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(368v1)), InstValue(InstRef(369v1))]) }
+    InstRef(371v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(15v1)) }
+    InstRef(372v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(370v1)), InstValue(InstRef(371v1))]) }
+    InstRef(373v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(17v1)) }
+    InstRef(374v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(372v1)), InstValue(InstRef(373v1))]) }
+    InstRef(375v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(19v1)) }
+    InstRef(376v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(374v1)), InstValue(InstRef(375v1))]) }
+    InstRef(377v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(21v1)) }
+    InstRef(378v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(376v1)), InstValue(InstRef(377v1))]) }
+    InstRef(379v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(23v1)) }
+    InstRef(380v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(378v1)), InstValue(InstRef(379v1))]) }
+    InstRef(381v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(25v1)) }
+    InstRef(382v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(380v1)), InstValue(InstRef(381v1))]) }
+    InstRef(383v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(27v1)) }
+    InstRef(384v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(382v1)), InstValue(InstRef(383v1))]) }
+    InstRef(385v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(29v1)) }
+    InstRef(386v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(384v1)), InstValue(InstRef(385v1))]) }
+    InstRef(387v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(31v1)) }
+    InstRef(388v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(386v1)), InstValue(InstRef(387v1))]) }
+    InstRef(389v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(33v1)) }
+    InstRef(390v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(388v1)), InstValue(InstRef(389v1))]) }
+    InstRef(391v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(35v1)) }
+    InstRef(392v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(390v1)), InstValue(InstRef(391v1))]) }
+    InstRef(393v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(37v1)) }
+    InstRef(394v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(392v1)), InstValue(InstRef(393v1))]) }
+    InstRef(395v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(39v1)) }
+    InstRef(396v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(394v1)), InstValue(InstRef(395v1))]) }
+    InstRef(397v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(41v1)) }
+    InstRef(398v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(396v1)), InstValue(InstRef(397v1))]) }
+    InstRef(399v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(43v1)) }
+    InstRef(400v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(398v1)), InstValue(InstRef(399v1))]) }
+    InstRef(401v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(45v1)) }
+    InstRef(402v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(400v1)), InstValue(InstRef(401v1))]) }
+    InstRef(403v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(47v1)) }
+    InstRef(404v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(402v1)), InstValue(InstRef(403v1))]) }
+    InstRef(405v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(406v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(404v1)), InstValue(InstRef(405v1))]) }
+    InstRef(407v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(49v1)) }
+    InstRef(408v1): Op { ty: TypeRef(3v1), op: AddI, vals: Values([InstValue(InstRef(406v1)), InstValue(InstRef(407v1))]) }
+    InstRef(409v1): Store { ty: TypeRef(1v1), ptr: InstValue(InstRef(51v1)), val: InstValue(InstRef(408v1)) }
+    term: Jump { target: BlockRef(2v1), args: Values([]) }
+  BlockRef(4v1):
+    InstRef(410v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(51v1)) }
+    InstRef(411v1): CallDirect { ty: TypeRef(1v1), func: FnRef(4v1), args: Values([InstValue(InstRef(410v1))]) }
+    InstRef(412v1): Load { ty: TypeRef(3v1), ptr: InstValue(InstRef(51v1)) }
+    term: Return { val: Some(InstValue(InstRef(412v1))) }
+}
+
+fn main (FnRef(14v1)) {
+  BlockRef(1v1):
+    InstRef(1v1): CallDirect { ty: TypeRef(3v1), func: FnRef(13v1), args: Values([]) }
+    term: Return { val: Some(InstValue(InstRef(1v1))) }
+}
+

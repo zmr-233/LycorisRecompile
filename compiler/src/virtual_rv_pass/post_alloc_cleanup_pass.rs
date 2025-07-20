@@ -233,25 +233,11 @@ impl PostAllocCleanupPass {
                 }
                 let (uses, defs) = crate::register_alloc::liveness::get_inst_use_def(inst, target);
                 for reg in uses.into_iter().chain(defs) {
-                    match reg {
-                        LiveReg::Int(slot) => {
-                            if slot.0 < 32 {
-                                if let Ok(preg) = PhysicalReg::try_from(slot.0) {
-                                    if target.callee_saved_general.contains(&preg) {
-                                        used_int_callee_saved.insert(preg);
-                                    }
-                                }
-                            }
-                        }
-                        LiveReg::Float(fslot) => {
-                            if fslot.0 < 32 {
-                                let preg_val = fslot.0 + (PhysicalReg::Ft0 as u32);
-                                if let Ok(preg) = PhysicalReg::try_from(preg_val) {
-                                    if target.callee_saved_float.contains(&preg) {
-                                        used_float_callee_saved.insert(preg);
-                                    }
-                                }
-                            }
+                    if let Some(preg) = reg.to_physical_reg() {
+                        if target.callee_saved_general.contains(&preg) {
+                            used_int_callee_saved.insert(preg);
+                        } else if target.callee_saved_float.contains(&preg) {
+                            used_float_callee_saved.insert(preg);
                         }
                     }
                 }
@@ -263,7 +249,8 @@ impl PostAllocCleanupPass {
         }
 
         let locals_size = func.layout.locals_total_size;
-        let spill_size = func.layout.stack_size;
+        // 关键修复：从正确的字段 `spill_area_size` 读取溢出区大小。
+        let spill_size = func.layout.spill_area_size;
 
         let needs_stack_frame = !used_int_callee_saved.is_empty()
             || !used_float_callee_saved.is_empty()
@@ -283,11 +270,17 @@ impl PostAllocCleanupPass {
         // --- 2. 计算最终栈帧布局 ---
         let saved_int_regs_size = (int_regs_to_save.len() * 8) as u32;
         let saved_float_regs_size = (float_regs_to_save.len() * 8) as u32;
-        let total_stack_size =
-            (saved_int_regs_size + saved_float_regs_size + locals_size + spill_size + 15) & !15;
+        let saved_regs_total_size = saved_int_regs_size + saved_float_regs_size;
+
+        // 最终栈大小 = 保存寄存器区 + 局部变量区 + 溢出区，然后16字节对齐
+        let total_stack_size = (saved_regs_total_size + locals_size + spill_size + 15) & !15;
         func.layout.stack_size = total_stack_size;
 
-        // --- 3. 生成序言 ---
+        // --- 3. 修正局部变量和溢出槽的偏移量 ---
+        // 局部变量和溢出槽需要向下移动，为保存寄存器的区域腾出空间。
+        Self::patch_variable_offsets(func, target, saved_regs_total_size as i32);
+
+        // --- 4. 生成序言 ---
         let mut prologue = Vec::new();
         let sp = target.stack_pointer_reg;
         let fp = target.frame_pointer_reg;
@@ -318,18 +311,22 @@ impl PostAllocCleanupPass {
         prologue.extend(original_insts);
         entry_block.insts = prologue;
 
-        // --- 4. 生成尾声 ---
+        // --- 5. 生成尾声 ---
         for (_label, block) in &mut func.blocks {
             if let VirtRvTerm::Ret { int_val, float_val } = &mut block.term {
                 let mut epilogue_insts = Vec::new();
 
                 if let Some(val_slot) = *int_val {
                     let ret_preg = target.return_val_reg;
-                    epilogue_insts.push(VirtRvInst::Mv(ret_preg.into(), val_slot.into()));
+                    if val_slot.0 != ret_preg as u32 {
+                        epilogue_insts.push(VirtRvInst::Mv(ret_preg.into(), val_slot.into()));
+                    }
                 }
                 if let Some(val_fslot) = *float_val {
                     let ret_preg = target.float_return_val_reg;
-                    epilogue_insts.push(VirtRvInst::FmvD(ret_preg.into(), val_fslot.into()));
+                    if val_fslot.to_physical_reg().map_or(false, |p| p != ret_preg) {
+                        epilogue_insts.push(VirtRvInst::FmvD(ret_preg.into(), val_fslot.into()));
+                    }
                 }
 
                 for &preg in float_regs_to_save.iter().rev() {
@@ -352,6 +349,27 @@ impl PostAllocCleanupPass {
         }
     }
 
+    fn patch_variable_offsets(func: &mut VirtRvFunc, target: &TargetInfo, adjustment: i32) {
+        let fp_slot = crate::virtual_rv::ir::Slot(target.frame_pointer_reg as u32);
+
+        for block in func.blocks.values_mut() {
+            for inst in &mut block.insts {
+                match inst {
+                    // 局部变量的 addi 指令
+                    VirtRvInst::Addi(d, s, off) if *s == fp_slot => {
+                        *off -= adjustment;
+                    }
+                    // 溢出槽的 ld/sd 指令
+                    VirtRvInst::Ld(_, base, off) if *base == fp_slot => *off -= adjustment,
+                    VirtRvInst::Sd(_, base, off) if *base == fp_slot => *off -= adjustment,
+                    VirtRvInst::Fld(_, base, off) if *base == fp_slot => *off -= adjustment,
+                    VirtRvInst::Fsd(_, base, off) if *base == fp_slot => *off -= adjustment,
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// 判断一条指令是否是 `mv reg, reg` 或 `fmv.d freg, freg`。
     fn is_identity_move(inst: &VirtRvInst) -> bool {
         match inst {
@@ -361,7 +379,31 @@ impl PostAllocCleanupPass {
         }
     }
 }
+impl crate::virtual_rv::ir::FSlot {
+    fn to_physical_reg(self) -> Option<PhysicalReg> {
+        if self.0 < 32 {
+            let preg_val = self.0 + (PhysicalReg::Ft0 as u32);
+            PhysicalReg::try_from(preg_val).ok()
+        } else {
+            None
+        }
+    }
+}
 
+impl LiveReg {
+    fn to_physical_reg(self) -> Option<PhysicalReg> {
+        match self {
+            LiveReg::Int(s) => {
+                if s.0 < 32 {
+                    PhysicalReg::try_from(s.0).ok()
+                } else {
+                    None
+                }
+            }
+            LiveReg::Float(fs) => fs.to_physical_reg(),
+        }
+    }
+}
 // 辅助转换
 impl From<PhysicalReg> for crate::virtual_rv::ir::Slot {
     fn from(preg: PhysicalReg) -> Self {

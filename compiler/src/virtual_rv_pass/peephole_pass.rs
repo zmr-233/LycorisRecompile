@@ -21,7 +21,7 @@ impl CompilerPass for PeepholePass {
     }
 
     fn stage(&self) -> CompilerStage {
-        CompilerStage::VirtualASM
+        CompilerStage::VirtualAsmOpt
     }
 
     fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {

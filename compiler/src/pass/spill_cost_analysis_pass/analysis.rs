@@ -279,23 +279,3 @@ impl GetUses for ssa::Control {
     }
 }
 
-impl ssa::Control {
-    fn get_successors(&self) -> Vec<BlockRef> {
-        match self {
-            ssa::Control::Jump { target, .. } => vec![*target],
-            ssa::Control::Branch {
-                then_block,
-                else_block,
-                ..
-            } => vec![*then_block, *else_block],
-            ssa::Control::Return { .. } | ssa::Control::Unreachable => vec![],
-            ssa::Control::Select {
-                targets, fallback, ..
-            } => {
-                let mut succs = targets.clone();
-                succs.push(*fallback);
-                succs
-            }
-        }
-    }
-}

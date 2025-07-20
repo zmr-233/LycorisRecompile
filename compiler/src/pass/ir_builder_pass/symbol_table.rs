@@ -96,7 +96,20 @@ impl SymbolTable {
             current_depth: 0,
         }
     }
-
+    pub fn get_all_mutable_vars_in_scope(&self) -> Vec<Symbol> {
+        let mut vars = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for scope in self.scopes.iter().rev() {
+            for symbol in scope.symbols.values() {
+                // 只关心可变的、在栈上分配的局部变量
+                if symbol.is_mutable && symbol.kind == SymbolKind::LocalVar && !seen.contains(&symbol.name) {
+                    vars.push(symbol.clone());
+                    seen.insert(symbol.name.clone());
+                }
+            }
+        }
+        vars
+    }
     /// 进入一个新的、更深层次的作用域。
     pub fn enter_scope(&mut self) {
         self.current_depth += 1;

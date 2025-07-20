@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::symbol_table::{Symbol, SymbolKind, SymbolTable};
 use crate::{
     parser::ast,
@@ -1051,7 +1053,60 @@ impl<'a> FunctionBuilder<'a> {
 
     // --- 控制流构建 ---
 
+    fn analyze_body_for_writes(&self, stmt_ref: ast::StmtRef) -> HashSet<String> {
+        let mut written_vars = HashSet::new();
+        let mut worklist = vec![stmt_ref];
 
+        while let Some(current_stmt_ref) = worklist.pop() {
+            let stmt = self.ast_ctx.get_stmt(current_stmt_ref).unwrap();
+            match &stmt.kind {
+                ast::StmtKind::Assign { lval, .. } => {
+                    if let Ok(name) = self.get_lval_base_name(*lval) {
+                        written_vars.insert(name);
+                    }
+                }
+                ast::StmtKind::Block(block_stmt) => {
+                    worklist.extend(block_stmt.stmts.iter().rev()); // 逆序推入以保持原始顺序
+                }
+                ast::StmtKind::If {
+                    then_stmt,
+                    else_stmt,
+                    ..
+                } => {
+                    worklist.push(*then_stmt);
+                    if let Some(else_s) = else_stmt {
+                        worklist.push(*else_s);
+                    }
+                }
+                ast::StmtKind::While { body, .. } => {
+                    // 递归分析嵌套的 while 循环
+                    written_vars.extend(self.analyze_body_for_writes(*body));
+                }
+                // 其他语句类型不产生写入
+                _ => {}
+            }
+        }
+        written_vars
+    }
+
+    /// 新增：从一个左值表达式（可能嵌套了数组索引）中提取出最底层的变量名。
+    fn get_lval_base_name(&self, lval_ref: ast::ExprRef) -> CEResult<String> {
+        let mut current_ref = lval_ref;
+        loop {
+            let expr = self.ast_ctx.get_expr(current_ref).unwrap();
+            match &expr.kind {
+                ast::ExprKind::Ident(name) => return Ok(name.clone()),
+                ast::ExprKind::Index { array, .. } => current_ref = *array,
+                ast::ExprKind::Paren(inner) => current_ref = *inner,
+                _ => {
+                    return Err(CompilerError::ssa_gen_error(format!(
+                        "表达式 {:?} 不是一个有效的左值",
+                        expr.kind
+                    )))
+                }
+            }
+        }
+    }
 
     fn build_if_stmt(
         &mut self,
@@ -1102,43 +1157,55 @@ impl<'a> FunctionBuilder<'a> {
 
 
     // FIXME : 需要彻底修复被修改的局部变量
-    fn build_while_stmt(&mut self, cond_ref: ast::ExprRef, body_ref: ast::StmtRef) -> CEResult<()> {
+                    fn build_while_stmt(&mut self, cond_ref: ast::ExprRef, body_ref: ast::StmtRef) -> CEResult<()> {
+        // 1. 创建循环所需的三个基本块：header (条件), body (循环体), exit (循环后)。
         let header_block = self.create_block();
         let body_block = self.create_block();
         let exit_block = self.create_block();
+
+        // 2. 从当前块无条件跳转到循环头。
         self.terminate_block(ssa::Control::Jump {
             target: header_block,
-            args: ssa::Values::new(),
+            args: ssa::Values::new(), // PSSA 中没有 Phi，所以没有参数。
         });
+
+        // 3. 设置循环上下文，以便 `break` 和 `continue` 能找到正确的跳转目标。
         self.loop_stack.push(LoopContext {
             header_block,
             exit_block,
         });
-        self.switch_to_block(header_block);
 
-        // 修复：同样，将 while 的条件也显式转换为布尔值。
-        let cond_val = self.build_expr(cond_ref)?;
+        // 4. 构建循环头 (header_block)，它包含条件判断。
+        self.switch_to_block(header_block);
+        let cond_val = self.build_expr(cond_ref)?; // build_expr 会生成 load 指令
         let cond_ty = self.get_value_type(&cond_val)?;
         let cond_bool = self.append_val_to_bool(cond_val, cond_ty)?;
-
-        let branch_term = ssa::Control::Branch {
+        
+        // 根据条件结果，分支到循环体或循环出口。
+        self.terminate_block(ssa::Control::Branch {
             cond: cond_bool,
             then_block: body_block,
             then_args: ssa::Values::new(),
             else_block: exit_block,
             else_args: ssa::Values::new(),
-        };
-        self.terminate_block(branch_term);
+        });
+
+        // 5. 构建循环体 (body_block)。
         self.switch_to_block(body_block);
-        self.build_stmt(body_ref)?;
+        self.build_stmt(body_ref)?; // build_stmt 会为赋值生成 store 指令
+
+        // 6. 如果循环体没有被 `break` 或 `return` 终止，则在末尾添加跳回循环头的指令。
         if self.cur_block.is_some() {
             self.terminate_block(ssa::Control::Jump {
                 target: header_block,
                 args: ssa::Values::new(),
             });
         }
+
+        // 7. 弹出循环上下文，并将当前块切换到出口块，以便继续生成后续代码。
         self.loop_stack.pop();
         self.switch_to_block(exit_block);
+
         Ok(())
     }
 

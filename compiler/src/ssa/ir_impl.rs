@@ -335,3 +335,24 @@ impl Value {
         }
     }
 }
+impl Control {
+    /// 返回一个终止指令的所有可能的后继基本块。
+    pub fn get_successors(&self) -> Vec<BlockRef> {
+        match self {
+            Control::Jump { target, .. } => vec![*target],
+            Control::Branch {
+                then_block,
+                else_block,
+                ..
+            } => vec![*then_block, *else_block],
+            Control::Select {
+                targets, fallback, ..
+            } => {
+                let mut succs = targets.clone();
+                succs.push(*fallback);
+                succs
+            }
+            Control::Return { .. } | Control::Unreachable => vec![],
+        }
+    }
+}

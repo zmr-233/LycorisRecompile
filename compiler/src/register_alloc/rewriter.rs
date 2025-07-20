@@ -1,32 +1,34 @@
-//! IR Rewriter for Register Allocation.
+//! IR Rewriter for the Greedy Register Allocator.
 //!
-//! 此模块负责两个关键转换：
-//! 1.  **溢出代码插入**: 当着色算法无法为虚拟寄存器找到颜色时，它会决定“溢出”该寄存器。
-//!     此模块将重写函数体，在定义溢出寄存器后插入 Store 指令将其存入栈中，
-//!     并在使用它之前插入 Load 指令从栈中加载。此过程会引入新的临时虚拟寄存器。
-//! 2.  **最终分配应用**: 成功找到着色方案后，此模块将代码中所有虚拟寄存器
-//!     替换为其分配到的物理寄存器，完成分配过程。
+//! 此模块在新的分配器架构中扮演着至关重要的角色，负责所有对 Virtual RV IR 的修改。
+//! 它的职责包括：
+//! 1.  **应用最终分配**: 将分配成功的虚拟寄存器替换为物理寄存器。
+//! 2.  **实现分割 (Splitting)**: 提供高级接口，允许分配器在分配失败时，
+//!     不立即溢出整个活跃区间，而是选择一个合适的点将其分割成更小的部分。
+//! 3.  **插入溢出代码**: 为分割也失败的虚拟寄存器插入完整的 Load/Store 指令链。
 
 use super::{
-    color::{Allocation, SpillSet},
+    live_interval::{LiveInterval, LiveRange},
     liveness::{LiveReg, get_inst_use_def, get_term_use_def},
     target_info::{PhysicalReg, TargetInfo},
 };
 use crate::{
     regalloc_log,
-    virtual_rv::ir::{self as vr, VirtRvFunc, VirtRvInst, VirtRvTerm},
+    virtual_rv::ir::{self as vr, VirtRvBlockLabel, VirtRvFunc, VirtRvInst, VirtRvTerm},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-// --- 公共 API ---
+// --- 类型别名，与 greedy.rs 保持一致 ---
+pub type Allocation = HashMap<LiveReg, PhysicalReg>;
 
-/// 根据溢出集重写函数，插入加载和存储指令。
-pub fn rewrite_for_spill(func: &mut vr::VirtRvFunc, spills: &SpillSet, target: &TargetInfo) {
-    let mut rewriter = SpillRewriter::new(func, spills, target);
-    rewriter.run();
-}
+//==============================================================================
+// 公共 API
+//==============================================================================
 
 /// 将成功的寄存器分配方案应用到函数代码中。
+///
+/// 此函数会遍历整个函数，将虚拟寄存器替换为分配好的物理寄存器。
+/// 它还会处理调用约定，确保 call 指令的返回值被正确移动。
 pub fn apply_allocation(func: &mut vr::VirtRvFunc, allocation: &Allocation) {
     regalloc_log!(info, "应用最终寄存器分配方案到函数 '{}'", func.name);
 
@@ -40,30 +42,21 @@ pub fn apply_allocation(func: &mut vr::VirtRvFunc, allocation: &Allocation) {
         let mut new_insts = Vec::with_capacity(original_insts.len());
 
         for inst in original_insts {
-            // --- 关键修复：简化 Call 指令处理逻辑 ---
-
-            // 1. 对所有指令（包括Call）统一进行寄存器重映射
             let mut rewritten_inst = inst.clone();
             rewritten_inst.remap_regs(&final_map);
             new_insts.push(rewritten_inst);
 
-            // 2. 如果刚刚处理的是一条有返回值的 Call 指令，
-            //    则在其后插入一条必要的 move 指令。
+            // 如果刚刚处理的是一条有返回值的 Call 指令，并且其目标寄存器
+            // 与ABI规定的返回寄存器不同，则在其后插入一条必要的 move 指令。
             if let vr::VirtRvInst::Call { dest, .. } = &inst {
                 if let Some(vreg) = call_dest_to_livereg(*dest) {
-                    // 找到为该调用结果分配的物理寄存器
                     if let Some(&preg_livereg) = final_map.get(&vreg) {
-                        // 获取ABI规定的物理返回寄存器
-                        let return_livereg =
-                            physical_to_livereg(get_return_reg_for_livereg(vreg));
-
-                        // 如果分配到的寄存器和ABI返回寄存器不同，则需要移动
+                        let return_livereg = physical_to_livereg(get_return_reg_for_livereg(vreg));
                         if preg_livereg != return_livereg {
                             let mv_inst = create_move_inst(preg_livereg, return_livereg);
                             new_insts.push(mv_inst);
                         }
                     }
-                    // 如果 vreg 被溢出，则不执行任何操作，因为溢出代码已经处理了它。
                 }
             }
         }
@@ -76,167 +69,388 @@ pub fn apply_allocation(func: &mut vr::VirtRvFunc, allocation: &Allocation) {
     func.fargs.clear();
 }
 
-// --- 内部实现 ---
+/// 根据溢出列表重写函数，为指定的虚拟寄存器插入加载和存储指令。
+pub fn rewrite_for_spill(func: &mut vr::VirtRvFunc, spills: &Vec<LiveReg>, target: &TargetInfo) {
+    if spills.is_empty() {
+        return;
+    }
+    let mut rewriter = SpillRewriter::new(func, spills, target);
+    rewriter.run();
+}
 
-/// 封装溢出重写逻辑的结构体。
+/// (第三阶段核心) 尝试分割一个全局的（跨基本块的）活跃区间。
+///
+/// 此函数实现了基于“最大空闲间隙”的启发式分割策略。它寻找活跃区间中
+/// 两个 LiveRange 之间最大的指令索引差距，并在这个差距的中间点进行分割。
+///
+/// # 返回
+/// - `bool`: 如果成功找到分割点并重写了 IR，则返回 `true`。否则返回 `false`。
+pub fn try_split_global_interval(
+    func: &mut vr::VirtRvFunc,
+    reg_to_split: LiveReg,
+    interval: &LiveInterval,
+    target: &TargetInfo,
+) -> bool {
+    if interval.ranges.len() <= 1 {
+        return false; // 无法分割单个或无范围的全局区间
+    }
+
+    // 1. 寻找最佳分割点：两个 LiveRange 之间最大的空隙
+    let (split_point, best_gap) = interval
+        .ranges
+        .windows(2)
+        .map(|ranges| {
+            let gap_start = ranges[0].end;
+            let gap_end = ranges[1].start;
+            (gap_start, gap_end - gap_start)
+        })
+        .max_by_key(|&(_, gap)| gap)
+        .unwrap_or((0, 0));
+
+    if best_gap < 2 {
+        // 间隙过小，无法安全地插入 load/store
+        return false;
+    }
+
+    regalloc_log!(
+        info,
+        "为 {:?} 找到全局分割点: 在索引 {} 之后 (最大间隙 {} 处)",
+        reg_to_split,
+        split_point,
+        best_gap
+    );
+
+    // 2. 执行分割
+    let mut rewriter = GlobalSplitRewriter::new(func, reg_to_split, split_point, target);
+    rewriter.run();
+    true
+}
+
+/// (第三阶段核心) 尝试分割一个局部的（单基本块内）活跃区间。
+///
+/// 此函数在区间的第一个 `use` 点之前进行分割。这是一个简单而有效的策略。
+///
+/// # 返回
+/// - `bool`: 如果成功找到分割点并重写了 IR，则返回 `true`。否则返回 `false`。
+pub fn try_split_local_interval(
+    func: &mut vr::VirtRvFunc,
+    reg_to_split: LiveReg,
+    interval: &LiveInterval,
+    target: &TargetInfo,
+) -> bool {
+    if interval.ranges.len() != 1 {
+        return false; // 局部区间应该只有一个范围
+    }
+
+    // 1. 寻找定义点和第一个使用点
+    let mut def_pos = None;
+    let mut first_use_pos = None;
+    let mut split_block_label = None;
+
+    'outer: for block in func.blocks.values() {
+        for (idx, inst) in block.insts.iter().enumerate() {
+            let (uses, defs) = get_inst_use_def(inst, target);
+            if defs.contains(&reg_to_split) {
+                def_pos = Some((block.label, idx));
+            }
+            if uses.contains(&reg_to_split) && first_use_pos.is_none() {
+                first_use_pos = Some((block.label, idx));
+                split_block_label = Some(block.label);
+                break 'outer; // 找到第一个 use 就可以确定分割块
+            }
+        }
+    }
+
+    // 必须同时有 def 和 use 才能分割
+    if let (Some((def_block, def_idx)), Some((use_block, use_idx))) = (def_pos, first_use_pos) {
+        // 确保它们在同一个块内
+        if def_block != use_block {
+            return false;
+        }
+        regalloc_log!(
+            info,
+            "为 {:?} 找到局部分割点: 在块 {:?} 的第 {} 条指令后",
+            reg_to_split,
+            def_block,
+            def_idx
+        );
+
+        // 2. 执行分割
+        let mut rewriter =
+            LocalSplitRewriter::new(func, reg_to_split, def_block, def_idx, use_idx, target);
+        rewriter.run();
+        true
+    } else {
+        false // 没有 use 点或 def 点，无法分割
+    }
+}
+
+//==============================================================================
+// 内部实现：溢出 (Spilling)
+//==============================================================================
+
 struct SpillRewriter<'a> {
     func: &'a mut vr::VirtRvFunc,
-    spills: &'a SpillSet,
+    spills: &'a [LiveReg],
     target: &'a TargetInfo,
-    spill_map: HashMap<LiveReg, i32>,
-    next_stack_offset: i32,
+    spill_map: HashMap<LiveReg, i32>, // reg -> stack_offset
 }
 
 impl<'a> SpillRewriter<'a> {
-    fn new(func: &'a mut vr::VirtRvFunc, spills: &'a SpillSet, target: &'a TargetInfo) -> Self {
+    fn new(func: &'a mut vr::VirtRvFunc, spills: &'a [LiveReg], target: &'a TargetInfo) -> Self {
+        let mut spill_map = HashMap::new();
+        for &reg in spills {
+            let offset = func.layout.allocate_stack_slot(8, 8);
+            spill_map.insert(reg, offset);
+        }
         Self {
             func,
             spills,
             target,
-            spill_map: HashMap::new(),
-            // 栈向下增长，所以偏移量为负。为简单起见，所有槽都为8字节以保证对齐。
-            next_stack_offset: -8,
+            spill_map,
         }
     }
 
-    /// 执行完整的重写流程。
     fn run(&mut self) {
-        if self.spills.is_empty() {
-            return;
-        }
-        regalloc_log!(
-            info,
-            "重写函数 '{}' 以处理 {} 个溢出节点",
-            self.func.name,
-            self.spills.len()
-        );
+        let spills_set: HashSet<_> = self.spills.iter().copied().collect();
 
-        self.allocate_stack_slots();
+        // 修复：在循环外分离借用 self.func 的不同字段。
+        // 这是安全的，因为 slot_count, fslot_count, 和 blocks 是互不相干的字段。
+        let slot_count = &mut self.func.slot_count;
+        let fslot_count = &mut self.func.fslot_count;
 
-        // 修复借用冲突：先收集块标签，再逐个处理块，避免对 self 的长期可变借用。
-        let block_labels: Vec<_> = self.func.blocks.keys().copied().collect();
-        for label in block_labels {
-            // 从块中取出所有指令和终结符进行处理
-            let (original_insts, mut term) = {
-                let block = self.func.blocks.get_mut(&label).unwrap();
-                (std::mem::take(&mut block.insts), block.term.clone())
-            };
-
+        for block in self.func.blocks.values_mut() {
+            let original_insts = std::mem::take(&mut block.insts);
             let mut new_insts = Vec::with_capacity(original_insts.len() * 2);
-            for inst in &original_insts {
-                self.rewrite_instruction(inst, &mut new_insts);
+
+            for mut inst in original_insts {
+                let (uses, defs) = get_inst_use_def(&inst, self.target);
+                let mut remap = HashMap::new();
+
+                // 在每个 use 之前插入 load
+                for u in uses {
+                    if spills_set.contains(&u) {
+                        let offset = self.spill_map[&u];
+                        // 现在调用修改后的 new_temp_for，传入计数器的可变引用。
+                        let temp_reg = new_temp_for(slot_count, fslot_count, u);
+                        new_insts.push(create_load_inst(temp_reg, offset, self.target));
+                        remap.insert(u, temp_reg);
+                    }
+                }
+
+                inst.remap_regs(&remap);
+                new_insts.push(inst);
+
+                // 在每个 def 之后插入 store
+                for d in defs {
+                    if spills_set.contains(&d) {
+                        let offset = self.spill_map[&d];
+                        new_insts.push(create_store_inst(d, offset, self.target));
+                    }
+                }
             }
-
-            self.rewrite_terminator(&mut term, &mut new_insts);
-
-            // 将重写后的指令和终结符放回块中
-            let block = self.func.blocks.get_mut(&label).unwrap();
             block.insts = new_insts;
-            block.term = term;
+        }
+    }
+}
+
+//==============================================================================
+// 内部实现：全局分割
+//==============================================================================
+
+struct GlobalSplitRewriter<'a> {
+    func: &'a mut vr::VirtRvFunc,
+    reg_to_split: LiveReg,
+    split_point: u32, // 逻辑分割点（指令索引）
+    target: &'a TargetInfo,
+    stack_offset: i32,
+    part2_reg: LiveReg, // 分割后第二部分的寄存器
+}
+
+impl<'a> GlobalSplitRewriter<'a> {
+    fn new(
+        func: &'a mut vr::VirtRvFunc,
+        reg_to_split: LiveReg,
+        split_point: u32,
+        target: &'a TargetInfo,
+    ) -> Self {
+        let stack_offset = func.layout.allocate_stack_slot(8, 8);
+        // 修复：调用修改后的 new_temp_for
+        let part2_reg = new_temp_for(&mut func.slot_count, &mut func.fslot_count, reg_to_split);
+        Self {
+            func,
+            reg_to_split,
+            split_point,
+            target,
+            stack_offset,
+            part2_reg,
         }
     }
 
-    /// 为所有需要溢出的虚拟寄存器分配栈槽，并更新函数的栈大小。
-    fn allocate_stack_slots(&mut self) {
-        for &spilled_reg in self.spills {
-            self.spill_map.insert(spilled_reg, self.next_stack_offset);
-            self.next_stack_offset -= 8; // 假设所有溢出都占用8字节
-        }
+        fn run(&mut self) {
+        let mut remap = HashMap::new();
+        remap.insert(self.reg_to_split, self.part2_reg);
 
-        // 严谨实现：计算最终需要的栈大小并进行16字节对齐（RISC-V ABI 要求）。
-        let required_size = self.next_stack_offset.abs() as u32;
-        self.func.layout.stack_size = (required_size + 15) & !15;
+        let mut inst_idx_counter = 0;
+        // 为了确定性，最好按逆后序遍历块
+        let block_order = super::live_interval::get_rpo(self.func);
+
+        for label in block_order {
+            let block = self.func.blocks.get_mut(&label).unwrap();
+            let original_insts = std::mem::take(&mut block.insts);
+            let mut new_insts = Vec::with_capacity(original_insts.len() * 2);
+
+            // 确保每个块只插入一次加载
+            let mut load_inserted_in_block = false;
+
+            for mut inst in original_insts {
+                let current_inst_point = inst_idx_counter;
+                inst_idx_counter += 2;
+
+                let (uses, defs) = get_inst_use_def(&inst, self.target);
+
+                // --- 核心修复：重写逻辑 ---
+
+                // 检查指令是否在分割点之后
+                if current_inst_point > self.split_point {
+                    // 在分割点之后，所有对原寄存器的使用都需要加载新值，
+                    // 并且所有对原寄存器的定义/使用都应重映射到新寄存器。
+
+                    // 1. 在块内第一次使用前插入加载指令
+                    if uses.contains(&self.reg_to_split) && !load_inserted_in_block {
+                        new_insts.push(create_load_inst(
+                            self.part2_reg,
+                            self.stack_offset,
+                            self.target,
+                        ));
+                        load_inserted_in_block = true;
+                    }
+
+                    // 2. 重映射指令中的所有寄存器
+                    inst.remap_regs(&remap);
+                }
+
+                new_insts.push(inst.clone());
+
+                // 检查指令是否在分割点之前（或恰好在分割点上）
+                if current_inst_point <= self.split_point {
+                    // 在分割点之前，所有对原寄存器的定义都需要存储到栈上。
+                    if defs.contains(&self.reg_to_split) {
+                        new_insts.push(create_store_inst(
+                            self.reg_to_split,
+                            self.stack_offset,
+                            self.target,
+                        ));
+                    }
+                }
+            }
+            block.insts = new_insts;
+        }
+    }
+}
+
+fn create_load_inst(dest: LiveReg, offset: i32, target: &TargetInfo) -> vr::VirtRvInst {
+    let fp = vr::Slot(target.frame_pointer_reg as u32);
+    match dest {
+        LiveReg::Int(s) => vr::VirtRvInst::Ld(s, fp, offset),
+        LiveReg::Float(fs) => vr::VirtRvInst::Fld(fs, fp, offset),
+    }
+}
+
+fn create_store_inst(src: LiveReg, offset: i32, target: &TargetInfo) -> vr::VirtRvInst {
+    let fp = vr::Slot(target.frame_pointer_reg as u32);
+    match src {
+        LiveReg::Int(s) => vr::VirtRvInst::Sd(s, fp, offset),
+        LiveReg::Float(fs) => vr::VirtRvInst::Fsd(fs, fp, offset),
+    }
+}
+//==============================================================================
+// 内部实现：局部分割
+//==============================================================================
+
+struct LocalSplitRewriter<'a> {
+    func: &'a mut vr::VirtRvFunc,
+    reg_to_split: LiveReg,
+    block_label: vr::VirtRvBlockLabel,
+    def_idx: usize,
+    use_idx: usize,
+    target: &'a TargetInfo,
+}
+
+impl<'a> LocalSplitRewriter<'a> {
+    fn new(
+        func: &'a mut vr::VirtRvFunc,
+        reg_to_split: LiveReg,
+        block_label: vr::VirtRvBlockLabel,
+        def_idx: usize,
+        use_idx: usize,
+        target: &'a TargetInfo,
+    ) -> Self {
+        Self {
+            func,
+            reg_to_split,
+            block_label,
+            def_idx,
+            use_idx,
+            target,
+        }
     }
 
-    /// 重写单条指令，插入加载/存储。
-    fn rewrite_instruction(&mut self, inst: &vr::VirtRvInst, new_insts: &mut Vec<vr::VirtRvInst>) {
-        let (uses, defs) = get_inst_use_def(inst, self.target);
-        let mut replacement_map: HashMap<LiveReg, LiveReg> = HashMap::new();
-        let frame_pointer = vr::Slot(self.target.frame_pointer_reg as u32);
+    // 关键修复：为 LocalSplitRewriter 提供正确的 run 方法实现。
+    fn run(&mut self) {
+        // 1. 为分割点分配一个栈槽。
+        let stack_offset = self.func.layout.allocate_stack_slot(8, 8);
+        
+        // 2. 为分割后的第二部分创建一个新的临时虚拟寄存器。
+        let part2_reg = new_temp_for(&mut self.func.slot_count, &mut self.func.fslot_count, self.reg_to_split);
 
-        // 修复借用冲突：先收集需要重载的信息，再执行修改。
-        let mut reloads_needed = Vec::new();
-        for used_reg in &uses {
-            if let Some(&offset) = self.spill_map.get(used_reg) {
-                reloads_needed.push((*used_reg, offset));
-            }
-        }
+        let block = self.func.blocks.get_mut(&self.block_label).unwrap();
 
-        // 1. 为所有被使用的溢出寄存器插入重载 (Load) 指令
-        for (used_reg, offset) in reloads_needed {
-            let temp_reg = self.new_temp_for(used_reg);
-            let load_inst = match temp_reg {
-                // 关键修复：使用 Ld (64位加载)
-                LiveReg::Int(slot) => vr::VirtRvInst::Ld(slot, frame_pointer, offset),
-                LiveReg::Float(fslot) => vr::VirtRvInst::Fld(fslot, frame_pointer, offset),
-            };
-            new_insts.push(load_inst);
-            replacement_map.insert(used_reg, temp_reg);
-        }
+        // 3. 在定义指令之后插入一个 store 指令。
+        let store_inst = create_store_inst(self.reg_to_split, stack_offset, self.target);
+        // def_idx 是定义指令的索引，我们在它后面插入。
+        block.insts.insert(self.def_idx + 1, store_inst);
 
-        // 2. 用新的临时寄存器替换原指令中的使用点
-        let mut rewritten_inst = inst.clone();
-        rewritten_inst.remap_regs(&replacement_map);
-        new_insts.push(rewritten_inst);
+        // 4. 在第一个使用指令之前插入一个 load 指令。
+        // 由于我们插入了 store，use_idx 可能需要调整。
+        let effective_use_idx = if self.use_idx > self.def_idx {
+            self.use_idx + 1 // 考虑已插入的 store
+        } else {
+            self.use_idx
+        };
+        let load_inst = create_load_inst(part2_reg, stack_offset, self.target);
+        block.insts.insert(effective_use_idx, load_inst);
 
-        // 3. 为所有被定义的溢出寄存器插入溢出 (Store) 指令
-        for def_reg in &defs {
-            if let Some(&offset) = self.spill_map.get(def_reg) {
-                let store_inst = match def_reg {
-                    // 关键修复：使用 Sd (64位存储)
-                    LiveReg::Int(slot) => vr::VirtRvInst::Sd(*slot, frame_pointer, offset),
-                    LiveReg::Float(fslot) => vr::VirtRvInst::Fsd(*fslot, frame_pointer, offset),
-                };
-                new_insts.push(store_inst);
-            }
+        // 5. 重映射从第一个 use 开始的所有后续使用。
+        // 我们需要重映射原始的 use 指令（现在位于 effective_use_idx + 1）
+        // 以及块中所有后续的指令。
+        let mut remap = HashMap::new();
+        remap.insert(self.reg_to_split, part2_reg);
+
+        // 从 use 指令开始（它在 load 之后）重映射
+        for inst in &mut block.insts[effective_use_idx + 1..] {
+            inst.remap_regs(&remap);
         }
     }
+}
 
-    /// 重写终结符，主要处理其使用的寄存器。
-    fn rewrite_terminator(
-        &mut self,
-        term: &mut vr::VirtRvTerm,
-        insts_before_term: &mut Vec<vr::VirtRvInst>,
-    ) {
-        let (uses, _) = get_term_use_def(term, self.target);
-        let mut replacement_map: HashMap<LiveReg, LiveReg> = HashMap::new();
-        let frame_pointer = vr::Slot(self.target.frame_pointer_reg as u32);
+//==============================================================================
+// 辅助函数和 Trait
+//==============================================================================
 
-        // 修复借用冲突：同样先收集信息再修改。
-        let mut reloads_needed = Vec::new();
-        for used_reg in &uses {
-            if let Some(&offset) = self.spill_map.get(used_reg) {
-                reloads_needed.push((*used_reg, offset));
-            }
+/// 为给定的寄存器创建一个新的同类型临时虚拟寄存器。
+/// 修复：修改函数签名，只借用需要的计数器，而不是整个函数。
+fn new_temp_for(slot_count: &mut u32, fslot_count: &mut u32, reg: LiveReg) -> LiveReg {
+    match reg {
+        LiveReg::Int(_) => {
+            let slot = vr::Slot(*slot_count);
+            *slot_count += 1;
+            LiveReg::Int(slot)
         }
-
-        for (used_reg, offset) in reloads_needed {
-            let temp_reg = self.new_temp_for(used_reg);
-            let load_inst = match temp_reg {
-                // 关键修复：使用 Ld (64位加载)
-                LiveReg::Int(slot) => vr::VirtRvInst::Ld(slot, frame_pointer, offset),
-                LiveReg::Float(fslot) => vr::VirtRvInst::Fld(fslot, frame_pointer, offset),
-            };
-            insts_before_term.push(load_inst);
-            replacement_map.insert(used_reg, temp_reg);
-        }
-
-        term.remap_regs(&replacement_map);
-    }
-
-    /// 为给定的溢出寄存器创建一个新的同类型临时虚拟寄存器。
-    fn new_temp_for(&mut self, reg: LiveReg) -> LiveReg {
-        match reg {
-            LiveReg::Int(_) => {
-                let slot = vr::Slot(self.func.slot_count);
-                self.func.slot_count += 1;
-                LiveReg::Int(slot)
-            }
-            LiveReg::Float(_) => {
-                let fslot = vr::FSlot(self.func.fslot_count);
-                self.func.fslot_count += 1;
-                LiveReg::Float(fslot)
-            }
+        LiveReg::Float(_) => {
+            let fslot = vr::FSlot(*fslot_count);
+            *fslot_count += 1;
+            LiveReg::Float(fslot)
         }
     }
 }
@@ -433,28 +647,15 @@ impl RemapRegs for vr::VirtRvTerm {
     }
 }
 
-/// 辅助函数：将物理寄存器转换为 LiveReg 表示。
 fn physical_to_livereg(preg: PhysicalReg) -> LiveReg {
-    use PhysicalReg::*;
     let preg_u32 = preg as u32;
-
-    // 修复：使用 if/else if 代替不支持的 enum 范围模式
-    if preg_u32 <= T6 as u32 {
-        // 这是一个通用寄存器
+    if preg_u32 <= PhysicalReg::T6 as u32 {
         LiveReg::Int(vr::Slot(preg_u32))
-    } else if preg_u32 <= Ft11 as u32 {
-        // 这是一个浮点寄存器
-        // 浮点寄存器 f0, f1, ... 对应 FSlot(0), FSlot(1), ...
-        LiveReg::Float(vr::FSlot(preg_u32 - (Ft0 as u32)))
     } else {
-        // 这不应该发生，除非 target_info.rs 中的定义有误
-        panic!("无法将无效的物理寄存器 {:?} 转换为 LiveReg", preg);
+        LiveReg::Float(vr::FSlot(preg_u32 - (PhysicalReg::Ft0 as u32)))
     }
 }
 
-// --- 在文件末尾添加以下几个辅助函数 ---
-
-/// 辅助函数：将 CallDest 转换为 LiveReg（如果可能）。
 fn call_dest_to_livereg(dest: vr::CallDest) -> Option<LiveReg> {
     match dest {
         vr::CallDest::Int(s) => Some(LiveReg::Int(s)),
@@ -463,7 +664,6 @@ fn call_dest_to_livereg(dest: vr::CallDest) -> Option<LiveReg> {
     }
 }
 
-/// 辅助函数：根据 LiveReg 类型获取对应的物理返回寄存器。
 fn get_return_reg_for_livereg(reg: LiveReg) -> PhysicalReg {
     match reg {
         LiveReg::Int(_) => PhysicalReg::A0,
@@ -471,7 +671,6 @@ fn get_return_reg_for_livereg(reg: LiveReg) -> PhysicalReg {
     }
 }
 
-/// 辅助函数：根据 LiveReg 类型创建对应的 move 指令。
 fn create_move_inst(dest: LiveReg, src: LiveReg) -> vr::VirtRvInst {
     match (dest, src) {
         (LiveReg::Int(d), LiveReg::Int(s)) => vr::VirtRvInst::Mv(d, s),

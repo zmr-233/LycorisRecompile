@@ -662,72 +662,64 @@ impl<'a> FunctionTranslator<'a> {
         Ok(())
     }
 
-    /// Inserts `Mv` instructions into the predecessor block to satisfy the successor's Phi nodes.
-    fn handle_phi_nodes(
+        fn handle_phi_nodes(
         &mut self,
         predecessor_ref: BlockRef,
         successor_ref: BlockRef,
         args: &[Value],
     ) -> CEResult<()> {
+        // 如果没有参数需要传递，直接返回。
+        if args.is_empty() {
+            return Ok(());
+        }
+
         let successor_block_data = self.ssa_func.blocks[successor_ref].as_basic().unwrap();
         let predecessor_vr_label = self.block_map[&predecessor_ref];
-
-        // --- FIX for Parallel Copy Semantics ---
-        // A temporary vector to hold all instructions generated in this function
-        // to avoid borrowing issues with `self`.
+        
+        // 创建一个临时的指令列表，以避免在循环中可变地借用 self。
         let mut insts_to_insert = Vec::new();
 
-        // A map to hold the temporary registers we create for each source value.
-        // We map by the index `i` of the phi node/argument.
-        let mut src_to_temp_map: HashMap<usize, Reg> = HashMap::new();
-
-        // Phase 1: Copy all source values into new temporary registers.
-        // This prevents a destination register from being overwritten before its
-        // original value has been used as a source for another move.
+        // 对每个传入的参数（Phi 节点的源）...
         for (i, ssa_phi_src) in args.iter().enumerate() {
-            let param_ty = successor_block_data.params[i];
-            if self.ssa_ctx.types[param_ty].is_float() {
-                let src_fslot =
-                    self.materialize_float_operand(ssa_phi_src, &mut insts_to_insert)?;
-                let temp_fslot = self.new_fslot();
-                insts_to_insert.push(vr::VirtRvInst::FmvD(temp_fslot, src_fslot));
-                src_to_temp_map.insert(i, Reg::F(temp_fslot));
-            } else {
-                let src_slot = self.materialize_int_operand(ssa_phi_src, &mut insts_to_insert)?;
-                let temp_slot = self.new_slot();
-                insts_to_insert.push(vr::VirtRvInst::Mv(temp_slot, src_slot));
-                src_to_temp_map.insert(i, Reg::I(temp_slot));
-            }
-        }
-
-        // Phase 2: Move from the temporary registers to the final PHI destinations.
-        for (i, _) in successor_block_data.params.iter().enumerate() {
+            // 确定 Phi 节点的目标虚拟寄存器。
             let ssa_phi_dest = Value::BlockParam(successor_ref, i);
-            let temp_reg = src_to_temp_map[&i];
+            let param_ty = successor_block_data.params[i];
 
-            match temp_reg {
-                Reg::F(temp_fslot) => {
-                    let dest_fslot = self.fvalue_map[&ssa_phi_dest];
-                    if dest_fslot != temp_fslot {
-                        insts_to_insert.push(vr::VirtRvInst::FmvD(dest_fslot, temp_fslot));
-                    }
+            if self.ssa_ctx.types[param_ty].is_float() {
+                // 处理浮点值
+                let dest_fslot = self.fvalue_map.get(&ssa_phi_dest).copied().ok_or_else(|| {
+                    CompilerError::lower_error(format!("Destination fslot not found for phi {:?}", ssa_phi_dest))
+                })?;
+                // 将源 SSA 值物化为一个虚拟寄存器
+                let src_fslot = self.materialize_float_operand(ssa_phi_src, &mut insts_to_insert)?;
+                
+                // 生成一个 `fmv.d` 指令，除非源和目标是同一个寄存器。
+                if dest_fslot != src_fslot {
+                    insts_to_insert.push(vr::VirtRvInst::FmvD(dest_fslot, src_fslot));
                 }
-                Reg::I(temp_slot) => {
-                    let dest_slot = self.value_map[&ssa_phi_dest];
-                    if dest_slot != temp_slot {
-                        insts_to_insert.push(vr::VirtRvInst::Mv(dest_slot, temp_slot));
-                    }
+            } else {
+                // 处理整数/指针值
+                let dest_slot = self.value_map.get(&ssa_phi_dest).copied().ok_or_else(|| {
+                     CompilerError::lower_error(format!("Destination slot not found for phi {:?}", ssa_phi_dest))
+                })?;
+                // 将源 SSA 值物化为一个虚拟寄存器
+                let src_slot = self.materialize_int_operand(ssa_phi_src, &mut insts_to_insert)?;
+
+                // 生成一个 `mv` 指令，除非源和目标是同一个寄存器。
+                if dest_slot != src_slot {
+                    insts_to_insert.push(vr::VirtRvInst::Mv(dest_slot, src_slot));
                 }
             }
         }
 
-        // Append all generated instructions to the predecessor block at once.
+        // 将所有新生成的 `mv` 指令追加到前驱块的末尾（在终结符之前）。
         self.vr_func
             .blocks
             .get_mut(&predecessor_vr_label)
             .unwrap()
             .insts
             .append(&mut insts_to_insert);
+            
         Ok(())
     }
 

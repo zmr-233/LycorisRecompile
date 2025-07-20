@@ -179,8 +179,6 @@ impl<'a> Mem2RegRunner<'a> {
         let dom_frontier = DominanceFrontier::new(self.func(), &self.dom_tree);
 
         // --- 性能优化：一次性找到所有变量的定义块 ---
-        // 旧方法是为每个变量遍历整个函数，导致 O(V*I) 的复杂度。
-        // 新方法是遍历一次所有指令，构建一个映射，复杂度为 O(I)。
         let mut all_defining_blocks: HashMap<InstRef, HashSet<BlockRef>> = HashMap::new();
         let func = self.func();
         for (block_ref, block_data) in &func.blocks {
@@ -200,47 +198,95 @@ impl<'a> Mem2RegRunner<'a> {
             }
         }
 
-        // 克隆以避免在循环中同时持有 self 的不可变和可变借用
+        // --- 阶段 A: 基于支配边界的标准 Phi 插入 ---
+        let mut initial_phi_blocks = HashSet::new();
         let promotable_allocs_clone = self.promotable_allocs.clone();
         for (&alloc_ref, &alloc_ty) in &promotable_allocs_clone {
-            // 使用预先计算好的定义块
             let defining_blocks = match all_defining_blocks.get(&alloc_ref) {
                 Some(blocks) => blocks,
-                None => continue, // 此 alloc 没有 store 指令，无需处理
+                None => continue,
             };
 
             if defining_blocks.is_empty() {
                 continue;
             }
 
-            let mut phi_blocks = HashSet::new();
             let mut worklist: VecDeque<BlockRef> = defining_blocks.iter().copied().collect();
+            let mut processed = HashSet::new();
 
             while let Some(b) = worklist.pop_front() {
                 if let Some(frontier) = dom_frontier.frontiers.get(&b) {
                     for &f in frontier {
-                        if phi_blocks.insert(f) {
-                            worklist.push_back(f);
+                        if !self
+                            .block_params
+                            .get(&f)
+                            .map_or(false, |p| p.contains_key(&alloc_ref))
+                        {
+                            // 在此块为 alloc_ref 插入一个新的块参数
+                            let func = self.func_mut();
+                            let block = func.blocks.get_mut(f).unwrap().as_basic_mut().unwrap();
+                            let param_index = block.params.len();
+                            block.params.push(alloc_ty);
+
+                            self.block_params
+                                .entry(f)
+                                .or_default()
+                                .insert(alloc_ref, param_index);
+                            
+                            initial_phi_blocks.insert(f);
+
+                            if !processed.contains(&f) {
+                                worklist.push_back(f);
+                                processed.insert(f);
+                            }
                         }
                     }
                 }
             }
+        }
 
-            for block_ref in phi_blocks {
-                let func = self.func_mut();
-                let block = func
-                    .blocks
-                    .get_mut(block_ref)
-                    .unwrap()
-                    .as_basic_mut()
-                    .unwrap();
-                let param_index = block.params.len();
-                block.params.push(alloc_ty);
+        // --- 阶段 B: Phi 传播，确保数据流出循环和分支 ---
+        // 这一步是修复 BUG 的关键。
+        // 我们需要确保，如果一个块有 Phi，它的后继也必须有 Phi 来接收值。
+        let mut propagation_worklist: VecDeque<BlockRef> = initial_phi_blocks.into_iter().collect();
+        let mut visited_for_prop = HashSet::new();
 
-                self.block_params
-                    .entry(block_ref)
-                    .or_default()
-                    .insert(alloc_ref, param_index);
+        while let Some(block_ref) = propagation_worklist.pop_front() {
+            if !visited_for_prop.insert(block_ref) {
+                continue;
+            }
+
+            // 获取此块中所有需要 Phi 的变量
+            let phis_in_block = match self.block_params.get(&block_ref) {
+                Some(params) => params.clone(),
+                None => continue,
+            };
+
+            // 获取此块的所有后继
+            let successors = self.func().blocks[block_ref]
+                .as_basic()
+                .and_then(|bb| bb.term.as_ref())
+                .map_or(Vec::new(), |term| term.get_successors());
+
+            for succ_ref in successors {
+                for (&alloc_ref, _) in &phis_in_block {
+                    // 如果后继块还没有为这个变量设置 Phi，就给它添加一个
+                    if !self.block_params.get(&succ_ref).map_or(false, |p| p.contains_key(&alloc_ref)) {
+                        let alloc_ty = self.promotable_allocs[&alloc_ref];
+                        let func = self.func_mut();
+                        let block = func.blocks.get_mut(succ_ref).unwrap().as_basic_mut().unwrap();
+                        let param_index = block.params.len();
+                        block.params.push(alloc_ty);
+
+                        self.block_params
+                            .entry(succ_ref)
+                            .or_default()
+                            .insert(alloc_ref, param_index);
+                        
+                        // 将这个后继块也加入工作列表，以继续传播
+                        propagation_worklist.push_back(succ_ref);
+                    }
+                }
             }
         }
     }
@@ -612,3 +658,6 @@ fn replace_uses_in_control(term: &mut Control, old_val: &Value, new_val: &Value)
         Control::Unreachable => {}
     }
 }
+
+
+

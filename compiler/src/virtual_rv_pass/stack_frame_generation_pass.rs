@@ -17,7 +17,7 @@ impl CompilerPass for StackLayoutPass {
 
     fn stage(&self) -> CompilerStage {
         // 在核心 VirtualASM 阶段，寄存器分配之前运行。
-        CompilerStage::VirtualASM
+        CompilerStage::VirtualAsmOpt
     }
 
     fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
@@ -53,19 +53,10 @@ impl CompilerPass for StackLayoutPass {
 
 impl StackLayoutPass {
     /// 处理单个函数。
-    fn layout_function(func: &mut VirtRvFunc, target: &TargetInfo) -> CEResult<()> {
+        fn layout_function(func: &mut VirtRvFunc, target: &TargetInfo) -> CEResult<()> {
         let mut local_offsets = HashMap::new();
-
-        // 关键修复：为所有可能被保存的寄存器预留空间。
-        // 我们在局部变量分配区之前，先留出这部分空间。
-        // +1 是为 ra 寄存器。
-        let saved_reg_area_size =
-            ((target.callee_saved_general.len() + target.callee_saved_float.len() + 1) * 8) as i32;
-
-        // 从预留空间之后开始计算局部变量的偏移量。
-        let mut total_locals_size: i32 = saved_reg_area_size;
-
         let mut allocs = Vec::new();
+
         for block in func.blocks.values() {
             for inst in &block.insts {
                 if let VirtRvInst::StackAlloc { dest, size, align } = inst {
@@ -79,25 +70,21 @@ impl StackLayoutPass {
             return Ok(());
         }
 
-        // 为了确定性布局和潜在的更优空间利用，按对齐要求降序排序
         allocs.sort_by_key(|&(_, _, align)| std::cmp::Reverse(align));
 
-        // 从帧指针(fp)分配负向偏移量。
-        // 栈向下增长，因此局部变量位于负偏移处。
+        // 局部变量区域从偏移量 0 开始向下增长（负方向）。
+        let mut current_offset: i32 = 0;
+
         for (dest, size, align) in allocs {
-            // 将当前总大小向上对齐到当前变量所需的对齐边界
             let alignment = align as i32;
-            total_locals_size = (total_locals_size + alignment - 1) & !(alignment - 1);
-
-            // 偏移量是负的。它等于对齐后的总大小加上当前变量的大小。
-            let offset = -(total_locals_size + size as i32);
-            local_offsets.insert(dest, offset);
-
-            // 累加总大小
-            total_locals_size += size as i32;
+            // 将当前偏移量向下舍入到对齐边界
+            current_offset = (current_offset - size as i32) & !(alignment - 1);
+            local_offsets.insert(dest, current_offset);
         }
 
-        // 将计算结果存储到函数布局中，供后续 Pass 使用
+        // total_locals_size 是整个局部变量区域的大小（一个正数）。
+        let total_locals_size = -current_offset;
+
         func.layout.local_offsets = local_offsets.clone();
         func.layout.locals_total_size = total_locals_size as u32;
 
@@ -110,7 +97,6 @@ impl StackLayoutPass {
             for inst in std::mem::take(&mut block.insts) {
                 if let VirtRvInst::StackAlloc { dest, .. } = inst {
                     let offset = local_offsets[&dest];
-                    // 替换为: addi dest, fp, offset
                     new_insts.push(VirtRvInst::Addi(dest, fp_slot, offset));
                 } else {
                     new_insts.push(inst);

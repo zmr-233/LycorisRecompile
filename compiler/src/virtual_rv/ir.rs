@@ -208,13 +208,32 @@ pub struct SpillCosts {
 #[derive(Debug, Clone, Default)]
 pub struct FuncLayout {
     /// 函数栈帧所需的总大小（字节）。
-    /// 这个值会在多个阶段被更新（溢出、栈帧生成）。
     pub stack_size: u32,
     /// 存储局部变量（来自StackAlloc）的最终栈偏移量。
-    /// Key 是 StackAlloc 的目标虚拟寄存器，Value 是相对于帧指针的偏移量。
     pub local_offsets: HashMap<Slot, i32>,
-    /// 新增：由 StackLayoutPass 计算出的所有局部变量所需的总大小。
+    /// 由 StackLayoutPass 计算出的所有局部变量所需的总大小。
     pub locals_total_size: u32,
+    /// 新增：仅用于溢出槽的区域大小。
+    /// 修复：将此字段设为 pub，以便 PostAllocCleanupPass 可以访问。
+    pub spill_area_size: u32,
+}
+
+// 新增：为 FuncLayout 实现方法
+impl FuncLayout {
+    /// 为溢出或分割分配一个栈槽，并返回其相对于帧指针的偏移量。
+    pub fn allocate_stack_slot(&mut self, size: u32, align: u32) -> i32 {
+        // 确保对齐
+        let align_mask = align - 1;
+        let current_offset = self.spill_area_size;
+        let aligned_offset = (current_offset + align_mask) & !align_mask;
+
+        self.spill_area_size = aligned_offset + size;
+
+        // 溢出槽通常位于帧指针之下，所以偏移量是负数。
+        // 我们假设局部变量区域在溢出区域之上。
+        // 偏移量 = -(局部变量大小 + 新分配的槽的偏移)
+        -(self.locals_total_size as i32 + aligned_offset as i32 + size as i32)
+    }
 }
 
 //==============================================================================

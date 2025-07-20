@@ -54,7 +54,7 @@ impl Timer {
         };
         // 关键修复 2: 直接调用导入的宏，无需 $crate:: 前缀
         compiler_log!(debug, timer.phase, "Start {}", timer.name);
-        
+
         timer
     }
 
@@ -131,7 +131,8 @@ macro_rules! vasm_log {
 #[macro_export]
 macro_rules! regalloc_log {
     ($level:ident, $($arg:tt)*) => {
-        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::ASM, $($arg)*)
+        // 修复：将日志阶段与 Pass 的实际阶段对齐
+        $crate::compiler_log!($level, $crate::pipeline::CompilerStage::VirtualAsmOpt, $($arg)*)
     };
 }
 
