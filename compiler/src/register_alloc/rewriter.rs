@@ -13,10 +13,9 @@ use super::{
     target_info::{PhysicalReg, TargetInfo},
 };
 use crate::{
-    regalloc_log,
-    virtual_rv::ir::{self as vr, VirtRvBlockLabel, VirtRvFunc, VirtRvInst, VirtRvTerm},
+    regalloc_log, register_alloc::interference::get_move_regs, virtual_rv::ir::{self as vr, VirtRvBlockLabel, VirtRvFunc, VirtRvInst, VirtRvTerm}
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 // --- 类型别名，与 greedy.rs 保持一致 ---
 pub type Allocation = HashMap<LiveReg, PhysicalReg>;
@@ -29,7 +28,7 @@ pub type Allocation = HashMap<LiveReg, PhysicalReg>;
 ///
 /// 此函数会遍历整个函数，将虚拟寄存器替换为分配好的物理寄存器。
 /// 它还会处理调用约定，确保 call 指令的返回值被正确移动。
-pub fn apply_allocation(func: &mut vr::VirtRvFunc, allocation: &Allocation) {
+pub fn apply_allocation(func: &mut vr::VirtRvFunc, allocation: &Allocation, target: &TargetInfo) {
     regalloc_log!(info, "应用最终寄存器分配方案到函数 '{}'", func.name);
 
     let mut final_map: HashMap<LiveReg, LiveReg> = HashMap::new();
@@ -41,17 +40,33 @@ pub fn apply_allocation(func: &mut vr::VirtRvFunc, allocation: &Allocation) {
         let original_insts = std::mem::take(&mut block.insts);
         let mut new_insts = Vec::with_capacity(original_insts.len());
 
-        for inst in original_insts {
+        // 1. 识别并分离出块尾的并行移动指令
+        let mut tail_moves = Vec::new();
+        let mut body_insts = Vec::new();
+        let mut is_tail = true;
+        for inst in original_insts.into_iter().rev() {
+            if is_tail && is_move_inst(&inst) {
+                tail_moves.push(inst);
+            } else {
+                is_tail = false;
+                body_insts.push(inst);
+            }
+        }
+        body_insts.reverse();
+        tail_moves.reverse();
+
+        // 2. 顺序重写主体指令
+        for inst in body_insts {
             let mut rewritten_inst = inst.clone();
             rewritten_inst.remap_regs(&final_map);
             new_insts.push(rewritten_inst);
 
-            // 如果刚刚处理的是一条有返回值的 Call 指令，并且其目标寄存器
-            // 与ABI规定的返回寄存器不同，则在其后插入一条必要的 move 指令。
+            // 处理调用返回值的移动（逻辑保持不变）
             if let vr::VirtRvInst::Call { dest, .. } = &inst {
                 if let Some(vreg) = call_dest_to_livereg(*dest) {
                     if let Some(&preg_livereg) = final_map.get(&vreg) {
-                        let return_livereg = physical_to_livereg(get_return_reg_for_livereg(vreg));
+                        let return_livereg =
+                            physical_to_livereg(get_return_reg_for_livereg(vreg, target));
                         if preg_livereg != return_livereg {
                             let mv_inst = create_move_inst(preg_livereg, return_livereg);
                             new_insts.push(mv_inst);
@@ -60,6 +75,13 @@ pub fn apply_allocation(func: &mut vr::VirtRvFunc, allocation: &Allocation) {
                 }
             }
         }
+
+        // 3. 使用并行复制算法重写尾部移动指令
+        if !tail_moves.is_empty() {
+            let parallel_moves = rewrite_parallel_moves(&tail_moves, &final_map, target);
+            new_insts.extend(parallel_moves);
+        }
+
         block.insts = new_insts;
         block.term.remap_regs(&final_map);
     }
@@ -68,7 +90,102 @@ pub fn apply_allocation(func: &mut vr::VirtRvFunc, allocation: &Allocation) {
     func.args.clear();
     func.fargs.clear();
 }
+/// 核心修复：实现并行复制算法。
+///
+/// # 参数
+/// - `moves`: 一个块尾部的 `mv` 指令序列。
+/// - `alloc_map`: 从虚拟寄存器到物理寄存器的映射。
+/// - `target`: 目标架构信息，用于获取临时寄存器。
+fn rewrite_parallel_moves(
+    moves: &[vr::VirtRvInst],
+    alloc_map: &HashMap<LiveReg, LiveReg>,
+    target: &TargetInfo,
+) -> Vec<vr::VirtRvInst> {
+    let mut rewritten_moves = Vec::new();
+    let mut copies: Vec<(LiveReg, LiveReg)> = Vec::new(); // (dest, src)
+    let mut locs: HashMap<LiveReg, LiveReg> = HashMap::new(); // vreg -> current location (preg)
+    let mut p_to_v: HashMap<LiveReg, LiveReg> = HashMap::new(); // preg -> vreg occupying it
 
+    // 1. 初始化
+    for inst in moves {
+        if let Some((dest_v, src_v)) = get_move_regs(inst) {
+            let dest_p = *alloc_map.get(&dest_v).unwrap_or(&dest_v);
+            let src_p = *alloc_map.get(&src_v).unwrap_or(&src_v);
+
+            if dest_p == src_p {
+                continue; // 忽略 mv p, p
+            }
+            copies.push((dest_p, src_p));
+            locs.insert(dest_p, dest_p);
+            locs.insert(src_p, src_p);
+            p_to_v.insert(dest_p, dest_p);
+            p_to_v.insert(src_p, src_p);
+        }
+    }
+
+    let mut ready = VecDeque::new();
+    let mut pending: HashMap<LiveReg, LiveReg> = HashMap::new(); // src -> dest
+
+    // 2. 填充初始的 ready 和 pending 队列
+    for (dest, src) in copies {
+        if locs[&src] == dest {
+            // 这是一个交换，例如 a->b, b->a
+            pending.insert(src, dest);
+        } else {
+            ready.push_back((dest, src));
+        }
+    }
+
+    // 3. 处理无环依赖
+    while let Some((dest, src)) = ready.pop_front() {
+        rewritten_moves.push(create_move_inst(dest, locs[&src]));
+        locs.insert(src, dest); // src 的值现在在 dest 中
+
+        if let Some(new_dest) = pending.remove(&dest) {
+            ready.push_back((new_dest, dest));
+        }
+    }
+
+    // 4. 处理循环依赖
+    while let Some((first_src, _)) = pending.clone().into_iter().next() {
+    // 寻找一个安全的临时寄存器。
+    // 它不能是当前所有并行移动涉及到的任何一个物理寄存器。
+    let used_pregs: HashSet<LiveReg> = locs.values().copied().collect();
+    let temp_reg = target
+        .allocatable_general_regs // 或 allocatable_float_regs
+        .iter()
+        .map(|&p| physical_to_livereg(p))
+        .find(|p| !used_pregs.contains(p))
+        .expect("No free temporary register found for parallel move cycle breaking!");
+        // 在生产级编译器中，这里应该处理找不到寄存器的情况，例如通过溢出。
+
+    // 使用找到的安全临时寄存器打破循环
+    let mut current_src = first_src;
+    rewritten_moves.push(create_move_inst(temp_reg, locs[&current_src]));
+
+    // 沿着环进行移动，直到回到起点
+    loop {
+        let current_dest = pending.remove(&current_src).unwrap();
+        rewritten_moves.push(create_move_inst(locs[&current_src], locs[&current_dest]));
+        locs.insert(current_src, locs[&current_dest]); // 更新位置信息
+
+        if current_dest == first_src {
+            break; // 环已处理完毕
+        }
+        current_src = current_dest;
+    }
+
+    // 将暂存在 temp 中的初始值移到最终位置
+    rewritten_moves.push(create_move_inst(locs[&first_src], temp_reg));
+}
+
+    rewritten_moves
+}
+
+/// 辅助函数：检查指令是否是 move 指令。
+fn is_move_inst(inst: &vr::VirtRvInst) -> bool {
+    matches!(inst, vr::VirtRvInst::Mv(..) | vr::VirtRvInst::FmvD(..))
+}
 /// 根据溢出列表重写函数，为指定的虚拟寄存器插入加载和存储指令。
 pub fn rewrite_for_spill(func: &mut vr::VirtRvFunc, spills: &Vec<LiveReg>, target: &TargetInfo) {
     if spills.is_empty() {
@@ -245,7 +362,12 @@ impl<'a> SpillRewriter<'a> {
                 for d in defs {
                     if spills_set.contains(&d) {
                         let offset = self.spill_map[&d];
-                        new_insts.push(create_store_inst(d, offset, self.target));
+                        // 关键修复：
+                        // 检查定义的寄存器 `d` 是否因为也是一个 `use` 而被重映射。
+                        // 如果是，我们必须存储新的临时寄存器中的值。
+                        // 否则，我们存储原始定义寄存器的值。
+                        let reg_to_store = remap.get(&d).copied().unwrap_or(d);
+                        new_insts.push(create_store_inst(reg_to_store, offset, self.target));
                     }
                 }
             }
@@ -287,7 +409,7 @@ impl<'a> GlobalSplitRewriter<'a> {
         }
     }
 
-        fn run(&mut self) {
+    fn run(&mut self) {
         let mut remap = HashMap::new();
         remap.insert(self.reg_to_split, self.part2_reg);
 
@@ -400,9 +522,13 @@ impl<'a> LocalSplitRewriter<'a> {
     fn run(&mut self) {
         // 1. 为分割点分配一个栈槽。
         let stack_offset = self.func.layout.allocate_stack_slot(8, 8);
-        
+
         // 2. 为分割后的第二部分创建一个新的临时虚拟寄存器。
-        let part2_reg = new_temp_for(&mut self.func.slot_count, &mut self.func.fslot_count, self.reg_to_split);
+        let part2_reg = new_temp_for(
+            &mut self.func.slot_count,
+            &mut self.func.fslot_count,
+            self.reg_to_split,
+        );
 
         let block = self.func.blocks.get_mut(&self.block_label).unwrap();
 
@@ -664,10 +790,10 @@ fn call_dest_to_livereg(dest: vr::CallDest) -> Option<LiveReg> {
     }
 }
 
-fn get_return_reg_for_livereg(reg: LiveReg) -> PhysicalReg {
+fn get_return_reg_for_livereg(reg: LiveReg, target: &TargetInfo) -> PhysicalReg {
     match reg {
-        LiveReg::Int(_) => PhysicalReg::A0,
-        LiveReg::Float(_) => PhysicalReg::Fa0,
+        LiveReg::Int(_) => target.return_val_reg,
+        LiveReg::Float(_) => target.float_return_val_reg,
     }
 }
 

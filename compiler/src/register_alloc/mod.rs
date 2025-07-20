@@ -82,7 +82,7 @@ impl CompilerPass for RegisterAllocPass {
             let mut loop_count = 0;
             const MAX_ALLOC_ITERATIONS: u32 = 500; // 一个合理的上限，防止无限循环
 
-                    'alloc: loop {
+            'alloc: loop {
                 loop_count += 1;
                 if loop_count > MAX_ALLOC_ITERATIONS {
                     regalloc_log!(
@@ -92,6 +92,7 @@ impl CompilerPass for RegisterAllocPass {
                         func.name
                     );
 
+                    // 运行一次分配来找出当前所有无法处理的寄存器
                     let liveness = liveness::analyze(func, &target);
                     let intervals = live_interval::analyze(func, &liveness, &target);
                     let mut hints = interference::analyze_optimization_hints(func);
@@ -104,11 +105,12 @@ impl CompilerPass for RegisterAllocPass {
                     let (_, unhandled) = allocator.run_with_splitting_support();
 
                     if !unhandled.is_empty() {
+                        // 强制溢出所有这些寄存器
                         rewriter::rewrite_for_spill(func, &unhandled, &target);
-                        
+
                         // 关键修复：重置循环计数器，给分配器一个全新的机会。
-                        loop_count = 0; 
-                        
+                        //loop_count = 0;
+
                         continue 'alloc;
                     } else {
                         // 理论上，如果 unhandled 为空，我们应该已经成功了，
@@ -118,8 +120,9 @@ impl CompilerPass for RegisterAllocPass {
                             &intervals,
                             &func.spill_costs,
                             &mut hints,
-                        ).run_with_splitting_support();
-                        rewriter::apply_allocation(func, &final_alloc);
+                        )
+                        .run_with_splitting_support();
+                        rewriter::apply_allocation(func, &final_alloc, &target);
                         break 'alloc;
                     }
                 }
@@ -140,7 +143,7 @@ impl CompilerPass for RegisterAllocPass {
                 // --- 步骤 4: 决策：成功、分割还是溢出？ ---
                 if unhandled.is_empty() {
                     regalloc_log!(info, "Allocation successful for '{}'.", func.name);
-                    rewriter::apply_allocation(func, &allocation);
+                    rewriter::apply_allocation(func, &allocation, &target); // 传递 target
                     break 'alloc;
                 }
 
@@ -150,62 +153,46 @@ impl CompilerPass for RegisterAllocPass {
                     unhandled.len()
                 );
 
-                let mut ir_modified_this_cycle = false;
-                let mut regs_to_spill = Vec::new();
+                // --- 核心修复：增量式重写策略 ---
+                // 策略：一次只修复一个问题，然后立即重启分配流程，以避免IR爆炸。
 
-                // 阶段 4a: 尝试分割所有未处理的区间
-                for reg in unhandled {
-                    let interval = &intervals[&reg];
+                // 阶段 4a: 尝试找到并分割 *一个* 合适的区间。
+                for reg in &unhandled {
+                    let interval = &intervals[reg];
                     let total_length: u32 = interval.ranges.iter().map(|r| r.end - r.start).sum();
                     const MIN_SPLIT_LENGTH_THRESHOLD: u32 = 30;
 
                     if total_length < MIN_SPLIT_LENGTH_THRESHOLD {
-                        regalloc_log!(
-                            warn,
-                            "Interval for {:?} is too short (len={}) to split further. Forcing spill.",
-                            reg,
-                            total_length
-                        );
-                        regs_to_spill.push(reg);
-                        continue;
+                        continue; // 区间太短，不适合分割，跳过
                     }
 
                     let success = if interval.ranges.len() > 1 {
-                        rewriter::try_split_global_interval(func, reg, interval, &target)
+                        rewriter::try_split_global_interval(func, *reg, interval, &target)
                     } else {
-                        rewriter::try_split_local_interval(func, reg, interval, &target)
+                        rewriter::try_split_local_interval(func, *reg, interval, &target)
                     };
 
                     if success {
-                        ir_modified_this_cycle = true;
-                    } else {
-                        regs_to_spill.push(reg);
+                        regalloc_log!(
+                            info,
+                            "Successfully split interval for {:?}. Restarting allocation cycle.",
+                            reg
+                        );
+                        // 成功分割了一个，立即重启主循环
+                        continue 'alloc;
                     }
                 }
 
-                // 阶段 4b: 溢出所有无法分割或不值得分割的区间
-                if !regs_to_spill.is_empty() {
-                    regalloc_log!(
-                        warn,
-                        "Could not split (or chose not to split) {} intervals. Spilling them.",
-                        regs_to_spill.len()
-                    );
-                    rewriter::rewrite_for_spill(func, &regs_to_spill, &target);
-                    ir_modified_this_cycle = true;
-                }
-
-                // 阶段 4c: 决策是否重启循环
-                if ir_modified_this_cycle {
-                    regalloc_log!(
-                        info,
-                        "IR rewritten for splitting/spilling. Restarting allocation cycle."
-                    );
-                    continue 'alloc;
-                } else {
-                    panic!(
-                        "Register allocator stuck: unhandled intervals exist but no rewrite occurred."
-                    );
-                }
+                // 阶段 4b: 如果无法分割任何区间，则溢出所有未处理的区间。
+                // 这是一个确保算法能继续进行的最终手段。
+                regalloc_log!(
+                    warn,
+                    "Could not find any suitable intervals to split. Spilling all {} unhandled intervals.",
+                    unhandled.len()
+                );
+                rewriter::rewrite_for_spill(func, &unhandled, &target);
+                // 溢出后，重启主循环
+                continue 'alloc;
             }
         }
 

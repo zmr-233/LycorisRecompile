@@ -136,17 +136,24 @@ impl<'a> LivenessAnalyzer<'a> {
     }
 
     /// 步骤 3: 求解数据流方程。
-    fn solve_dataflow(&mut self) {
+        fn solve_dataflow(&mut self) {
+        // 关键修复：获取控制流图的逆后序（RPO）
+        // 这是进行反向数据流分析时最高效的迭代顺序。
+        let rpo: Vec<_> = super::live_interval::get_rpo(self.func).into_iter().rev().collect();
+
+
         let mut changed = true;
         while changed {
             changed = false;
-            // 为了获得更快的收敛速度，我们按逆后序遍历块。
-            // 这里为了简单起见，我们直接迭代所有块，这在功能上是正确的。
-            for (label, _) in &self.func.blocks {
+            
+            // 关键修复：按逆后序的反向（即后序）遍历块。
+            // 这确保了活跃性信息能以最快的速度在CFG中反向传播，
+            // 特别是能正确处理循环，确保循环变量的活跃性被正确计算。
+            for &label in &rpo {
                 // --- 计算 live_out ---
                 // live_out[B] = UNION(live_in[S]) for all successors S of B
                 let mut new_live_out = LiveSet::new();
-                if let Some(succs) = self.successors.get(label) {
+                if let Some(succs) = self.successors.get(&label) {
                     for succ_label in succs {
                         if let Some(succ_live_in) = self.result.live_in.get(succ_label) {
                             new_live_out.extend(succ_live_in);
@@ -156,8 +163,8 @@ impl<'a> LivenessAnalyzer<'a> {
 
                 // --- 计算 live_in ---
                 // live_in[B] = use[B] UNION (live_out[B] - def[B])
-                let use_b = self.use_sets.get(label).unwrap();
-                let def_b = self.def_sets.get(label).unwrap();
+                let use_b = self.use_sets.get(&label).unwrap();
+                let def_b = self.def_sets.get(&label).unwrap();
                 let mut live_out_minus_def = new_live_out.clone();
                 live_out_minus_def.retain(|v| !def_b.contains(v));
 
@@ -165,14 +172,14 @@ impl<'a> LivenessAnalyzer<'a> {
                 new_live_in.extend(live_out_minus_def);
 
                 // --- 检查是否有变化 ---
-                let old_live_in = self.result.live_in.entry(*label).or_default();
+                let old_live_in = self.result.live_in.entry(label).or_default();
                 if *old_live_in != new_live_in {
                     *old_live_in = new_live_in;
                     changed = true;
                 }
 
                 // 更新 live_out
-                self.result.live_out.insert(*label, new_live_out);
+                self.result.live_out.insert(label, new_live_out);
             }
         }
     }

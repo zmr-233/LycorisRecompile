@@ -51,7 +51,7 @@ fn livereg_to_physical(reg: LiveReg) -> Option<PhysicalReg> {
 }
 
 /// 如果指令是 move 指令，则返回 (dest, src) 的 LiveReg 对。
-fn get_move_regs(inst: &vr::VirtRvInst) -> Option<(LiveReg, LiveReg)> {
+pub fn get_move_regs(inst: &vr::VirtRvInst) -> Option<(LiveReg, LiveReg)> {
     match inst {
         vr::VirtRvInst::Mv(dest, src) => Some((LiveReg::Int(*dest), LiveReg::Int(*src))),
         vr::VirtRvInst::FmvD(dest, src) => Some((LiveReg::Float(*dest), LiveReg::Float(*src))),
