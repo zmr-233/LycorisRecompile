@@ -52,7 +52,7 @@ impl DeadCodeEliminator {
             blocks.insert(func.entry);
 
             // 从SSA构造信息收集所有块
-            if let Some(info) = &func.ssa_construction_info {
+            if let Some(info) = module.ref_pool.get_ssa_construction_info(func_ref) {
                 for (block, preds) in &info.block_predecessors {
                     blocks.insert(*block);
                     for &pred in preds {
@@ -95,9 +95,7 @@ impl DeadCodeEliminator {
         Self::cleanup_block_references(module, func_ref, &unreachable_blocks)?;
 
         // 5. 清理SSA构造信息中的不可达块相关数据
-        if let Some(construction_info) =
-            &mut module.ref_pool.functions[func_ref].ssa_construction_info
-        {
+        if let Some(construction_info) = module.ref_pool.get_ssa_construction_info_mut(func_ref) {
             // 清理placeholder_values中引用不可达块的条目
             construction_info
                 .placeholder_values

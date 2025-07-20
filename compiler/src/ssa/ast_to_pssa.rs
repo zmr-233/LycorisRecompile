@@ -116,8 +116,8 @@ impl AstToPSSABuilder {
             .ref_pool
             .functions
             .iter()
-            .filter_map(|(_func_ref, func)| {
-                if func.ssa_construction_info.is_none() && !func.is_external {
+            .filter_map(|(func_ref, func)| {
+                if !self.module.ref_pool.has_ssa_construction_info(func_ref) && !func.is_external {
                     Some(format!(
                         "Function '{}' missing SSA construction info",
                         func.name
@@ -295,7 +295,9 @@ impl AstToPSSABuilder {
                 .collect(),
         };
 
-        self.module.ref_pool.functions[func_ref].ssa_construction_info = Some(construction_info);
+        self.module
+            .ref_pool
+            .set_ssa_construction_info(func_ref, construction_info);
     }
 
     fn set_current_block(&mut self, block: BasicBlockRef) {
@@ -318,7 +320,7 @@ impl AstToPSSABuilder {
                 ConstValue::Float32 { .. } => self.module.float32_ty(),
             },
             Value::Inst { inst: inst_ref } => self.module.ref_pool.type_of(inst_ref),
-            Value::FnParam { idx } => {
+            Value::FnParam { func: _, idx } => {
                 let func = self.current_function();
                 func.param_type(idx)
             }
@@ -1091,7 +1093,10 @@ impl AstToPSSABuilder {
                         }
 
                         let mem_ref = self.mem_placeholder();
-                        let mem = Value::ArrayMem { mem: mem_ref };
+                        let mem = Value::ArrayMem {
+                            func: self.cur_func.unwrap(),
+                            mem: mem_ref,
+                        };
                         let index_values = self.module.ref_pool.intern_values(index_values);
                         let inst = Instruction::ArrayGet {
                             mem,
@@ -1338,7 +1343,10 @@ impl AstToPSSABuilder {
                 }
 
                 let mem_ref = self.mem_placeholder();
-                let mem_val = Value::ArrayMem { mem: mem_ref };
+                let mem_val = Value::ArrayMem {
+                    func: self.cur_func.unwrap(),
+                    mem: mem_ref,
+                };
                 let index_values = self.module.ref_pool.intern_values(index_values);
 
                 let new_array = self.create_push_inst(
@@ -1459,7 +1467,10 @@ impl AstToPSSABuilder {
                 } else {
                     // 局部数组
                     let mem_ref = self.mem_placeholder();
-                    let mem = Value::ArrayMem { mem: mem_ref };
+                    let mem = Value::ArrayMem {
+                        func: self.cur_func.unwrap(),
+                        mem: mem_ref,
+                    };
 
                     let dims_vec: Vec<Option<u32>> = item
                         .ty
@@ -1550,6 +1561,7 @@ impl AstToPSSABuilder {
                     let init = self.parse_array_init(ctx, item.init, &item.ty);
 
                     let mem = Value::ArrayMem {
+                        func: self.cur_func.unwrap(),
                         mem: self.mem_placeholder(),
                     };
                     let array_val = self.create_push_inst(
@@ -1589,7 +1601,10 @@ impl AstToPSSABuilder {
 
         // 添加参数到符号表
         for (idx, param) in func_decl.params.iter().enumerate() {
-            let param_val = Value::FnParam { idx: idx as u32 };
+            let param_val = Value::FnParam {
+                func: self.cur_func.unwrap(),
+                idx: idx as u32,
+            };
             let param_ty = self.convert_type(&param.ty);
             self.define_var(param.name.clone(), param_val, param_ty);
         }

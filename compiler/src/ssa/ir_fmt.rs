@@ -36,35 +36,35 @@ impl Module {
         let mut definitions = Vec::new();
         let mut all_externals = Vec::new();
 
-        for (_, func) in self.ref_pool.functions.iter() {
+        for (func_ref, func) in self.ref_pool.functions.iter() {
             if func.is_external {
-                all_externals.push(func);
+                all_externals.push((func_ref, func));
             } else {
-                definitions.push(func);
+                definitions.push((func_ref, func));
             }
         }
 
         // A. 有函数体的函数
-        for (i, func) in definitions.iter().enumerate() {
+        for (i, (func_ref, func)) in definitions.iter().enumerate() {
             if i > 0 {
                 writeln!(&mut result).unwrap();
             }
-            write!(&mut result, "{}", self.format_function(func)).unwrap();
+            write!(&mut result, "{}", self.format_function(*func_ref, func)).unwrap();
         }
 
         // B. 外部函数声明
         let mut used_external_funcs: Vec<_> = all_externals
             .into_iter()
-            .filter(|func| self.used_external_functions.contains(&func.name))
+            .filter(|(_, func)| self.used_external_functions.contains(&func.name))
             .collect();
-        used_external_funcs.sort_by(|a, b| a.name.cmp(&b.name));
+        used_external_funcs.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
 
         if !used_external_funcs.is_empty() {
             if !definitions.is_empty() {
                 writeln!(&mut result).unwrap();
             }
-            for func in used_external_funcs {
-                write!(&mut result, "{}", self.format_function(func)).unwrap();
+            for (func_ref, func) in used_external_funcs {
+                write!(&mut result, "{}", self.format_function(func_ref, func)).unwrap();
             }
         }
 
@@ -73,7 +73,7 @@ impl Module {
     }
 
     /// 格式化函数
-    pub fn format_function(&self, func: &Function) -> String {
+    pub fn format_function(&self, func_ref: FunctionRef, func: &Function) -> String {
         let mut result = String::new();
 
         // 函数签名
@@ -107,7 +107,7 @@ impl Module {
         writeln!(&mut result, " {{").unwrap();
 
         // SSA 构造信息 -- 调试用
-        if let Some(info) = &func.ssa_construction_info {
+        if let Some(info) = self.ref_pool.get_ssa_construction_info(func_ref) {
             writeln!(&mut result, "        # SSA 构造信息:").unwrap();
             if !info.undef_vars.is_empty() {
                 writeln!(&mut result, "        # 未定义变量:").unwrap();
@@ -483,6 +483,7 @@ impl Module {
 
 /// 格式化函数（独立函数版本）
 pub fn format_function_standalone(
+    func_ref: FunctionRef,
     func: &Function,
     module: &Module,
 ) -> String {
@@ -519,7 +520,7 @@ pub fn format_function_standalone(
     writeln!(&mut result, " {{").unwrap();
 
     // SSA 构造信息（调试用）
-    if let Some(info) = &func.ssa_construction_info {
+    if let Some(info) = module.ref_pool.get_ssa_construction_info(func_ref) {
         writeln!(&mut result, "        # SSA 构造信息:").unwrap();
         if !info.undef_vars.is_empty() {
             writeln!(&mut result, "        # 未定义变量:").unwrap();
@@ -919,7 +920,7 @@ impl<'a> DebugFormatter<'a> {
             writeln!(&mut result, "函数 '{}' (ref: {})", func.name, func_ref).unwrap();
 
             if self.show_ssa_info {
-                if let Some(info) = &func.ssa_construction_info {
+                if let Some(info) = self.module.ref_pool.get_ssa_construction_info(func_ref) {
                     writeln!(&mut result, "    SSA 构造信息:").unwrap();
                     writeln!(&mut result, "        变量总数: {}", info.variables.len()).unwrap();
                     writeln!(
@@ -938,7 +939,7 @@ impl<'a> DebugFormatter<'a> {
                 }
             }
 
-            writeln!(&mut result, "{}", self.module.format_function(func)).unwrap();
+            writeln!(&mut result, "{}", self.module.format_function(func_ref, func)).unwrap();
             writeln!(&mut result).unwrap();
         }
 

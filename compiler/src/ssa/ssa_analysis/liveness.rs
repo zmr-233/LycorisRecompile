@@ -24,16 +24,17 @@ pub struct LivenessInfo {
 
 impl LivenessInfo {
     /// 计算函数的活跃性信息
-    pub fn compute(module: &Module, func: &Function) -> Self {
+    pub fn compute(module: &Module, func_ref: FunctionRef) -> Self {
         let mut live_in: HashMap<BasicBlockRef, HashSet<String>> = HashMap::new();
         let mut live_out: HashMap<BasicBlockRef, HashSet<String>> = HashMap::new();
         let mut defs: HashMap<BasicBlockRef, HashSet<String>> = HashMap::new();
         let mut uses: HashMap<BasicBlockRef, HashSet<String>> = HashMap::new();
 
         // 获取SSA构造信息
-        let construction_info = func
-            .ssa_construction_info
-            .as_ref()
+        let func = &module.ref_pool.functions[func_ref];
+        let construction_info = module
+            .ref_pool
+            .get_ssa_construction_info(func_ref)
             .expect("Missing SSA construction info for liveness analysis");
 
         // 1. 初始化每个块的def和use集合

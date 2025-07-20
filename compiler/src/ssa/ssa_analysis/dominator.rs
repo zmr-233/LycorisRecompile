@@ -26,7 +26,8 @@ pub struct DominatorTree {
 
 impl DominatorTree {
     /// 计算函数的支配树
-    pub fn compute(module: &Module, func: &Function) -> Self {
+    pub fn compute(module: &Module, func_ref: FunctionRef) -> Self {
+        let func = &module.ref_pool.functions[func_ref];
         let entry = func.entry;
 
         // 1. 计算逆后序遍历(RPO)
@@ -51,7 +52,7 @@ impl DominatorTree {
             let w = rpo[i];
 
             // 对每个前驱
-            if let Some(preds) = get_predecessors(func, w) {
+            if let Some(preds) = get_predecessors(module, func_ref, w) {
                 for &v in preds {
                     let u = eval(&mut ancestor, &mut best, &semi, &rpo_number, v);
                     if let Some(&semi_u) = semi.get(&u) {
@@ -229,9 +230,14 @@ fn compute_rpo(
 }
 
 /// 获取块的前驱
-fn get_predecessors(func: &Function, block: BasicBlockRef) -> Option<&Vec<BasicBlockRef>> {
-    func.ssa_construction_info
-        .as_ref()?
+fn get_predecessors(
+    module: &Module,
+    func_ref: FunctionRef,
+    block: BasicBlockRef,
+) -> Option<&Vec<BasicBlockRef>> {
+    module
+        .ref_pool
+        .get_ssa_construction_info(func_ref)?
         .block_predecessors
         .get(&block)
 }

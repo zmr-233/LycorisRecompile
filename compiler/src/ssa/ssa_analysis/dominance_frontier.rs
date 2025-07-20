@@ -17,7 +17,7 @@ pub struct DominanceFrontiers {
 
 impl DominanceFrontiers {
     /// 基于支配树计算支配边界
-    pub fn compute(func: &Function, dom_tree: &DominatorTree) -> Self {
+    pub fn compute(module: &Module, func_ref: FunctionRef, dom_tree: &DominatorTree) -> Self {
         let mut frontiers: HashMap<BasicBlockRef, HashSet<BasicBlockRef>> = HashMap::new();
 
         // 初始化所有块的空边界集合
@@ -27,7 +27,7 @@ impl DominanceFrontiers {
         }
 
         // 额外确保所有前驱关系中提到的块都被初始化
-        if let Some(construction_info) = &func.ssa_construction_info {
+        if let Some(construction_info) = module.ref_pool.get_ssa_construction_info(func_ref) {
             for (block, preds) in &construction_info.block_predecessors {
                 frontiers.entry(*block).or_insert_with(HashSet::new);
                 for &pred in preds {
@@ -39,7 +39,7 @@ impl DominanceFrontiers {
         // 对每个块计算支配边界
         for &block in &dom_tree.rpo {
             // 获取块的前驱
-            if let Some(construction_info) = &func.ssa_construction_info {
+            if let Some(construction_info) = module.ref_pool.get_ssa_construction_info(func_ref) {
                 if let Some(preds) = construction_info.block_predecessors.get(&block) {
                     // 如果块有多个前驱，可能是join点
                     if preds.len() > 1 {
@@ -121,7 +121,12 @@ impl DominanceFrontiers {
 
     /// 验证支配边界的正确性（用于调试）
     #[cfg(debug_assertions)]
-    pub fn verify(&self, func: &Function, dom_tree: &DominatorTree) -> Result<(), String> {
+    pub fn verify(
+        &self,
+        module: &Module,
+        func_ref: FunctionRef,
+        dom_tree: &DominatorTree,
+    ) -> Result<(), String> {
         for (&block, frontier) in &self.frontiers {
             for &df_block in frontier {
                 // 验证定义：block应该支配df_block的某个前驱，但不严格支配df_block
@@ -136,7 +141,8 @@ impl DominanceFrontiers {
 
                 // 2. block应该支配df_block的至少一个前驱
                 let mut dominates_pred = false;
-                if let Some(construction_info) = &func.ssa_construction_info {
+                if let Some(construction_info) = module.ref_pool.get_ssa_construction_info(func_ref)
+                {
                     if let Some(preds) = construction_info.block_predecessors.get(&df_block) {
                         for &pred in preds {
                             if dom_tree.dominates(block, pred) {
@@ -197,12 +203,13 @@ impl DominanceFrontierUpdater {
         &mut self,
         from: BasicBlockRef,
         to: BasicBlockRef,
-        func: &Function,
+        module: &Module,
+        func_ref: FunctionRef,
         _dom_tree: &DominatorTree,
     ) {
         // 检查to是否还有其他前驱
         let mut other_preds = 0;
-        if let Some(construction_info) = &func.ssa_construction_info {
+        if let Some(construction_info) = module.ref_pool.get_ssa_construction_info(func_ref) {
             if let Some(preds) = construction_info.block_predecessors.get(&to) {
                 other_preds = preds.iter().filter(|&&p| p != from).count();
             }

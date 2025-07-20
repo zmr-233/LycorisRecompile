@@ -64,9 +64,11 @@ impl PSSAToSSAConverter {
         // 获取SSA构造信息
         let construction_info = {
             let func = &module.ref_pool.functions[func_ref];
-            func.ssa_construction_info.clone().ok_or_else(|| {
-                format!("Missing SSA construction info for function {}", func.name)
-            })?
+            module
+                .ref_pool
+                .get_ssa_construction_info(func_ref)
+                .ok_or_else(|| format!("Missing SSA construction info for function {}", func.name))?
+                .clone()
         };
 
         // Debug: 仅在有占位符时打印映射信息
@@ -113,7 +115,7 @@ impl PSSAToSSAConverter {
         }
 
         // 清理构造信息
-        module.ref_pool.functions[func_ref].ssa_construction_info = None;
+        module.ref_pool.remove_ssa_construction_info(func_ref);
 
         Ok(())
     }
@@ -329,7 +331,7 @@ impl PSSAToSSAConverter {
                             return Ok(inst_data.ty);
                         }
                     }
-                    Value::FnParam { idx } => {
+                    Value::FnParam { func: _, idx } => {
                         if let Some(&ty) = func.signature.params.get(*idx as usize) {
                             return Ok(ty);
                         }

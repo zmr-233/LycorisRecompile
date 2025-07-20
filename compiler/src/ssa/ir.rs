@@ -68,7 +68,7 @@ pub enum TypeData {
 }
 
 /// 数组描述 -- 仅仅用于ArrayAlloc构造数组使用
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ArrayDesc {
     /// 元素类型
     pub elem: TypeRef,
@@ -94,14 +94,14 @@ pub enum Value {
     #[strum(serialize = "%inst.{inst}")]
     Inst { inst: InstructionRef },
     /// 函数参数
-    #[strum(serialize = "arg.{idx}")]
-    FnParam { idx: u32 },
+    #[strum(serialize = "%arg.{func}.{idx}")]
+    FnParam { func: FunctionRef, idx: u32 },
     /// 块参数
     #[strum(serialize = "%bb{block}.p{idx}")]
     BlockParam { block: BasicBlockRef, idx: u32 },
     /// 数组内存版本
-    #[strum(serialize = "#mem.{mem}")]
-    ArrayMem { mem: ArrayMemRef },
+    #[strum(serialize = "#mem.{func}.{mem}")]
+    ArrayMem { func: FunctionRef, mem: ArrayMemRef },
     /// 全局符号 -- 仅标量
     #[strum(serialize = "@{sym}")]
     GlobalSymbol { sym: GlobalRef },
@@ -135,7 +135,7 @@ pub enum ConstValue {
 //==============================================================================
 
 /// 数组内存信息
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ArrayMem {
     /// 内存版本号
     pub version: u32,
@@ -154,7 +154,7 @@ pub struct ArrayMem {
 }
 
 /// 数组维度信息
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ArrayDims {
     /// 各维度大小
     pub sizes: U32Vec,
@@ -163,7 +163,7 @@ pub struct ArrayDims {
 }
 
 /// 访问模式
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccessPattern {
     /// 顺序访问
     Sequential,
@@ -176,7 +176,7 @@ pub enum AccessPattern {
 }
 
 /// 内存位置
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MemoryLocation {
     Unknown,
     Stack { offset: u32 },
@@ -189,7 +189,7 @@ pub enum MemoryLocation {
 //==============================================================================
 
 /// 二元运算符
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub enum Op {
     // 整数运算
     // INeg → 0 - val, FNeg → 0.0 - val, Not → val == false
@@ -233,7 +233,7 @@ pub enum Op {
 }
 
 /// 一元运算符
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
 pub enum UnaryOp {
     // 整数运算
     #[strum(to_string = "ineg")]
@@ -253,7 +253,7 @@ pub enum UnaryOp {
 // InstPool已删除 - 所有RefMap已移至RefMapPool统一管理
 
 /// 指令数据
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InstData {
     pub inst: Instruction, // 指令类型
     pub ty: TypeRef,       // 结果类型
@@ -278,7 +278,7 @@ pub struct InstMetadata {
 }
 
 /// 指令定义
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Instruction {
     // === 算术运算 ===
     /// 二元运算
@@ -333,7 +333,7 @@ pub enum Instruction {
 }
 
 /// 数组初始化模式
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ArrayInit {
     Zero,                       // 零初始化 -- 全为0/全局数组
     List { vals: ValueVecRef }, // 使用初始化列表
@@ -345,7 +345,7 @@ pub enum ArrayInit {
 //==============================================================================
 
 /// 全局符号
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Global {
     pub name: String,     // 符号名
     pub ty: TypeRef,      // 符号类型
@@ -355,28 +355,15 @@ pub struct Global {
 }
 
 /// 全局初始值
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GlobalInit {
     Zero,                             // 零初始化
     Const { val: ConstValue },        // 常量值
     Array { vals: GlobalInitVecRef }, // 数组初始化列表
 }
 
-/// 基本块
-#[derive(Debug, Clone)]
-pub struct BasicBlock {
-    /// 块参数 -- 用于PhiNode语义
-    pub params: Vec<TypeRef>,
-    /// 指令列表
-    pub insts: Vec<InstructionRef>,
-    /// 终结指令
-    pub terminator: Terminator,
-    /// 源码位置
-    pub span: Option<Span>,
-}
-
 /// 终结指令
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Terminator {
     /// 无条件跳转
     Jump {
@@ -421,8 +408,22 @@ pub struct SSAConstructionInfo {
     pub placeholder_values: HashMap<(BasicBlockRef, Value), (String, TypeRef)>,
 }
 
+/// 基本块
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BasicBlock {
+    /// 块参数 -- 用于PhiNode语义
+    pub params: Vec<TypeRef>,
+    /// 指令列表
+    pub insts: Vec<InstructionRef>,
+    /// 终结指令
+    pub terminator: Terminator,
+    /// 源码位置
+    pub span: Option<Span>,
+}
+
 /// 简化的函数定义 - RefMap已移至RefMapPool统一管理
-#[derive(Debug, Clone)]
+/// SSA构造信息已移至RefMapPool.ssa_construction_info_map管理
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Function {
     /// 函数名
     pub name: String,
@@ -432,14 +433,12 @@ pub struct Function {
     pub entry: BasicBlockRef,
     /// 源码位置
     pub span: Option<Span>,
-    /// SSA构造信息 (第一阶段AST->PSSA产生，第二阶段PSSA->SSA消费)
-    pub ssa_construction_info: Option<SSAConstructionInfo>,
     /// 是否为外部函数（运行时库函数）
     pub is_external: bool,
 }
 
 /// 函数签名
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FunctionSignature {
     /// 参数类型
     pub params: Vec<TypeRef>,
@@ -476,6 +475,9 @@ pub type U32Vec = Vec<u32>;
 pub type U32OptVec = Vec<Option<u32>>;
 pub type SpanOpt = Option<Span>;
 
+/// 值切片
+pub type ValueSlice = [Value];
+
 /// 统一引用映射池
 #[derive(Debug, Clone)]
 pub struct RefMapPool {
@@ -497,4 +499,7 @@ pub struct RefMapPool {
     pub functions: RefMap<FunctionRef, Function>,
     pub globals: RefMap<GlobalRef, Global>,
     pub array_mems: RefMap<ArrayMemRef, ArrayMem>,
+
+    // === SSA Construction Info (separate from Function for Hash compatibility) ===
+    pub ssa_construction_info_map: RefSecMap<FunctionRef, SSAConstructionInfo>,
 }
