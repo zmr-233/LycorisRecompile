@@ -1,4 +1,4 @@
-use crate::{Settings, lexer, parser, ssa, utils::prelude::*};
+use crate::{Settings, asm, lexer, parser, ssa, utils::prelude::*};
 use clap::ValueEnum;
 use enum_dispatch::enum_dispatch;
 use std::{fs::File, path::PathBuf};
@@ -51,6 +51,7 @@ pub struct CompilerContext {
     pub tokens: Option<Vec<lexer::Token>>,
     pub ast_context: Option<parser::ast::AstContext>,
     pub ast_root: Option<parser::ast::CompUnitRef>,
+    pub ssa_module: Option<ssa::ir::Module>,
     pub cur_stage: CompilerStage,
     pub metadata: CompilerMetadata,
 }
@@ -61,6 +62,7 @@ impl CompilerContext {
             tokens: None,
             ast_context: None,
             ast_root: None,
+            ssa_module: None,
             cur_stage: CompilerStage::None,
             metadata: CompilerMetadata::new(),
         }
@@ -83,10 +85,11 @@ pub trait CompilerPass {
 #[derive(Debug)]
 #[enum_dispatch(CompilerPass)]
 pub enum MainPass {
+    Metadata(MetadataPass),
     Lexer(lexer::LexerPass),
     Parser(parser::ParserPass),
     SSA(ssa::SSAPass),
-    Metadata(MetadataPass),
+    ASM(asm::AsmPass),
     // SSAOptimizer(SSAOptimizerPass),
     // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
 }
@@ -108,7 +111,7 @@ impl CompilerPipeline {
             MainPass::Lexer(lexer::LexerPass::new()),
             MainPass::Parser(parser::ParserPass::new()),
             MainPass::SSA(ssa::SSAPass::new()),
-            MainPass::Metadata(MetadataPass::new()), // 专门用来输出编译的元数据的
+            MainPass::ASM(asm::AsmPass::new()),
         ];
         Self {
             passes,
@@ -140,6 +143,9 @@ impl CompilerPipeline {
                 self.ctx.metadata.phase_end(stage, start_time);
             }
         }
+
+        // 输出最后的元数据
+        MainPass::Metadata(MetadataPass::new()).run(&mut self.ctx)?;
 
         Ok(&self.ctx)
     }
