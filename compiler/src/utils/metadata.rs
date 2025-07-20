@@ -5,7 +5,7 @@ use std::{collections::HashMap, io::Write, time::Instant};
 use strum::IntoEnumIterator;
 
 /// 源码位置信息
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     /// 起始位置
     pub start: usize,

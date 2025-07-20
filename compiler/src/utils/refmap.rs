@@ -109,12 +109,12 @@ impl<K: Key, V> RefMap<K, V> {
         self.forward.iter_mut()
     }
 
-    /// 基础插入操作 - 仅支持不需要反向映射的类型
+    /// 基础插入操作 -- 仅支持不需要反向映射的类型
     pub fn insert(&mut self, val: V) -> K {
         self.forward.insert(val)
     }
 
-    /// 带反向映射的插入操作 - 用于支持高效查找的类型
+    /// 带反向映射的插入操作 -- 用于支持高效查找的类型
     pub fn insert_with_backward(&mut self, val: V) -> K
     where
         V: Hash + Eq + Clone,
@@ -124,7 +124,7 @@ impl<K: Key, V> RefMap<K, V> {
         key
     }
 
-    /// 带字符串索引的插入操作 - 用于支持字符串查找的类型
+    /// 带字符串索引的插入操作 -- 用于支持字符串查找的类型
     pub fn insert_with_string_index<F>(&mut self, val: V, string_extractor: F) -> K
     where
         F: Fn(&V) -> &str,
@@ -136,7 +136,7 @@ impl<K: Key, V> RefMap<K, V> {
         key
     }
 
-    /// 完整插入操作 - 同时维护所有索引
+    /// 完整插入操作 -- 同时维护所有索引
     pub fn insert_full<F>(&mut self, val: V, string_extractor: F) -> K
     where
         F: Fn(&V) -> &str,
@@ -228,8 +228,17 @@ impl<K: Key, V> IndexMut<K> for RefMap<K, V> {
 
 /// 反向映射高效查找
 impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
-    /// intern 操作 - 使用反向映射
-    pub fn intern(&mut self, val: V) -> K {
+    /// intern 操作 -- 使用引用, 用于大型类型如 TypeData、Vec<_>
+    pub fn intern(&mut self, val: &V) -> K {
+        if let Some(&existing_key) = self.backward.get(val) {
+            existing_key
+        } else {
+            self.insert_with_backward(val.clone())
+        }
+    }
+
+    /// intern 操作 -- 使用拥有的值, 用于小型类型如基本数值类型
+    pub fn intern_owned(&mut self, val: V) -> K {
         if let Some(&existing_key) = self.backward.get(&val) {
             existing_key
         } else {
@@ -237,12 +246,12 @@ impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
         }
     }
 
-    /// 值查找 - 使用反向映射
+    /// 值查找 -- 使用引用, 用于大型类型如 TypeData、Vec<_>
     pub fn find(&self, val: &V) -> Option<K> {
         self.backward.get(val).copied()
     }
 
-    /// 值查找 - 使用所有权的值
+    /// 值查找 -- 使用拥有的值, 用于小型类型如基本数值类型
     pub fn find_owned(&self, val: V) -> Option<K> {
         self.backward.get(&val).copied()
     }
@@ -250,14 +259,14 @@ impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
 
 /// 支持字符串索引的高效字符串查找操作
 impl<K: Key + 'static, V> RefMap<K, V> {
-    /// 字符串查找 - 使用字符串索引
+    /// 字符串查找 -- 使用字符串索引
     pub fn find_str_indexed(&self, target: &str) -> Option<K> {
         self.string_index
             .get(target)
             .and_then(|keys| keys.first().copied())
     }
 
-    /// 混合模式字符串查找 - 优先使用索引，回退到线性查找
+    /// 混合模式字符串查找 -- 优先使用索引，回退到线性查找
     pub fn find_str<F>(&self, target: &str, extractor: F) -> Option<K>
     where
         F: Fn(&V) -> &str,
@@ -271,7 +280,7 @@ impl<K: Key + 'static, V> RefMap<K, V> {
         self.with_predicate_fallback(|v| extractor(v) == target)
     }
 
-    /// 根据提取函数查找匹配的键 - 优化版本
+    /// 根据提取函数查找匹配的键 -- 优化版本
     pub fn find_by<T, F>(&self, target: T, extractor: F) -> Option<K>
     where
         T: PartialEq,
@@ -289,12 +298,12 @@ impl<K: Key + 'static, V> RefMap<K, V> {
         self.with_predicate_fallback(|v| target == extractor(v))
     }
 
-    /// 线性查找的回退实现 - 简化版本
+    /// 线性查找的回退实现 -- 简化版本
     fn with_predicate_fallback<F>(&self, predicate: F) -> Option<K>
     where
         F: Fn(&V) -> bool,
     {
-        // 直接线性查找，无需性能监控
+        // 直接线性查找，放弃性能
         for (k, v) in self.iter() {
             if predicate(v) {
                 return Some(k);
@@ -317,8 +326,20 @@ impl<K: Key + 'static, V> RefMap<K, V> {
 
 /// 完整索引高效操作
 impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
-    /// 完整的intern操作 - 同时维护反向映射和字符串索引
-    pub fn intern_with_string_index<F>(&mut self, val: V, string_extractor: F) -> K
+    /// 完整的intern操作 -- 使用引用, 用于大型类型
+    pub fn intern_with_string_index<F>(&mut self, val: &V, string_extractor: F) -> K
+    where
+        F: Fn(&V) -> &str,
+    {
+        if let Some(&existing_key) = self.backward.get(val) {
+            existing_key
+        } else {
+            self.insert_full(val.clone(), string_extractor)
+        }
+    }
+
+    /// 完整的intern操作 -- 使用拥有的值, 用于小型类型
+    pub fn intern_with_string_index_owned<F>(&mut self, val: V, string_extractor: F) -> K
     where
         F: Fn(&V) -> &str,
     {
@@ -329,7 +350,7 @@ impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
         }
     }
 
-    /// 批量插入操作 - 高效构建索引
+    /// 批量插入操作 -- 高效构建索引
     pub fn insert_batch<I, F>(&mut self, values: I, string_extractor: F) -> Vec<K>
     where
         I: IntoIterator<Item = V>,
@@ -342,7 +363,7 @@ impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
         keys
     }
 
-    /// 清理索引 - 移除无效的字符串索引项
+    /// 清理索引 -- 移除无效的字符串索引项
     pub fn cleanup_string_index(&mut self) {
         self.string_index.retain(|_str, keys| {
             keys.retain(|&key| self.forward.contains_key(key));
