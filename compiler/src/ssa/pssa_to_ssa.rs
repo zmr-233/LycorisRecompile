@@ -176,26 +176,16 @@ impl PSSAToSSAConverter {
             }
         }
 
-        // 额外处理未定义变量: 确保使用占位符的块能找到对应的Phi节点
-        // 修复占位符问题的关键:
+        // 额外处理未定义变量 + 解决传递性活跃变量问题
+        // 修复策略：对于分支结构，确保所有可能需要的变量都有Phi节点
         for (block, undef_vars) in &construction_info.undef_vars {
             for (var, _ty) in undef_vars {
                 // 检查这个变量是否有定义
                 if let Some(defs) = construction_info.variables.get(var) {
                     if !defs.is_empty() {
-                        // 1. 这个变量有定义，但在当前块中是未定义的
-                        // 2. 需要确保当前块能够通过Phi节点获得这个变量的值
                         let phi_blocks = phi_locations.entry(var.clone()).or_default();
 
-                        // 3. 如果当前块还没有这个变量的Phi节点，可能需要添加
-                        // 4. 但这里不直接添加，而是通过支配边界来确定
-                        // 5. 需要从使用点向上查找，确保路径上有合适的Phi节点
-
-                        // #简单策略: 如果一个块使用了未定义的变量，
-                        // 并且该变量在其他块有定义，那么块很可能需要Phi节点
                         if !phi_blocks.contains(block) {
-                            // 检查是否需要在当前块插入Phi节点
-                            // #使用更宽松的策略: 只要有未定义变量，就尝试插入Phi节点
                             if let Some(predecessors) =
                                 construction_info.block_predecessors.get(block)
                             {
@@ -207,31 +197,84 @@ impl PSSAToSSAConverter {
                                         block
                                     );
                                 } else if predecessors.len() == 1 {
-                                    // 即使只有一个前驱，也可能需要Phi节点
-                                    // 这种情况下，变量可能沿着不同路径传播
                                     phi_blocks.insert(*block);
                                     log::debug!(
                                         "Added Phi for '{}' in block {} (single pred)",
                                         var,
                                         block
                                     );
-                                } else {
-                                    // 没有前驱的块 -- 可能是入口块或不可达块
-                                    log::warn!(
-                                        "Block {} has no predecessors but uses undefined variable '{}'",
-                                        block,
-                                        var
-                                    );
                                 }
-                            } else {
-                                // 没有前驱信息 -- 可能是入口块或不可达块
-                                log::warn!(
-                                    "Block {} has no predecessor info but uses undefined variable '{}'",
-                                    block,
-                                    var
-                                );
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // 🔴 关键修复：处理传递性活跃变量问题
+        // 对于 if-else，确保所有在分支后可能需要的变量都有Phi节点
+        for (block, predecessors) in &construction_info.block_predecessors {
+            if predecessors.len() > 1 {
+                // 这是一个汇合点，需要检查是否有分支结构
+                // 收集所有前驱块中定义的变量
+                let mut all_vars_in_preds: HashSet<String> = HashSet::new();
+                for &pred in predecessors {
+                    for (var, var_defs) in &construction_info.variables {
+                        if var_defs.contains_key(&pred) {
+                            all_vars_in_preds.insert(var.clone());
+                        }
+                    }
+                }
+
+                // 为所有这些变量在当前汇合块插入Phi节点
+                for var in all_vars_in_preds {
+                    let phi_blocks = phi_locations.entry(var.clone()).or_default();
+                    if phi_blocks.insert(*block) {
+                        // log::debug!(
+                        //     "Added Phi for '{}' in merge block {} (convergence point)",
+                        //     var,
+                        //     block
+                        // );
+                    }
+                }
+            }
+        }
+
+        // 🔴 关键修复：确保分支块接收所有可能需要的变量
+        // 扫描所有块，找出分支结构
+        for (block_ref, block) in &module.ref_pool.basic_blocks {
+            if let Terminator::Branch {
+                then_target,
+                else_target,
+                ..
+            } = &block.terminator
+            {
+                // 这是一个分支块，需要确保then和else分支都能接收到所有可能需要的变量
+
+                // 收集在分支块中定义的所有变量
+                let mut branch_vars: HashSet<String> = HashSet::new();
+                for (var, var_defs) in &construction_info.variables {
+                    if var_defs.contains_key(&block_ref) {
+                        branch_vars.insert(var.clone());
+                    }
+                }
+
+                // 为then分支和else分支都添加这些变量的 BlockParam 节点
+                for var in &branch_vars {
+                    let phi_blocks = phi_locations.entry(var.clone()).or_default();
+                    if phi_blocks.insert(*then_target) {
+                        // log::debug!(
+                        //     "Added Phi for '{}' in then-block {} (branch target)",
+                        //     var,
+                        //     then_target
+                        // );
+                    }
+                    if phi_blocks.insert(*else_target) {
+                        // log::debug!(
+                        //     "Added Phi for '{}' in else-block {} (branch target)",
+                        //     var,
+                        //     else_target
+                        // );
                     }
                 }
             }
@@ -278,6 +321,7 @@ impl PSSAToSSAConverter {
 
         // 对每个需要Phi的块 :
         for (var, blocks) in phi_locations {
+            // log::debug!("Variable '{}' needs Phi in blocks: {:?}", var, blocks);
             for &block in blocks {
                 // 检查是否已经为这个变量在这个块添加了参数
                 if block_param_map.contains_key(&(block, var.clone())) {
@@ -299,8 +343,21 @@ impl PSSAToSSAConverter {
 
                 // 记录映射
                 block_param_map.insert((block, var.clone()), param_idx);
+                // log::debug!(
+                //     "Block {}: Added BlockParam for '{}' at index {} (type: {:?})",
+                //     block,
+                //     var,
+                //     param_idx,
+                //     var_ty
+                // );
             }
         }
+
+        // Debug: 打印最终的block_param_map
+        // log::debug!("Final block_param_map:");
+        // for ((block, var), param_idx) in &block_param_map {
+        //     log::debug!("  Block {}: '{}' -> param[{}]", block, var, param_idx);
+        // }
 
         Ok(block_param_map)
     }
@@ -672,33 +729,84 @@ impl PSSAToSSAConverter {
         for succ in &successors {
             let mut args = Vec::new();
 
-            // 对每个后继块的BlockParam，找到对应的值
+            // Debug: 打印当前变量栈状态
+            // log::debug!("Current variable stacks for block {}:", block);
+            // for (var_name, stack) in var_stacks.iter() {
+            //     if let Some(&top_val) = stack.last() {
+            //         log::debug!("  '{}': {:?}", var_name, top_val);
+            //     } else {
+            //         log::debug!("  '{}': <empty stack>", var_name);
+            //     }
+            // }
+
+            // 获取后继块的所有参数信息，按照参数顺序排列
+            let mut param_info: Vec<(u32, String)> = Vec::new();
             for ((param_block, var), &param_idx) in block_param_map {
                 if param_block == succ {
-                    // 查找变量的当前值
-                    if let Some(stack) = var_stacks.get(var) {
-                        if let Some(&val) = stack.last() {
-                            // 确保参数索引对应正确的位置
-                            while args.len() <= param_idx as usize {
-                                args.push(Value::Const {
-                                    c: ConstValue::Unit,
-                                });
-                            }
-                            args[param_idx as usize] = val;
+                    param_info.push((param_idx, var.clone()));
+                }
+            }
+            // 按参数索引排序，确保参数顺序正确
+            param_info.sort_by_key(|&(idx, _)| idx);
+            // log::debug!("Block {} expects parameters: {:?}", succ, param_info);
+
+            // 为每个参数位置提供对应的值
+            for (param_idx, var) in param_info {
+                // 查找变量的当前值
+                if let Some(stack) = var_stacks.get(&var) {
+                    if let Some(&val) = stack.last() {
+                        // 确保参数索引对应正确的位置
+                        while args.len() <= param_idx as usize {
+                            args.push(Value::Const {
+                                c: ConstValue::Unit,
+                            });
                         }
+                        args[param_idx as usize] = val;
+                        // log::debug!(
+                        //     "Block {} -> Block {}: Passing '{}' = {:?} at param[{}]",
+                        //     block,
+                        //     succ,
+                        //     var,
+                        //     val,
+                        //     param_idx
+                        // );
+                    } else {
+                        log::error!(
+                            "Block {} -> Block {}: Variable '{}' has empty stack",
+                            block,
+                            succ,
+                            var
+                        );
+                        // 使用Unit作为默认值
+                        while args.len() <= param_idx as usize {
+                            args.push(Value::Const {
+                                c: ConstValue::Unit,
+                            });
+                        }
+                    }
+                } else {
+                    log::error!(
+                        "Block {} -> Block {}: Variable '{}' not found in stacks",
+                        block,
+                        succ,
+                        var
+                    );
+                    // 使用Unit作为默认值
+                    while args.len() <= param_idx as usize {
+                        args.push(Value::Const {
+                            c: ConstValue::Unit,
+                        });
                     }
                 }
             }
 
             // 记录跳转参数
-            if !args.is_empty() {
-                log::debug!(
-                    "Recording jump args from block {} to block {}: {:?}",
-                    block,
-                    succ,
-                    args
-                );
-            }
+            // log::debug!(
+            //     "Final jump args from block {} to block {}: {:?}",
+            //     block,
+            //     succ,
+            //     args
+            // );
             jump_args.insert((block, *succ), args);
         }
 
