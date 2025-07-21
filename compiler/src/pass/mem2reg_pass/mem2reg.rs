@@ -143,7 +143,7 @@ impl<'a> Mem2RegRunner<'a> {
         let mut promotable = Vec::new();
         let func = self.func();
 
-        // 修复：遍历函数中的所有块和所有指令，而不仅仅是入口块。
+        // ：遍历函数中的所有块和所有指令，而不仅仅是入口块。
         for (_block_ref, block_data) in &func.blocks {
             if let Some(bb) = block_data.as_basic() {
                 for &inst_ref in &bb.inst {
@@ -246,7 +246,7 @@ impl<'a> Mem2RegRunner<'a> {
         }
 
         // --- 阶段 B: Phi 传播，确保数据流出循环和分支 ---
-        // 这一步是修复 BUG 的关键。
+        // 这一步是 BUG 的关键。
         // 我们需要确保，如果一个块有 Phi，它的后继也必须有 Phi 来接收值。
         let mut propagation_worklist: VecDeque<BlockRef> = initial_phi_blocks.into_iter().collect();
         let mut visited_for_prop = HashSet::new();
@@ -304,7 +304,7 @@ impl<'a> Mem2RegRunner<'a> {
     fn rename_vars(&mut self) {
         let mut renaming_stack: HashMap<InstRef, Vec<Value>> = HashMap::new();
         for (alloc_ref, alloc_ty) in &self.promotable_allocs {
-            // 修复：使用类型化的“未定义”值（零）代替 Value::Unit。
+            // ：使用类型化的“未定义”值（零）代替 Value::Unit。
             // 这可以防止在处理未初始化变量读取时将 Value::Unit 泄漏到 IR 中。
             let undef_val = self.get_undef_for_type(*alloc_ty);
             renaming_stack.insert(*alloc_ref, vec![undef_val]);
@@ -325,7 +325,7 @@ impl<'a> Mem2RegRunner<'a> {
         // 1. 处理块参数 (Phi 节点)
         if let Some(params_for_block) = self.block_params.get(&block_ref).cloned() {
             for (&alloc_ref, &param_idx) in &params_for_block {
-                // 修复：Value::BlockParam 现在接受一个 usize 索引。
+                // ：Value::BlockParam 现在接受一个 usize 索引。
                 let new_val = Value::BlockParam(block_ref, param_idx);
                 renaming_stack.get_mut(&alloc_ref).unwrap().push(new_val);
                 *pushed_counts.entry(alloc_ref).or_default() += 1;
@@ -385,7 +385,7 @@ impl<'a> Mem2RegRunner<'a> {
 
         // 3. 更新后继块的块参数
         // 为了解决借用冲突，我们先收集需要更新的信息，然后再进行修改。
-        // 修复：将这里的类型从 BlockParamRef 改为 usize，以匹配 self.block_params
+        // ：将这里的类型从 BlockParamRef 改为 usize，以匹配 self.block_params
         let mut updates_by_block: HashMap<BlockRef, HashMap<InstRef, usize>> = HashMap::new();
         if let Some(term) = self.func().blocks[block_ref]
             .as_basic()
@@ -563,7 +563,7 @@ fn fill_args(
     args: &mut Values,
     num_total_params: usize,
 ) {
-    // 修复：不完全重写参数列表，而是保留现有参数并追加新参数。
+    // ：不完全重写参数列表，而是保留现有参数并追加新参数。
     // 这可以防止破坏由其他 Pass（如用于短路求值的 IR 构建器）创建的参数。
 
     // 1. 复制现有参数。

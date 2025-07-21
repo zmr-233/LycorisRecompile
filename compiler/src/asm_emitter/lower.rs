@@ -6,7 +6,7 @@
 use crate::{
     asm_emitter::ir::{AsmDirective, AsmInst, AsmItem, AsmProg},
     prelude::*,
-    // 修复 1: 在 use 语句中导入 TargetInfo
+    //  1: 在 use 语句中导入 TargetInfo
     register_alloc::target_info::{PhysicalReg, TargetInfo},
     ssa::ir as ssa,
     virtual_rv::ir as vr,
@@ -461,7 +461,7 @@ impl<'a> Lowerer<'a> {
                     }
                 }
 
-                // 2. 传递浮点参数 (这是关键的修复)
+                // 2. 传递浮点参数 (这是关键的)
                 for (i, farg_fslot) in fargs.iter().enumerate() {
                     if let Some(&farg_preg) = target.float_arg_regs.get(i) {
                         let src_preg = fp(*farg_fslot)?;
@@ -558,7 +558,7 @@ impl<'a> Lowerer<'a> {
                 self.asm_prog.add_inst(AI::J(else_target.to_string()));
             }
             VRT::Ret { int_val, float_val } => {
-                // --- 这是关键的修复 ---
+                // --- 这是关键的 ---
                 // 在发出 ret 指令前，先将返回值移动到 ABI 指定的返回寄存器。
 
                 if let Some(val_slot) = int_val {

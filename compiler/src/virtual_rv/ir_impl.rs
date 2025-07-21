@@ -84,7 +84,7 @@ impl VirtRvInst {
                 }
             };
         }
-        // --- 关键修复：修改宏以返回引用，避免所有权问题 ---
+        // --- 关键：修改宏以返回引用，避免所有权问题 ---
         macro_rules! expect_args {
             ($op:expr) => {
                 // 返回一个引用 &Vec<Slot> 而不是尝试移出 Vec<Slot>
@@ -135,7 +135,7 @@ impl VirtRvInst {
                 *s1 = expect_int!(ops[1]);
                 *s2 = expect_int!(ops[2]);
             }
-            // --- 关键修复：分离 match 分支 ---
+            // --- 关键：分离 match 分支 ---
             // 分支 1: 处理带 i32 立即数的指令
             Addi(d, s, imm)
             | Addiw(d, s, imm)
@@ -211,7 +211,7 @@ impl VirtRvInst {
                 *d = expect_int!(ops[0]);
             }
             Call { args, fargs, .. } => {
-                // --- 关键修复：在调用点克隆 ---
+                // --- 关键：在调用点克隆 ---
                 // expect_args! 现在返回 &Vec<Slot>，我们在这里克隆它。
                 *args = expect_args!(&ops[0]).clone();
                 *fargs = expect_fargs!(&ops[1]).clone();
@@ -223,7 +223,7 @@ impl VirtRvInst {
                 ..
             } => {
                 *func_ptr = expect_int!(ops[0]);
-                // --- 关键修复：在调用点克隆 ---
+                // --- 关键：在调用点克隆 ---
                 *args = expect_args!(&ops[1]).clone();
                 *fargs = expect_fargs!(&ops[2]).clone();
             }

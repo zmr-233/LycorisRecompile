@@ -74,7 +74,7 @@ impl CompilerPass for SSAOptimizerPass {
     }
 
     fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
-        // 修复 2: 先获取 stage，避免在循环中同时进行可变和不可变借用。
+        //  2: 先获取 stage，避免在循环中同时进行可变和不可变借用。
         let stage = self.stage();
         compiler_log!(info, stage, "--- Running SSA Optimizer Aggregate Pass ---");
 

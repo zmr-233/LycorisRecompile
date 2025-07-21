@@ -264,7 +264,7 @@ impl<'a> AliasAnalysis<'a> {
                     | Instruction::CallClosure { .. }
                     | Instruction::CallExtern { .. } => PointerOrigin::Escaping,
                     _ => {
-                        // 修复：现在直接使用索引，不再需要 is_block_param 等辅助函数
+                        // ：现在直接使用索引，不再需要 is_block_param 等辅助函数
                         if let Value::BlockParam(block_ref, param_idx) = val {
                             self.get_block_param_origin(*block_ref, *param_idx)
                         } else {

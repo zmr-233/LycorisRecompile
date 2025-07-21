@@ -140,7 +140,7 @@ impl PostAllocCleanupPass {
         offset: i32,
     ) {
         if offset >= -2048 && offset <= 2047 {
-            // 修复：应使用64位存储指令
+            // ：应使用64位存储指令
             instructions.push(VirtRvInst::Sd(reg.into(), base.into(), offset));
         } else {
             let temp_reg = PhysicalReg::T6;
@@ -150,7 +150,7 @@ impl PostAllocCleanupPass {
                 base.into(),
                 temp_reg.into(),
             ));
-            // 修复：应使用64位存储指令
+            // ：应使用64位存储指令
             instructions.push(VirtRvInst::Sd(reg.into(), temp_reg.into(), 0));
         }
     }
@@ -162,7 +162,7 @@ impl PostAllocCleanupPass {
         offset: i32,
     ) {
         if offset >= -2048 && offset <= 2047 {
-            // 修复：应使用64位加载指令
+            // ：应使用64位加载指令
             instructions.push(VirtRvInst::Ld(reg.into(), base.into(), offset));
         } else {
             let temp_reg = PhysicalReg::T6;
@@ -172,7 +172,7 @@ impl PostAllocCleanupPass {
                 base.into(),
                 temp_reg.into(),
             ));
-            // 修复：应使用64位加载指令
+            // ：应使用64位加载指令
             instructions.push(VirtRvInst::Ld(reg.into(), temp_reg.into(), 0));
         }
     }
@@ -249,7 +249,7 @@ impl PostAllocCleanupPass {
         }
 
         let locals_size = func.layout.locals_total_size;
-        // 关键修复：从正确的字段 `spill_area_size` 读取溢出区大小。
+        // 关键：从正确的字段 `spill_area_size` 读取溢出区大小。
         let spill_size = func.layout.spill_area_size;
 
         let needs_stack_frame = !used_int_callee_saved.is_empty()

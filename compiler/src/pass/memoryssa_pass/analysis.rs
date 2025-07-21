@@ -3,7 +3,7 @@ use crate::{
     compiler_log,
     pass::mem2reg_pass::dominator::DominatorTree,
     prelude::*,
-    // 修复：移除私有的 FnRef 导入，它已由 prelude::* 导入
+    // ：移除私有的 FnRef 导入，它已由 prelude::* 导入
     ssa::ir::Function,
 };
 

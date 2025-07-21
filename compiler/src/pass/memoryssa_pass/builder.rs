@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// 负责在一个函数上构建完整的 Memory SSA 结构。它将填充 Function 结构中的
 /// `memory_inst_meta`, `memory_block_meta`, 和 `memory_tokens` 字段。
 pub struct MemorySSABuilder<'a> {
-    // 修复：直接持有对 Function 的可变引用，简化生命周期和借用
+    // ：直接持有对 Function 的可变引用，简化生命周期和借用
     func: &'a mut Function,
     dom_tree: &'a DominatorTree,
 }
@@ -26,7 +26,7 @@ struct Renamer<'a, 'b> {
 }
 
 impl<'a> MemorySSABuilder<'a> {
-    // 修复：更新构造函数签名
+    // ：更新构造函数签名
     pub fn new(func: &'a mut Function, dom_tree: &'a DominatorTree) -> Self {
         Self { func, dom_tree }
     }
@@ -65,7 +65,7 @@ impl<'a> MemorySSABuilder<'a> {
             CompilerStage::SSAOpt,
             "  - Phase 1: Inserting PHIs..."
         );
-        // 修复：预先计算指令到块的反向映射
+        // ：预先计算指令到块的反向映射
         let mut inst_to_block = HashMap::new();
         for (block_ref, block_data) in &self.func.blocks {
             if let Some(bb) = block_data.as_basic() {
@@ -92,7 +92,7 @@ impl<'a> MemorySSABuilder<'a> {
             for &inst_ref in insts_in_set {
                 let inst = &self.func.instructions[inst_ref];
                 if self.is_memory_def(inst) {
-                    // 修复：使用预先计算的映射
+                    // ：使用预先计算的映射
                     let block = *inst_to_block
                         .get(&inst_ref)
                         .expect("Instruction must be in a block");
@@ -115,7 +115,7 @@ impl<'a> MemorySSABuilder<'a> {
             let mut phi_blocks = HashSet::new();
             let mut worklist: VecDeque<BlockRef> = defining_blocks.into_iter().collect();
 
-            // 修复：修正 while let 语法
+            // ：修正 while let 语法
             while let Some(b) = worklist.pop_front() {
                 if let Some(frontier) = dom_frontier.frontiers.get(&b) {
                     for &f in frontier {
@@ -160,7 +160,7 @@ impl<'a> MemorySSABuilder<'a> {
                 self.func
                     .memory_block_meta
                     .entry(block_ref)
-                    // 修复：SecondaryMap::entry 返回 Option<Entry>，必须先解包。
+                    // ：SecondaryMap::entry 返回 Option<Entry>，必须先解包。
                     // 在此上下文中，block_ref 总是有效的，所以 unwrap 是安全的。
                     .unwrap()
                     .or_insert_with(MemoryBlockMeta::default)
@@ -177,7 +177,7 @@ impl<'a> MemorySSABuilder<'a> {
             CompilerStage::SSAOpt,
             "  - Phase 2: Renaming memory states..."
         );
-        // 修复：在 self 被可变借用之前，先获取 entry_block
+        // ：在 self 被可变借用之前，先获取 entry_block
         let entry_block = self.func.entry;
         let mut renamer = Renamer::new(self);
         renamer.rename_walker(entry_block);

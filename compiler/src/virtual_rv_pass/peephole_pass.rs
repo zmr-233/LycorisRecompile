@@ -73,7 +73,7 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
         loop {
             let mut changed_in_iteration = false;
 
-            // 修复 1: 对整个函数进行一次完整的活跃性分析。
+            //  1: 对整个函数进行一次完整的活跃性分析。
             let liveness_info = liveness::analyze(self.func, self.target);
 
             // 需要收集块标签以避免在迭代时持有对 func 的可变借用。
@@ -84,14 +84,14 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
             for label in block_labels {
                 let block = self.func.blocks.get_mut(&label).unwrap();
 
-                // 修复 2: 获取该块正确的 live-out 集合，如果不存在则为空集。
+                //  2: 获取该块正确的 live-out 集合，如果不存在则为空集。
                 let live_out = liveness_info
                     .live_out
                     .get(&label)
                     .cloned()
                     .unwrap_or_default();
 
-                // 修复 3: 将正确的 live-out 集合传递给优化函数。
+                //  3: 将正确的 live-out 集合传递给优化函数。
                 if Self::eliminate_redundant_moves(block, target, live_out) {
                     changed_in_iteration = true;
                 }
@@ -110,7 +110,7 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
     /// 2.  **消除死移动**: 移除 `mv d, s`，如果 `d` 在被移除前从未被使用。
     ///
     /// 返回 `true` 如果代码被修改，否则返回 `false`。
-    // 修复 4: 修改函数签名以接收正确的 live-out 集合。
+    //  4: 修改函数签名以接收正确的 live-out 集合。
     fn eliminate_redundant_moves(
         block: &mut VirtRvBlock,
         target: &TargetInfo,

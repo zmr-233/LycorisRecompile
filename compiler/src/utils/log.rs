@@ -3,7 +3,7 @@
 use crate::pipeline::CompilerStage;
 use std::time::Instant;
 
-// 关键修复 1: 将宏导入到当前模块的作用域
+// 关键 1: 将宏导入到当前模块的作用域
 use crate::compiler_log;
 
 pub use log::{debug, error, info, trace, warn};
@@ -52,7 +52,7 @@ impl Timer {
             start: Instant::now(),
             name: name.into(),
         };
-        // 关键修复 2: 直接调用导入的宏，无需 $crate:: 前缀
+        // 关键 2: 直接调用导入的宏，无需 $crate:: 前缀
         compiler_log!(debug, timer.phase, "Start {}", timer.name);
 
         timer
@@ -61,7 +61,7 @@ impl Timer {
     /// 手动停止计时器
     pub fn stop(self) {
         let duration = self.start.elapsed();
-        // 关键修复 2: 直接调用导入的宏
+        // 关键 2: 直接调用导入的宏
         compiler_log!(
             info,
             self.phase,
@@ -75,7 +75,7 @@ impl Timer {
 impl Drop for Timer {
     fn drop(&mut self) {
         let duration = self.start.elapsed();
-        // 关键修复 2: 直接调用导入的宏
+        // 关键 2: 直接调用导入的宏
         compiler_log!(
             debug,
             self.phase,
@@ -131,7 +131,7 @@ macro_rules! vasm_log {
 #[macro_export]
 macro_rules! regalloc_log {
     ($level:ident, $($arg:tt)*) => {
-        // 修复：将日志阶段与 Pass 的实际阶段对齐
+        // ：将日志阶段与 Pass 的实际阶段对齐
         $crate::compiler_log!($level, $crate::pipeline::CompilerStage::VirtualAsmOpt, $($arg)*)
     };
 }

@@ -14,7 +14,7 @@ fn get_successors(term: &Control) -> Vec<BlockRef> {
             targets, fallback, ..
         } => {
             let mut succs = targets.clone();
-            // 修复: fallback 是 BlockRef, 不是 Option<BlockRef>
+            // : fallback 是 BlockRef, 不是 Option<BlockRef>
             succs.push(*fallback);
             succs
         }

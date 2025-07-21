@@ -40,7 +40,7 @@ impl Type {
     /// 为具有未指定大小的数组设置最外层维度。
     /// 这用于从初始化列表推断数组大小。
     /// 注意：此方法现在需要修改AST，这通常不推荐。更好的方法是在FunctionBuilder中处理。
-    /// 为了兼容之前的修复，我们暂时保留一个修改过的版本，但它现在需要一个AstContext。
+    /// 为了兼容之前的，我们暂时保留一个修改过的版本，但它现在需要一个AstContext。
     /// 一个更清洁的设计将完全在FunctionBuilder中处理大小推断。
     pub fn set_outermost_dimension(&mut self, size: i32, ctx: &mut AstContext) {
         if let Some(dim) = self.dimensions.get_mut(0) {

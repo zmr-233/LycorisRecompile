@@ -7,304 +7,454 @@ fn main() {
 
 fn overflow_test() {
 .L0:
-    li s273, 1
-    mv s32, s273
-    li s274, 0
-    mv s33, s274
-    li s275, 8
-    mv s34, s275
-    li s276, 17
-    mv s35, s276
-    li s277, 19
-    mv s36, s277
-    li s278, 14
-    mv s37, s278
-    li s279, 20
-    mv s38, s279
-    li s280, 15
-    mv s39, s280
-    li s281, 22
-    mv s40, s281
-    li s282, 0
-    mv s41, s282
-    li s283, 23
-    mv s42, s283
-    li s284, 18
-    mv s43, s284
-    li s285, 21
-    mv s44, s285
-    li s286, 7
-    mv s45, s286
-    li s287, 10
-    mv s46, s287
-    li s288, 13
-    mv s47, s288
-    li s289, 16
-    mv s48, s289
-    li s290, 2
-    mv s49, s290
-    li s291, 3
-    mv s50, s291
-    li s292, 12
-    mv s51, s292
-    li s293, 11
-    mv s52, s293
-    li s294, 24
-    mv s53, s294
-    li s295, 6
-    mv s54, s295
-    li s296, 4
-    mv s55, s296
-    li s297, 9
-    mv s56, s297
-    li s298, 5
-    mv s57, s298
+    li s413, 13
+    mv s32, s413
+    li s414, 1
+    mv s33, s414
+    li s415, 0
+    mv s34, s415
+    li s416, 25
+    mv s35, s416
+    li s417, 29
+    mv s36, s417
+    li s418, 4
+    mv s37, s418
+    li s419, 20
+    mv s38, s419
+    li s420, 28
+    mv s39, s420
+    li s421, 9
+    mv s40, s421
+    li s422, 0
+    mv s41, s422
+    li s423, 16
+    mv s42, s423
+    li s424, 19
+    mv s43, s424
+    li s425, 7
+    mv s44, s425
+    li s426, 11
+    mv s45, s426
+    li s427, 24
+    mv s46, s427
+    li s428, 17
+    mv s47, s428
+    li s429, 15
+    mv s48, s429
+    li s430, 5
+    mv s49, s430
+    li s431, 22
+    mv s50, s431
+    li s432, 3
+    mv s51, s432
+    li s433, 14
+    mv s52, s433
+    li s434, 23
+    mv s53, s434
+    li s435, 2
+    mv s54, s435
+    li s436, 21
+    mv s55, s436
+    li s437, 6
+    mv s56, s437
+    li s438, 8
+    mv s57, s438
+    li s439, 12
+    mv s58, s439
+    li s440, 18
+    mv s59, s440
+    li s441, 27
+    mv s60, s441
+    li s442, 10
+    mv s61, s442
+    li s443, 26
+    mv s62, s443
     j .L1
 .L1:
-    li s111, 1000
-    slt s110, s33, s111
-    mv s58, s41
-    mv s59, s53
-    mv s60, s55
-    mv s61, s56
-    mv s62, s36
-    mv s63, s35
-    mv s64, s54
-    mv s65, s47
-    mv s66, s51
-    mv s67, s38
-    mv s68, s34
-    mv s69, s44
-    mv s70, s48
-    mv s71, s43
-    mv s72, s42
-    mv s73, s49
-    mv s74, s37
-    mv s75, s39
-    mv s76, s57
-    mv s77, s40
-    mv s78, s45
-    mv s79, s46
-    mv s80, s50
-    mv s81, s33
-    mv s82, s32
-    mv s83, s52
-    mv s84, s41
+    li s126, 1000
+    slt s125, s41, s126
+    mv s63, s39
+    mv s64, s42
+    mv s65, s40
+    mv s66, s34
+    mv s67, s32
+    mv s68, s56
+    mv s69, s52
+    mv s70, s51
+    mv s71, s46
+    mv s72, s48
+    mv s73, s50
+    mv s74, s61
+    mv s75, s58
+    mv s76, s33
+    mv s77, s36
+    mv s78, s44
+    mv s79, s57
+    mv s80, s37
+    mv s81, s45
+    mv s82, s60
+    mv s83, s47
+    mv s84, s55
     mv s85, s53
-    mv s86, s55
-    mv s87, s56
-    mv s88, s36
-    mv s89, s35
+    mv s86, s35
+    mv s87, s38
+    mv s88, s49
+    mv s89, s62
     mv s90, s54
-    mv s91, s47
-    mv s92, s51
-    mv s93, s38
-    mv s94, s34
-    mv s95, s44
-    mv s96, s48
-    mv s97, s43
-    mv s98, s42
-    mv s99, s49
-    mv s100, s37
-    mv s101, s39
-    mv s102, s57
-    mv s103, s40
-    mv s104, s45
-    mv s105, s46
-    mv s106, s50
+    mv s91, s43
+    mv s92, s59
+    mv s93, s41
+    mv s94, s39
+    mv s95, s42
+    mv s96, s40
+    mv s97, s34
+    mv s98, s32
+    mv s99, s56
+    mv s100, s52
+    mv s101, s51
+    mv s102, s46
+    mv s103, s48
+    mv s104, s50
+    mv s105, s61
+    mv s106, s58
     mv s107, s33
-    mv s108, s32
-    mv s109, s52
-    br s110, then: .L2, else: .L3
+    mv s108, s36
+    mv s109, s44
+    mv s110, s57
+    mv s111, s37
+    mv s112, s45
+    mv s113, s60
+    mv s114, s47
+    mv s115, s55
+    mv s116, s53
+    mv s117, s35
+    mv s118, s38
+    mv s119, s49
+    mv s120, s62
+    mv s121, s54
+    mv s122, s43
+    mv s123, s59
+    mv s124, s41
+    br s125, then: .L2, else: .L3
 .L2:
-    li s114, 1
-    addw s113, s81, s114
-    mulw s115, s82, s76
-    subw s116, s115, s64
-    mulw s117, s78, s68
-    addw s118, s116, s117
-    li s120, 25
-    addw s119, s118, s120
-    mulw s121, s61, s79
-    addw s122, s73, s121
-    subw s123, s122, s83
-    li s125, 25
-    mulw s124, s66, s125
-    addw s126, s123, s124
-    subw s127, s80, s65
-    mulw s128, s74, s75
-    addw s129, s127, s128
-    li s131, 25
-    addw s130, s129, s131
-    mulw s132, s60, s70
-    subw s133, s132, s63
-    li s135, 25
-    divw s134, s71, s135
-    addw s136, s133, s134
-    addw s137, s76, s62
-    subw s138, s137, s67
-    mulw s139, s69, s77
+    li s129, 1
+    addw s128, s93, s129
+    mulw s130, s76, s88
+    subw s131, s130, s68
+    mulw s132, s78, s79
+    addw s133, s131, s132
+    addw s134, s133, s86
+    subw s135, s134, s77
+    mulw s136, s65, s74
+    addw s137, s90, s136
+    subw s138, s137, s81
+    mulw s139, s75, s86
     addw s140, s138, s139
-    subw s141, s64, s72
-    mulw s142, s59, s59
+    subw s141, s70, s67
+    mulw s142, s69, s72
     addw s143, s141, s142
-    li s145, 2
-    li s146, 25
-    mulw s144, s145, s146
-    addw s147, s143, s144
-    mulw s148, s136, s70
-    addw s149, s78, s148
-    subw s150, s149, s63
-    addw s151, s150, s71
-    mulw s152, s136, s70
-    addw s153, s151, s152
-    subw s154, s153, s63
-    addw s155, s154, s71
-    subw s156, s155, s72
-    mulw s157, s59, s59
-    addw s158, s156, s157
-    li s160, 25
-    addw s159, s158, s160
-    mulw s161, s136, s70
-    addw s162, s159, s161
-    subw s163, s162, s63
-    addw s164, s163, s71
-    mulw s165, s136, s70
+    mulw s144, s86, s64
+    addw s145, s143, s144
+    mulw s146, s80, s64
+    subw s147, s146, s83
+    divw s148, s92, s86
+    addw s149, s147, s148
+    addw s150, s149, s91
+    addw s151, s88, s91
+    subw s152, s151, s87
+    mulw s153, s84, s73
+    addw s154, s152, s153
+    subw s155, s68, s85
+    mulw s156, s71, s71
+    addw s157, s155, s156
+    li s159, 2
+    mulw s158, s159, s86
+    addw s160, s157, s158
+    mulw s161, s150, s64
+    addw s162, s78, s161
+    subw s163, s162, s83
+    addw s164, s163, s92
+    mulw s165, s150, s64
     addw s166, s164, s165
-    subw s167, s166, s63
-    addw s168, s167, s71
-    subw s169, s168, s72
-    mulw s170, s59, s59
+    subw s167, s166, s83
+    addw s168, s167, s92
+    subw s169, s168, s85
+    mulw s170, s71, s71
     addw s171, s169, s170
-    li s173, 25
-    subw s172, s171, s173
-    neg s174, s113
-    mulw s175, s68, s174
-    addw s176, s175, s119
-    addw s177, s176, s126
-    subw s178, s177, s130
-    mulw s179, s136, s140
-    addw s180, s178, s179
-    subw s181, s180, s147
-    addw s182, s181, s172
-    addw s183, s182, s68
-    subw s184, s183, s61
-    mulw s185, s79, s83
-    addw s186, s184, s185
-    subw s187, s186, s66
-    addw s188, s187, s65
-    mulw s189, s74, s75
-    subw s190, s188, s189
-    mulw s191, s79, s83
-    addw s192, s61, s191
-    subw s193, s192, s66
-    addw s194, s79, s65
-    mulw s195, s74, s75
-    subw s196, s194, s195
-    mulw s197, s83, s70
-    subw s198, s197, s63
-    addw s199, s198, s71
-    addw s200, s66, s62
-    mulw s201, s67, s69
-    subw s202, s200, s201
-    addw s203, s65, s77
-    mulw s204, s72, s59
-    subw s205, s203, s204
-    mulw s206, s74, s59
-    addw s207, s75, s172
-    mulw s208, s136, s70
-    addw s209, s207, s208
-    subw s210, s209, s63
-    addw s211, s210, s71
-    mulw s212, s136, s70
-    addw s213, s211, s212
-    subw s214, s213, s63
-    addw s215, s214, s71
-    subw s216, s215, s72
-    mulw s217, s59, s59
-    addw s218, s216, s217
-    addw s219, s218, s113
-    mulw s220, s119, s126
-    addw s221, s70, s220
-    subw s222, s221, s130
-    addw s223, s63, s136
-    mulw s224, s140, s147
+    addw s172, s171, s86
+    mulw s173, s150, s64
+    addw s174, s172, s173
+    subw s175, s174, s83
+    addw s176, s175, s92
+    mulw s177, s150, s64
+    addw s178, s176, s177
+    subw s179, s178, s83
+    addw s180, s179, s92
+    subw s181, s180, s85
+    mulw s182, s71, s71
+    addw s183, s181, s182
+    subw s184, s183, s86
+    addw s185, s184, s128
+    subw s186, s185, s63
+    addw s187, s186, s77
+    neg s188, s128
+    mulw s189, s79, s188
+    addw s190, s189, s135
+    addw s191, s190, s140
+    subw s192, s191, s145
+    mulw s193, s150, s154
+    addw s194, s192, s193
+    subw s195, s194, s160
+    addw s196, s195, s187
+    subw s197, s196, s63
+    addw s198, s197, s77
+    addw s199, s198, s79
+    subw s200, s199, s65
+    mulw s201, s74, s81
+    addw s202, s200, s201
+    subw s203, s202, s75
+    addw s204, s203, s67
+    mulw s205, s69, s72
+    subw s206, s204, s205
+    mulw s207, s74, s81
+    addw s208, s65, s207
+    subw s209, s208, s75
+    subw s210, s209, s67
+    mulw s211, s69, s72
+    addw s212, s210, s211
+    addw s213, s212, s64
+    subw s214, s213, s83
+    addw s215, s214, s92
+    mulw s216, s91, s87
+    addw s217, s215, s216
+    subw s218, s217, s84
+    addw s219, s218, s73
+    mulw s220, s85, s71
+    subw s221, s219, s220
+    addw s222, s221, s86
+    addw s223, s74, s67
+    mulw s224, s69, s72
     subw s225, s223, s224
-    mulw s226, s71, s172
-    subw s227, s226, s190
-    addw s228, s227, s193
-    mulw s229, s196, s199
-    addw s230, s62, s229
-    subw s231, s230, s202
-    addw s232, s67, s205
-    mulw s233, s206, s219
+    mulw s226, s81, s64
+    subw s227, s226, s83
+    addw s228, s227, s92
+    addw s229, s75, s91
+    mulw s230, s87, s84
+    subw s231, s229, s230
+    addw s232, s67, s73
+    mulw s233, s85, s71
     subw s234, s232, s233
-    mulw s235, s69, s222
-    subw s236, s235, s225
-    addw s237, s236, s228
-    mulw s238, s231, s234
-    addw s239, s77, s238
-    subw s240, s239, s237
-    addw s241, s72, s240
-    mulw s242, s72, s59
-    subw s243, s241, s242
-    mulw s244, s59, s59
-    mulw s245, s244, s113
-    li s247, 1
-    addw s246, s113, s247
-    addw s248, s246, s119
-    addw s249, s248, s126
-    addw s250, s249, s130
-    addw s251, s250, s136
-    addw s252, s251, s140
-    addw s253, s252, s147
-    addw s254, s253, s172
-    addw s255, s254, s190
-    addw s256, s255, s193
-    addw s257, s256, s196
-    addw s258, s257, s199
-    addw s259, s258, s202
-    addw s260, s259, s205
-    addw s261, s260, s206
-    addw s262, s261, s219
-    addw s263, s262, s222
-    addw s264, s263, s225
-    addw s265, s264, s228
-    addw s266, s265, s231
-    addw s267, s266, s234
-    addw s268, s267, s237
-    addw s269, s268, s240
-    addw s270, s269, s243
-    addw s271, s270, s245
-    addw s272, s271, s245
-    mv s32, s119
-    mv s33, s246
-    mv s34, s190
-    mv s35, s225
-    mv s36, s231
-    mv s37, s206
-    mv s38, s234
-    mv s39, s219
-    mv s40, s240
-    mv s41, s272
-    mv s42, s243
-    mv s43, s228
-    mv s44, s237
-    mv s45, s172
-    mv s46, s196
-    mv s47, s205
-    mv s48, s222
-    mv s49, s126
-    mv s50, s130
-    mv s51, s202
-    mv s52, s199
-    mv s53, s245
-    mv s54, s147
-    mv s55, s136
-    mv s56, s193
-    mv s57, s140
+    mulw s235, s69, s71
+    addw s236, s72, s187
+    mulw s237, s150, s64
+    addw s238, s236, s237
+    subw s239, s238, s83
+    addw s240, s239, s92
+    mulw s241, s150, s64
+    addw s242, s240, s241
+    subw s243, s242, s83
+    addw s244, s243, s92
+    subw s245, s244, s85
+    mulw s246, s71, s71
+    addw s247, s245, s246
+    addw s248, s247, s128
+    mulw s249, s135, s140
+    addw s250, s64, s249
+    subw s251, s250, s145
+    addw s252, s83, s150
+    mulw s253, s154, s160
+    subw s254, s252, s253
+    mulw s255, s92, s187
+    subw s256, s255, s206
+    addw s257, s256, s222
+    mulw s258, s225, s228
+    addw s259, s91, s258
+    subw s260, s259, s231
+    addw s261, s87, s234
+    mulw s262, s235, s248
+    subw s263, s261, s262
+    mulw s264, s84, s251
+    subw s265, s264, s254
+    addw s266, s265, s257
+    mulw s267, s260, s263
+    addw s268, s73, s267
+    subw s269, s268, s266
+    addw s270, s85, s269
+    mulw s271, s85, s71
+    subw s272, s270, s271
+    mulw s273, s71, s71
+    mulw s274, s273, s128
+    mulw s275, s135, s140
+    addw s276, s86, s275
+    subw s277, s276, s145
+    mulw s278, s150, s154
+    addw s279, s277, s278
+    subw s280, s279, s160
+    addw s281, s280, s187
+    subw s282, s281, s206
+    mulw s283, s222, s225
+    addw s284, s282, s283
+    subw s285, s284, s228
+    addw s286, s285, s231
+    mulw s287, s234, s235
+    subw s288, s286, s287
+    addw s289, s288, s248
+    mulw s290, s251, s254
+    subw s291, s289, s290
+    addw s292, s291, s257
+    mulw s293, s260, s263
+    addw s294, s292, s293
+    subw s295, s294, s266
+    addw s296, s295, s269
+    mulw s297, s272, s274
+    subw s298, s296, s297
+    mulw s299, s298, s128
+    addw s300, s89, s299
+    subw s301, s300, s135
+    addw s302, s301, s140
+    subw s303, s302, s145
+    mulw s304, s150, s154
+    addw s305, s303, s304
+    subw s306, s305, s160
+    addw s307, s306, s187
+    subw s308, s307, s206
+    mulw s309, s222, s225
+    addw s310, s308, s309
+    subw s311, s310, s228
+    addw s312, s311, s231
+    mulw s313, s234, s235
+    subw s314, s312, s313
+    addw s315, s314, s248
+    mulw s316, s251, s254
+    subw s317, s315, s316
+    addw s318, s317, s257
+    mulw s319, s260, s263
+    addw s320, s318, s319
+    subw s321, s320, s266
+    addw s322, s321, s269
+    mulw s323, s272, s274
+    subw s324, s322, s323
+    mulw s325, s324, s128
+    addw s326, s82, s325
+    subw s327, s326, s135
+    addw s328, s327, s140
+    subw s329, s328, s145
+    mulw s330, s150, s154
+    addw s331, s329, s330
+    subw s332, s331, s160
+    addw s333, s332, s187
+    subw s334, s333, s206
+    mulw s335, s222, s225
+    addw s336, s334, s335
+    subw s337, s336, s228
+    addw s338, s337, s231
+    mulw s339, s234, s235
+    subw s340, s338, s339
+    addw s341, s340, s248
+    subw s342, s341, s251
+    mulw s343, s342, s128
+    addw s344, s63, s343
+    subw s345, s344, s135
+    addw s346, s345, s140
+    subw s347, s346, s145
+    mulw s348, s150, s154
+    addw s349, s347, s348
+    subw s350, s349, s160
+    addw s351, s350, s187
+    subw s352, s351, s206
+    mulw s353, s222, s225
+    addw s354, s352, s353
+    subw s355, s354, s228
+    addw s356, s355, s231
+    mulw s357, s234, s235
+    subw s358, s356, s357
+    addw s359, s358, s248
+    subw s360, s359, s251
+    mulw s361, s360, s128
+    addw s362, s77, s361
+    subw s363, s362, s135
+    addw s364, s363, s140
+    subw s365, s364, s145
+    mulw s366, s150, s154
+    addw s367, s365, s366
+    subw s368, s367, s160
+    addw s369, s368, s187
+    subw s370, s369, s206
+    mulw s371, s222, s225
+    addw s372, s370, s371
+    subw s373, s372, s228
+    addw s374, s373, s231
+    mulw s375, s234, s235
+    subw s376, s374, s375
+    addw s377, s376, s248
+    mulw s378, s251, s254
+    subw s379, s377, s378
+    addw s380, s379, s257
+    mulw s381, s260, s263
+    addw s382, s380, s381
+    subw s383, s382, s266
+    addw s384, s383, s269
+    mulw s385, s272, s274
+    subw s386, s384, s385
+    addw s387, s128, s66
+    addw s388, s387, s135
+    addw s389, s388, s140
+    addw s390, s389, s145
+    addw s391, s390, s150
+    addw s392, s391, s154
+    addw s393, s392, s160
+    addw s394, s393, s187
+    addw s395, s394, s206
+    addw s396, s395, s222
+    addw s397, s396, s225
+    addw s398, s397, s228
+    addw s399, s398, s231
+    addw s400, s399, s234
+    addw s401, s400, s235
+    addw s402, s401, s248
+    addw s403, s402, s251
+    addw s404, s403, s254
+    addw s405, s404, s257
+    addw s406, s405, s260
+    addw s407, s406, s263
+    addw s408, s407, s266
+    addw s409, s408, s269
+    addw s410, s409, s272
+    addw s411, s410, s274
+    addw s412, s411, s274
+    mv s32, s234
+    mv s33, s135
+    mv s34, s412
+    mv s35, s298
+    mv s36, s386
+    mv s37, s150
+    mv s38, s263
+    mv s39, s360
+    mv s40, s222
+    mv s41, s387
+    mv s42, s251
+    mv s43, s260
+    mv s44, s187
+    mv s45, s228
+    mv s46, s274
+    mv s47, s254
+    mv s48, s248
+    mv s49, s154
+    mv s50, s269
+    mv s51, s145
+    mv s52, s235
+    mv s53, s272
+    mv s54, s140
+    mv s55, s266
+    mv s56, s160
+    mv s57, s206
+    mv s58, s231
+    mv s59, s257
+    mv s60, s342
+    mv s61, s225
+    mv s62, s324
     j .L1
 .L3:
-    call putint (s84)
-    ret s84
+    call putint (s97)
+    ret s97
 }

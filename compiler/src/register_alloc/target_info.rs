@@ -12,7 +12,7 @@ use std::fmt;
 /// 我们同时定义了整数寄存器 (x0-x31) 和浮点寄存器 (f0-f31)，
 /// 并使用它们在 ABI (Application Binary Interface) 中的标准名称。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[repr(u32)] // 修复 3.1: 添加稳定的内存表示
+#[repr(u32)] //  3.1: 添加稳定的内存表示
 #[allow(dead_code)] // 允许未使用的变体，因为我们将完整定义它们
 pub enum PhysicalReg {
     // === 整数寄存器 (x0-x31) ===
@@ -84,7 +84,7 @@ pub enum PhysicalReg {
     Ft11, // f31
 }
 
-// 修复 3.2: 添加一个安全的转换实现
+//  3.2: 添加一个安全的转换实现
 impl TryFrom<u32> for PhysicalReg {
     type Error = ();
 
@@ -170,7 +170,7 @@ impl TargetInfo {
             .copied()
             // ra (返回地址) 和 s0 (帧指针) 不应该参与通用寄存器分配。
             .filter(|&r| r != Ra && r != S0)
-            // --- 关键修复：为 Rewriter 保留 t5 和 t6 ---
+            // --- 关键：为 Rewriter 保留 t5 和 t6 ---
             // 这两个寄存器将永远不会被分配器分配，从而避免了冲突。
             .filter(|&r| r != T5 && r != T6)
             .collect();
@@ -179,7 +179,7 @@ impl TargetInfo {
             .iter()
             .chain(callee_saved_float_list.iter())
             .copied()
-            // --- 关键修复：同样为 Rewriter 保留 ft10 和 ft11 ---
+            // --- 关键：同样为 Rewriter 保留 ft10 和 ft11 ---
             .filter(|&r| r != Ft10 && r != Ft11)
             .collect();
 

@@ -81,9 +81,9 @@ impl<'a> FunctionBuilder<'a> {
             let alloc_inst_ref = self.append_alloc(param_ssa_ty, &param.name);
             let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
 
-            // 修复：将传入的参数值存储到其栈分配中。
+            // ：将传入的参数值存储到其栈分配中。
             // 这是 mem2reg 正确工作的前提。
-            // 修复：直接使用 prelude 导入的 FnParamRef，而不是通过私有的 ssa:: 路径
+            // ：直接使用 prelude 导入的 FnParamRef，而不是通过私有的 ssa:: 路径
             let param_val = ssa::Value::FnParam(self.func_ref, i);
             self.append_store(alloc_ptr.clone(), param_val);
 
@@ -209,7 +209,7 @@ impl<'a> FunctionBuilder<'a> {
                 self.build_expr(expr_ref)?;
             }
             ast::StmtKind::Assign { lval, rval } => {
-                // 修复：在赋值前检查左值是否可变
+                // ：在赋值前检查左值是否可变
                 self.check_lval_is_mutable(lval)?;
 
                 let mut rval_val = self.build_expr(rval)?;
@@ -340,7 +340,7 @@ impl<'a> FunctionBuilder<'a> {
                     let alloc_inst_ref = self.append_alloc(var_ty_ref, &item.name);
                     let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
 
-                    // 关键修复：对数组类型，立即生成其退化后的指针并缓存。
+                    // 关键：对数组类型，立即生成其退化后的指针并缓存。
                     // 这可以确保 Bitcast 指令被放置在支配所有使用点的块中。
                     let mut decayed_ptr_val = None;
                     if self.ssa_ctx.types[var_ty_ref].is_aggregate() {
@@ -356,7 +356,7 @@ impl<'a> FunctionBuilder<'a> {
                     if let Some(init_expr_ref) = item.init {
                         let init_expr = self.ast_ctx.get_expr(init_expr_ref).unwrap();
                         if let ast::ExprKind::InitList(init_list) = &init_expr.kind {
-                            // 关键修复：使用新的递归函数来处理复杂的聚合初始化
+                            // 关键：使用新的递归函数来处理复杂的聚合初始化
                             let mut init_iter = init_list.iter().peekable();
                             self.initialize_aggregate(
                                 alloc_ptr.clone(),
@@ -414,7 +414,7 @@ impl<'a> FunctionBuilder<'a> {
                         let alloc_inst_ref = self.append_alloc(ty_ref, &item.name);
                         let alloc_ptr = ssa::Value::InstValue(alloc_inst_ref);
 
-                        // 修复：item.init 不是 Option，直接使用它。
+                        // ：item.init 不是 Option，直接使用它。
                         let init_expr_ref = item.init;
                         let init_expr = self.ast_ctx.get_expr(init_expr_ref).unwrap();
                         if let ast::ExprKind::InitList(init_list) = &init_expr.kind {
@@ -433,7 +433,7 @@ impl<'a> FunctionBuilder<'a> {
                         }
                         // 移除 else 分支，因为常量必须初始化。
 
-                        // 关键修复：同样为在栈上物化的常量数组预先生成退化指针。
+                        // 关键：同样为在栈上物化的常量数组预先生成退化指针。
                         let mut decayed_ptr_val = None;
                         if self.ssa_ctx.types[ty_ref].is_aggregate() {
                             let elem_ty =
@@ -463,7 +463,7 @@ impl<'a> FunctionBuilder<'a> {
                             self.ast_ctx,
                             &self.symbol_table,
                         );
-                        // 修复：移除 .unwrap()
+                        // ：移除 .unwrap()
                         let const_val = const_eval.eval(item.init)?;
                         let symbol = Symbol {
                             name: item.name.clone(),
@@ -675,7 +675,7 @@ impl<'a> FunctionBuilder<'a> {
             ast::ExprKind::Float(val) => Ok(ssa::Value::Float32(val)),
             ast::ExprKind::Ident(name) => {
                 println!("[INFO] build_expr: Ident '{}'", name);
-                // 修复：最终修复版本，严格分离不可变读取和可变写入，以解决借用冲突。
+                // ：最终版本，严格分离不可变读取和可变写入，以解决借用冲突。
 
                 self.symbol_table.increment_use_count(&name);
 
@@ -693,7 +693,7 @@ impl<'a> FunctionBuilder<'a> {
                             if self.ssa_ctx.types[stored_ty].is_aggregate() {
                                 println!("[INFO] build_expr: LocalVar is aggregate (array).");
                                 // 局部数组：检查缓存。
-                                // 由于我们的修复，这里应该总是命中。
+                                // 由于我们的，这里应该总是命中。
                                 if let Some(decayed) = &symbol.decayed_ptr {
                                     println!("[INFO] build_expr: Array pointer cache hit.");
                                     return Ok(decayed.clone()); // 缓存命中，直接返回。
@@ -762,7 +762,7 @@ impl<'a> FunctionBuilder<'a> {
                     _ => unreachable!("这些情况已在阶段 1 中处理"),
                 }
             }
-            // 修复：将对可结合运算符的处理移到这里，以防止栈溢出
+            // ：将对可结合运算符的处理移到这里，以防止栈溢出
             ast::ExprKind::Binary { op, .. } if op.is_associative() => {
                 // --- 对可结合二元运算符进行迭代求值以防止栈溢出 ---
                 let mut operands = Vec::new();
@@ -914,7 +914,7 @@ impl<'a> FunctionBuilder<'a> {
                     let result_ptr_ty = self.ssa_ctx.get_pointer_type(elem_ty);
                     self.append_bitcast(ptr_val, result_ptr_ty)
                 } else {
-                    // 关键修复：否则，它是一个标量，必须加载它。
+                    // 关键：否则，它是一个标量，必须加载它。
                     println!("[INFO] build_expr: ... Element is a scalar, appending load.");
                     Ok(self.append_load(ptr_val, pointee_ty))
                 }
@@ -979,7 +979,7 @@ impl<'a> FunctionBuilder<'a> {
                     let symbol = self.symbol_table.lookup(&name).ok_or_else(|| {
                         CompilerError::ssa_gen_error(format!("未找到标识符 '{}'", name))
                     })?;
-                    // 修复：移除可变性检查。build_lval 的职责是获取地址，而不是检查权限。
+                    // ：移除可变性检查。build_lval 的职责是获取地址，而不是检查权限。
                     (symbol.kind, symbol.value.clone(), symbol.ty)
                 };
                 self.symbol_table.mark_address_taken(&name);
@@ -1008,7 +1008,7 @@ impl<'a> FunctionBuilder<'a> {
                 println!(
                     "[INFO] build_lval: Index expression. Building base from r-value and index."
                 );
-                // 修复：索引操作的基址是一个右值（它应该求值为一个指针）。
+                // ：索引操作的基址是一个右值（它应该求值为一个指针）。
                 // 例如，在 `a[i]` 中，`a` 首先被求值为一个指向其第一个元素的指针。
                 let base_val = self.build_expr(array)?;
                 let index_val = self.build_expr(index)?;
@@ -1118,7 +1118,7 @@ impl<'a> FunctionBuilder<'a> {
         let else_block = self.create_block();
         let merge_block = self.create_block();
 
-        // 修复：将条件表达式的结果显式转换为布尔值。
+        // ：将条件表达式的结果显式转换为布尔值。
         // Branch 指令的条件必须是一个布尔类型的 SSA 值，而不是一个字面量。
         let cond_val = self.build_expr(cond_ref)?;
         let cond_ty = self.get_value_type(&cond_val)?;
@@ -1156,7 +1156,7 @@ impl<'a> FunctionBuilder<'a> {
 
 
 
-    // FIXME : 需要彻底修复被修改的局部变量
+    // FIXME : 需要彻底被修改的局部变量
                     fn build_while_stmt(&mut self, cond_ref: ast::ExprRef, body_ref: ast::StmtRef) -> CEResult<()> {
         // 1. 创建循环所需的三个基本块：header (条件), body (循环体), exit (循环后)。
         let header_block = self.create_block();
@@ -1240,7 +1240,7 @@ impl<'a> FunctionBuilder<'a> {
         if lhs_ty != rhs_ty {
             let is_lhs_float = self.ssa_ctx.types[lhs_ty].is_float();
             let is_rhs_float = self.ssa_ctx.types[rhs_ty].is_float();
-            // --- 关键修复 1: 将 Bool 视为可提升的整数类型 ---
+            // --- 关键 1: 将 Bool 视为可提升的整数类型 ---
             let is_lhs_int_like = self.ssa_ctx.types[lhs_ty].is_integer() || lhs_ty == self.ssa_ctx.bool_ty;
             let is_rhs_int_like = self.ssa_ctx.types[rhs_ty].is_integer() || rhs_ty == self.ssa_ctx.bool_ty;
 
@@ -1314,7 +1314,7 @@ impl<'a> FunctionBuilder<'a> {
                     then_block: rhs_block,
                     then_args: ssa::Values::new(),
                     else_block: merge_block,
-                    // 修复：为 false 分支提供参数，实现短路
+                    // ：为 false 分支提供参数，实现短路
                     else_args: ssa::Values::from(vec![false_val.clone()]),
                 };
                 self.terminate_block(term);
@@ -1323,7 +1323,7 @@ impl<'a> FunctionBuilder<'a> {
                 let term = ssa::Control::Branch {
                     cond: lhs_bool,
                     then_block: merge_block,
-                    // 修复：为 true 分支提供参数，实现短路
+                    // ：为 true 分支提供参数，实现短路
                     then_args: ssa::Values::from(vec![true_val.clone()]),
                     else_block: rhs_block,
                     else_args: ssa::Values::new(),
@@ -1383,7 +1383,7 @@ impl<'a> FunctionBuilder<'a> {
         from_ty: TypeRef,
         to_ty: TypeRef,
     ) -> CEResult<ssa::Value> {
-        // --- 关键修复 2: 确保 Bool -> Float 的转换也能生成 I2D ---
+        // --- 关键 2: 确保 Bool -> Float 的转换也能生成 I2D ---
         let from_is_int_like = self.ssa_ctx.types[from_ty].is_integer() || from_ty == self.ssa_ctx.bool_ty;
         let to_is_int = self.ssa_ctx.types[to_ty].is_integer();
         let from_is_float = self.ssa_ctx.types[from_ty].is_float();
@@ -1421,7 +1421,7 @@ impl<'a> FunctionBuilder<'a> {
                 let (params, _) = self.ssa_ctx.types[func_ty].as_function().unwrap();
                 Ok(params[*param_idx])
             }
-            // 修复：param_idx 现在直接是 usize，不再是 Ref 类型。
+            // ：param_idx 现在直接是 usize，不再是 Ref 类型。
             ssa::Value::BlockParam(block_ref, param_idx) => {
                 let block = self.get_current_function().blocks[*block_ref]
                     .as_basic()

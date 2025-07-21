@@ -210,7 +210,7 @@ impl<'a> FunctionTranslator<'a> {
     fn init_blocks_and_params(&mut self) -> CEResult<()> {
         // Pre-create all virtual blocks
         for (block_ref, _) in &self.ssa_func.blocks {
-            // 8. *** 关键修复：使用并递增全局计数器 ***
+            // 8. *** 关键：使用并递增全局计数器 ***
             let vr_label = vr::VirtRvBlockLabel(*self.next_block_label_id);
             *self.next_block_label_id += 1;
 
@@ -249,11 +249,11 @@ impl<'a> FunctionTranslator<'a> {
                 for (i, &param_ty) in bb.params.iter().enumerate() {
                     let ssa_val = Value::BlockParam(block_ref, i);
                     if self.ssa_ctx.types[param_ty].is_float() {
-                        // 修复：先调用，再插入，避免双重可变借用
+                        // ：先调用，再插入，避免双重可变借用
                         let fslot = self.new_fslot();
                         self.fvalue_map.insert(ssa_val, fslot);
                     } else {
-                        // 修复：同样修复整数槽的分配
+                        // ：同样整数槽的分配
                         let slot = self.new_slot();
                         self.value_map.insert(ssa_val, slot);
                     }
@@ -275,7 +275,7 @@ impl<'a> FunctionTranslator<'a> {
                 self.translate_op_inst(*ty, *op, &vals.0, inst_ref, insts)?;
             }
             Instruction::Alloc { ty, .. } => {
-                // 修复：将 SSA Alloc 转换为 VirtRv StackAlloc 占位符指令。
+                // ：将 SSA Alloc 转换为 VirtRv StackAlloc 占位符指令。
                 let dest_slot = self.get_slot_for_inst_result(inst_ref, *ty)?.as_slot();
                 let pointee_ty = self.ssa_ctx.get_pointee_type(*ty)?;
                 let size = self.ssa_ctx.get_type_size(pointee_ty);
@@ -296,7 +296,7 @@ impl<'a> FunctionTranslator<'a> {
                 if self.ssa_ctx.types[*ty].is_float() {
                     insts.push(vr::VirtRvInst::Fld(dest.as_fslot(), ptr_slot, 0));
                 } else {
-                    // 关键修复：根据类型大小选择 Lw 或 Ld
+                    // 关键：根据类型大小选择 Lw 或 Ld
                     let size = self.ssa_ctx.get_type_size(*ty);
                     if size == 8 {
                         insts.push(vr::VirtRvInst::Ld(dest.as_slot(), ptr_slot, 0));
@@ -313,7 +313,7 @@ impl<'a> FunctionTranslator<'a> {
                     insts.push(vr::VirtRvInst::Fsd(val_fslot, ptr_slot, 0));
                 } else {
                     let val_slot = self.materialize_int_operand(val, insts)?;
-                    // 关键修复：根据类型大小选择 Sw 或 Sd
+                    // 关键：根据类型大小选择 Sw 或 Sd
                     let size = self.ssa_ctx.get_type_size(val_ty);
                     if size == 8 {
                         insts.push(vr::VirtRvInst::Sd(val_slot, ptr_slot, 0));
@@ -333,7 +333,7 @@ impl<'a> FunctionTranslator<'a> {
                     fargs: farg_slots,
                 });
 
-                // --- 关键修复：仅对外部函数进行转换 ---
+                // --- 关键：仅对外部函数进行转换 ---
                 if *ty == self.ssa_ctx.f32_ty {
                     // 检查被调用的函数是否为外部函数（即没有函数体/基本块）
                     let called_func = &self.ssa_ctx.functions[*func];
@@ -790,7 +790,7 @@ impl<'a> FunctionTranslator<'a> {
                 let temp_fslot = self.new_fslot();
                 insts.push(vr::VirtRvInst::FmvXW(temp_fslot, temp_slot));
 
-                // 3. (关键修复) 将单精度值转换为双精度值。
+                // 3. (关键) 将单精度值转换为双精度值。
                 let final_fslot = self.new_fslot();
                 insts.push(vr::VirtRvInst::FcvtDS(final_fslot, temp_fslot));
 

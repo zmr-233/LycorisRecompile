@@ -308,7 +308,7 @@ impl CompilerPass for SSAGenPass {
                     let ty_ref =
                         self.convert_ast_type(&mut ssa_ctx, ast_ctx, &global_symbols, &item.ty)?;
 
-                    // 修复：仅处理非聚合（标量）常量。聚合常量（数组）将在第三遍中作为全局变量处理。
+                    // ：仅处理非聚合（标量）常量。聚合常量（数组）将在第三遍中作为全局变量处理。
                     if ssa_ctx.types[ty_ref].is_aggregate() {
                         continue;
                     }
@@ -416,7 +416,7 @@ impl CompilerPass for SSAGenPass {
                     }
                 }
                 ast::DeclKind::Const(const_decl) => {
-                    // 修复：在此处理常量数组，它们被视为只读的全局变量
+                    // ：在此处理常量数组，它们被视为只读的全局变量
                     for item in &const_decl.items {
                         let ty_ref = self.convert_ast_type(
                             &mut ssa_ctx,

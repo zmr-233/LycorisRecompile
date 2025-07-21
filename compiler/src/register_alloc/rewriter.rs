@@ -409,9 +409,15 @@ impl<'a> Rewriter<'a> {
         if let Some(&preg) = self.allocation.int_map.get(vreg) {
             Slot(preg as u32)
         } else if self.spill_offsets.contains_key(&LiveReg::Int(*vreg)) {
-            // --- 关键修复：为目标操作数使用第二个临时寄存器 (t6) ---
-            // 这可以避免与第一个源操作数（可能使用 t5）的临时寄存器冲突。
-            Slot(self.temp_int_regs[1] as u32)
+            // --- 根本性修复：为溢出的目标操作数，总是选择第一个临时寄存器 (t5) ---
+            // 这可以安全地重用第一个源操作数的临时寄存器（如果它也被溢出），
+            // 从而避免与可能使用第二个临时寄存器 (t6) 的第二个源操作数发生冲突。
+            // 例如，对于 add d, s1, s2，如果三者都溢出，代码会是：
+            //   ld t5, [stack_for_s1]
+            //   ld t6, [stack_for_s2]
+            //   add t5, t5, t6  <-- 安全！t5的旧值被读取后才被覆盖。
+            //   sd t5, [stack_for_d]
+            Slot(self.temp_int_regs[0] as u32)
         } else {
             *vreg
         }
@@ -421,8 +427,8 @@ impl<'a> Rewriter<'a> {
         if let Some(&preg) = self.allocation.float_map.get(vreg) {
             FSlot(preg as u32 - PhysicalReg::Ft0 as u32)
         } else if self.spill_offsets.contains_key(&LiveReg::Float(*vreg)) {
-            // --- 关键修复：同样，为浮点目标使用第二个临时寄存器 (ft11) ---
-            FSlot(self.temp_float_regs[1] as u32 - PhysicalReg::Ft0 as u32)
+            // --- 根本性修复：同样，为浮点目标使用第一个临时寄存器 (ft10) ---
+            FSlot(self.temp_float_regs[0] as u32 - PhysicalReg::Ft0 as u32)
         } else {
             *vreg
         }
@@ -450,4 +456,3 @@ impl<'a> Rewriter<'a> {
         }
     }
 }
-

@@ -104,9 +104,9 @@ pub enum Value {
     // ^^^^^^^^^^^^^^^ ValueRef  取代了 %12 这样的显式变量定义 改为 InstValue 隐式传递
     // 因为 InstRef <==> Slot 完全等价
     /// 基本块参数
-    BlockParam(BlockRef, usize), // 修复：使用索引 usize 代替 BlockParamRef
+    BlockParam(BlockRef, usize), // ：使用索引 usize 代替 BlockParamRef
     /// 函数参数
-    FnParam(FnRef, usize), // 修复：同样为函数参数使用索引
+    FnParam(FnRef, usize), // ：同样为函数参数使用索引
 
     // === 内存和函数引用 ===
     /// 内存区域引用
@@ -564,7 +564,7 @@ pub enum MemoryToken {
     BlockParam {
         block: BlockRef,
         id: MTRef,
-        /// 修复：为 Phi 节点添加一个字段来存储其输入（来自前驱块）
+        /// ：为 Phi 节点添加一个字段来存储其输入（来自前驱块）
         uses: Vec<MTRef>,
     },
 }
@@ -573,10 +573,10 @@ pub enum MemoryToken {
 #[derive(Debug, Clone, Default)]
 pub struct MemoryInstMeta {
     /// 该指令使用的内存状态 (输入)
-    /// 修复：类型应为 MTRef，存储内存状态的引用
+    /// ：类型应为 MTRef，存储内存状态的引用
     pub uses: Vec<MTRef>,
     /// 该指令定义的内存状态 (输出)
-    /// 修复：类型应为 Option<MTRef>，存储新内存状态的引用
+    /// ：类型应为 Option<MTRef>，存储新内存状态的引用
     pub def: Option<MTRef>,
     /// 该指令是否修改内存
     pub may_modify_memory: bool,

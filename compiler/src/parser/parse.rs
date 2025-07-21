@@ -328,7 +328,7 @@ impl Parser {
             while self.match_token(TokenType::LBrack) {
                 let size_expr = self.parse_expression()?;
                 let size_expr_ref = self.ctx.add_expr(size_expr);
-                // 错误修复：不再调用 eval_const_expr，直接存储表达式引用
+                // 错误：不再调用 eval_const_expr，直接存储表达式引用
                 dimensions.push(Some(size_expr_ref));
                 self.eat(TokenType::RBrack, "Expected ']'")?;
             }

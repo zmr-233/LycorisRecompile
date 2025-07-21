@@ -103,7 +103,7 @@ fn compile_and_write_output(
         last_pass.write_output(&ctx, &mut writer)?;
     }
 
-    // --- 4. 关键修复：确保缓冲区被刷新 ---
+    // --- 4. 关键：确保缓冲区被刷新 ---
     // 在函数结束前，显式调用 flush 是一个好习惯，尽管 drop 也会做这件事。
     // 这可以确保任何 I/O 错误都能在这里被捕获，而不是在隐式的 drop 中被忽略。
     writer

@@ -236,7 +236,7 @@ pub struct FuncLayout {
     /// 由 StackLayoutPass 计算出的所有局部变量所需的总大小。
     pub locals_total_size: u32,
     /// 新增：仅用于溢出槽的区域大小。
-    /// 修复：将此字段设为 pub，以便 PostAllocCleanupPass 可以访问。
+    /// ：将此字段设为 pub，以便 PostAllocCleanupPass 可以访问。
     pub spill_area_size: u32,
 }
 
