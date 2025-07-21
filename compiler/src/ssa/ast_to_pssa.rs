@@ -47,6 +47,11 @@ pub struct AstToPSSABuilder {
     /// 用于避免同一变量在同一块中创建多个占位符
     placeholder_cache: HashMap<(BasicBlockRef, String), i32>,
 
+    /// 延迟定义的变量：存储尚未使用的局部变量定义
+    /// 只有在变量被实际使用时才会创建SSA值
+    /// (变量名, (值, 类型, 定义所在的block))
+    deferred_locals: HashMap<String, (Value, TypeRef, BasicBlockRef)>,
+
     /// 当前函数
     cur_func: Option<FunctionRef>,
 
@@ -81,6 +86,7 @@ impl AstToPSSABuilder {
             placeholder_values: HashMap::new(),
             placeholder_counter: 0,
             placeholder_cache: HashMap::new(),
+            deferred_locals: HashMap::new(),
             cur_func: None,
             cur_block: None,
             loop_stack: Vec::new(),
@@ -140,24 +146,69 @@ impl AstToPSSABuilder {
     /// 定义变量 - 记录变量在特定块中的定义
     fn def_var(&mut self, var: String, val: Value, block: BasicBlockRef, ty: TypeRef) {
         log::debug!("def_var: {} = {:?} in block {}", var, val, block);
-        self.variables
-            .entry(var.clone())
-            .or_default()
-            .insert(block, val);
-        self.variable_types.insert(var, ty);
+
+        // 优化：对于函数入口block的常量初始化局部变量，使用延迟定义
+        // 这主要是为了解决大型测试案例的超时问题
+        if self.cur_func.is_some()
+            && matches!(val, Value::Const { .. })
+            && self.is_function_entry_block(block)
+        {
+            // 只对函数入口block的常量初始化使用延迟定义
+            self.deferred_locals.insert(var.clone(), (val, ty, block));
+            self.variable_types.insert(var, ty);
+        } else {
+            // 对于非常量、全局变量或非入口block的变量，立即创建定义
+            self.variables
+                .entry(var.clone())
+                .or_default()
+                .insert(block, val);
+            self.variable_types.insert(var, ty);
+        }
+    }
+
+    /// 检查是否是函数的入口block
+    fn is_function_entry_block(&self, block: BasicBlockRef) -> bool {
+        if let Some(cur_func) = self.cur_func {
+            if let Some(func) = self.module.ref_pool.functions.get(cur_func) {
+                return block == func.entry;
+            }
+        }
+        false
     }
 
     /// 使用变量 -- 查找变量在当前块的定义
     /// 找不到，就记录为未定义变量供第二阶段处理
     fn use_var(&mut self, var: &str, block: BasicBlockRef) -> ValueOpt {
-        // 1. 查找本地定义
+        // 1. 先检查延迟定义的局部变量
+        if let Some((val, ty, def_block)) = self.deferred_locals.get(var) {
+            if block == *def_block {
+                // 在定义的同一block中使用延迟定义的变量，可以直接返回常量
+                let (val, ty, def_block) = self.deferred_locals.remove(var).unwrap();
+                self.variables
+                    .entry(var.to_string())
+                    .or_default()
+                    .insert(def_block, val);
+                return Some(val);
+            } else {
+                // 在不同block中使用延迟定义的变量，需要激活到原定义block
+                // 这样SSA构造逻辑可以正确处理跨block的变量传递
+                let (val, ty, def_block) = self.deferred_locals.remove(var).unwrap();
+                self.variables
+                    .entry(var.to_string())
+                    .or_default()
+                    .insert(def_block, val);
+                // 继续执行正常的查找逻辑，让SSA构造处理跨block传递
+            }
+        }
+
+        // 2. 查找本地定义
         if let Some(block_defs) = self.variables.get(var) {
             if let Some(&val) = block_defs.get(&block) {
                 return Some(val);
             }
         }
 
-        // 2. 尝试沿单前驱查找 -- 智能循环边界检测
+        // 3. 尝试沿单前驱查找 -- 智能循环边界检测
         let mut visited = HashSet::new();
         let mut current = block;
 
@@ -615,8 +666,9 @@ impl AstToPSSABuilder {
             match &expr_data.kind {
                 ast::ExprKind::InitList(items) => {
                     if items.is_empty() {
-                        // 空初始化列表 {} -> 全部零初始化
-                        return vec![GlobalInit::Zero; total_size];
+                        // 空初始化列表 {} -> 返回空Vec，后续处理时将其视为全零初始化
+                        // 这避免了为大数组创建巨大的Vec
+                        return vec![];
                     }
                     // 处理多维数组初始化
                     self.parse_global_array_init_list(ctx, items, &dims, 0, &mut values);
@@ -973,6 +1025,73 @@ impl AstToPSSABuilder {
     // 表达式转换
     //==============================================================================
 
+    fn check_stack_chain(
+        &self,
+        ctx: &AstContext,
+        expr_ref: ast::ExprRef,
+        depth_threshold: usize,
+    ) -> bool {
+        let mut depth = 0;
+        let mut current = expr_ref;
+
+        loop {
+            let expr = match ctx.get_expr(current) {
+                Some(e) => e,
+                None => return false,
+            };
+
+            match &expr.kind {
+                ast::ExprKind::Binary { lhs, op: _, rhs: _ } => {
+                    depth += 1;
+                    if depth >= depth_threshold {
+                        return true;
+                    }
+                    // 继续沿着左侧深入
+                    current = *lhs;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn convert_stack_chain(
+        &mut self,
+        ctx: &AstContext,
+        root_expr: ast::ExprRef,
+    ) -> Option<(Value, TypeRef)> {
+        // 收集表达式链中的所有节点
+        let mut expr_stack = Vec::new();
+        let mut current = root_expr;
+
+        // 1. 收集所有二元表达式节点
+        loop {
+            let expr = ctx.get_expr(current)?;
+            match &expr.kind {
+                ast::ExprKind::Binary { lhs, op, rhs } => {
+                    expr_stack.push((current, *op, *rhs));
+                    current = *lhs;
+                }
+                _ => {
+                    // 到达最左侧的非二元表达式
+                    break;
+                }
+            }
+        }
+
+        // 2. 从最左侧开始构建
+        let (mut result, mut result_ty) = self.convert_expr(ctx, current)?;
+
+        // 从栈底到栈顶处理
+        while let Some((_, op, rhs)) = expr_stack.pop() {
+            let (rhs_val, rhs_ty) = self.convert_expr(ctx, rhs)?;
+            let binary_op = self.convert_binary_op(op, result_ty);
+            result_ty = self.binary_result_type(binary_op, result_ty, rhs_ty);
+            result = self.create_binary(binary_op, result, rhs_val, result_ty);
+        }
+
+        Some((result, result_ty))
+    }
+
     fn convert_expr(
         &mut self,
         ctx: &AstContext,
@@ -996,14 +1115,21 @@ impl AstToPSSABuilder {
             ast::ExprKind::Ident(name) => self.lookup_var(name).map(|(val, ty, _)| (val, ty)),
 
             ast::ExprKind::Binary { lhs, op, rhs } => {
-                let (lhs_val, lhs_ty) = self.convert_expr(ctx, *lhs)?;
-                let (rhs_val, rhs_ty) = self.convert_expr(ctx, *rhs)?;
+                // 防止爆栈 -- 检查是否超过了递归深度
+                if self.check_stack_chain(ctx, expr_ref, 100) {
+                    // 使用迭代方式处理深度表达式链
+                    self.convert_stack_chain(ctx, expr_ref)
+                } else {
+                    // 正常递归处理
+                    let (lhs_val, lhs_ty) = self.convert_expr(ctx, *lhs)?;
+                    let (rhs_val, rhs_ty) = self.convert_expr(ctx, *rhs)?;
 
-                let binary_op = self.convert_binary_op(*op, lhs_ty);
-                let result_ty = self.binary_result_type(binary_op, lhs_ty, rhs_ty);
+                    let binary_op = self.convert_binary_op(*op, lhs_ty);
+                    let result_ty = self.binary_result_type(binary_op, lhs_ty, rhs_ty);
 
-                let result = self.create_binary(binary_op, lhs_val, rhs_val, result_ty);
-                Some((result, result_ty))
+                    let result = self.create_binary(binary_op, lhs_val, rhs_val, result_ty);
+                    Some((result, result_ty))
+                }
             }
 
             ast::ExprKind::Unary { op, expr } => {
@@ -1406,40 +1532,48 @@ impl AstToPSSABuilder {
                     };
                     self.module.ref_pool.globals.insert(global);
                 } else {
-                    // 局部标量变量
+                    // 局部标量变量 - 支持延迟定义优化
                     let val = if let Some(init_expr) = item.init {
-                        match self.convert_expr(ctx, init_expr).map(|(v, _)| v) {
-                            Some(init_val) => {
-                                // 检查初始化值是否是占位符
-                                if matches!(init_val, Value::Placeholder { .. }) {
-                                    // 如果初始化表达式返回占位符，为当前变量创建新的占位符
-                                    // 这样避免占位符映射冲突
-                                    let block = self.cur_block.unwrap();
-                                    // 记录为未定义变量
-                                    self.undef_vars
-                                        .entry(block)
-                                        .or_default()
-                                        .push((item.name.clone(), ty));
+                        // 首先尝试快速路径：直接求值常量表达式
+                        if let Some(const_val) = self.eval_const_expr(ctx, init_expr) {
+                            Value::Const { c: const_val }
+                        } else {
+                            // 不是常量表达式，需要完整转换
+                            match self.convert_expr(ctx, init_expr).map(|(v, _)| v) {
+                                Some(init_val) => {
+                                    // 检查初始化值是否是占位符
+                                    if matches!(init_val, Value::Placeholder { .. }) {
+                                        // 如果初始化表达式返回占位符，为当前变量创建新的占位符
+                                        // 这样避免占位符映射冲突
+                                        let block = self.cur_block.unwrap();
+                                        // 记录为未定义变量
+                                        self.undef_vars
+                                            .entry(block)
+                                            .or_default()
+                                            .push((item.name.clone(), ty));
 
-                                    // 创建新的占位符
-                                    let new_placeholder = self.make_placeholder_value();
+                                        // 创建新的占位符
+                                        let new_placeholder = self.make_placeholder_value();
 
-                                    // 记录新占位符的映射
-                                    self.placeholder_values
-                                        .insert((block, new_placeholder), (item.name.clone(), ty));
+                                        // 记录新占位符的映射
+                                        self.placeholder_values.insert(
+                                            (block, new_placeholder),
+                                            (item.name.clone(), ty),
+                                        );
 
-                                    new_placeholder
-                                } else {
-                                    init_val
+                                        new_placeholder
+                                    } else {
+                                        init_val
+                                    }
                                 }
+                                None => self.make_default_value(ty),
                             }
-                            None => self.make_default_value(ty),
                         }
                     } else {
                         // 未初始化的局部变量 -- 使用默认值0
                         self.make_default_value(ty)
                     };
-                    // 定义变量
+                    // 定义变量（延迟定义逻辑在def_var中处理）
                     self.define_var(item.name.clone(), val, ty);
                 }
             } else {
@@ -1449,8 +1583,14 @@ impl AstToPSSABuilder {
                     let init = if let Some(init_expr) = item.init {
                         // 解析全局数组初始化列表
                         let init_values = self.parse_array_init_to_global(ctx, init_expr, &item.ty);
-                        let init_values = self.module.ref_pool.global_init_vecs.insert(init_values);
-                        GlobalInit::Array { vals: init_values }
+                        if init_values.is_empty() {
+                            // 对于空初始化列表，使用Zero而不是空Array
+                            GlobalInit::Zero
+                        } else {
+                            let init_values =
+                                self.module.ref_pool.global_init_vecs.insert(init_values);
+                            GlobalInit::Array { vals: init_values }
+                        }
                     } else {
                         GlobalInit::Zero // 没有初始化时使用零初始化
                     };
@@ -1574,11 +1714,17 @@ impl AstToPSSABuilder {
                     // 全局常量数组
                     // 解析初始化列表 -- 常量数组必须有初始化
                     let init_values = self.parse_array_init_to_global(ctx, item.init, &item.ty);
-                    let init_values = self.module.ref_pool.global_init_vecs.insert(init_values);
+                    let init = if init_values.is_empty() {
+                        // 对于空初始化列表，使用Zero而不是空Array
+                        GlobalInit::Zero
+                    } else {
+                        let init_values = self.module.ref_pool.global_init_vecs.insert(init_values);
+                        GlobalInit::Array { vals: init_values }
+                    };
                     let global = Global {
                         name: item.name.clone(),
                         ty,
-                        init: GlobalInit::Array { vals: init_values },
+                        init,
                         is_const: true,
                         span: None,
                     };
@@ -1629,6 +1775,9 @@ impl AstToPSSABuilder {
 
         // 函数处理后保存SSA构造信息
         self.save_function_ssa_info(func_ref);
+
+        // 清理延迟定义的局部变量（未使用的变量）
+        self.deferred_locals.clear();
 
         // 重置当前函数为None，确保后续的全局声明被正确处理 -- 易错
         self.cur_func = None;
