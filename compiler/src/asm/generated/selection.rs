@@ -33,10 +33,6 @@ pub trait Context {
     fn ref_from_array_mem(&mut self, arg0: ArrayMem) -> ArrayMemRef;
     fn ref_to_value_vec(&mut self, arg0: ValueVecRef) -> ValueVec;
     fn ref_from_value_vec(&mut self, arg0: ValueVec) -> ValueVecRef;
-    fn ref_to_global_init_vec(&mut self, arg0: GlobalInitVecRef) -> GlobalInitVec;
-    fn ref_from_global_init_vec(&mut self, arg0: GlobalInitVec) -> GlobalInitVecRef;
-    fn ref_to_u32_vec(&mut self, arg0: U32VecRef) -> U32Vec;
-    fn ref_from_u32_vec(&mut self, arg0: U32Vec) -> U32VecRef;
     fn ref_to_u32_opt_vec(&mut self, arg0: U32OptVecRef) -> U32OptVec;
     fn ref_from_u32_opt_vec(&mut self, arg0: U32OptVec) -> U32OptVecRef;
 }

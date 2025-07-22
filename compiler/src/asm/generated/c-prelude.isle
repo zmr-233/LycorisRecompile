@@ -14,9 +14,6 @@
 
 ;; 定义 ISLE 特有的类型别名
 (type ValueVec (primitive ValueVec))
-(type ValueOpt (primitive ValueOpt))
-(type GlobalInitVec (primitive GlobalInitVec))
-(type U32Vec (primitive U32Vec))
 (type U32OptVec (primitive U32OptVec))
 (type SpanOpt (primitive SpanOpt))
 
@@ -31,8 +28,6 @@
 (type InstructionRef (primitive InstructionRef))
 (type ArrayMemRef (primitive ArrayMemRef))
 (type ValueVecRef (primitive ValueVecRef))
-(type GlobalInitVecRef (primitive GlobalInitVecRef))
-(type U32VecRef (primitive U32VecRef))
 (type U32OptVecRef (primitive U32OptVecRef))
 
 ;; 类型数据
@@ -42,24 +37,48 @@
         (Bool)
         (Int32)
         (Float32)
-        (ArrayPtr (elem TypeRef) (dims U32OptVecRef))
+        (ArrayPtr (elem TypeRef) (dims U32OptVecRef) (mem ArrayMemRef))
     )
 )
 
-;; 数组描述 -- 仅仅用于ArrayAlloc构造数组使用
-(type ArrayDesc (primitive ArrayDesc))
+;; 内存位置
+(type MemoryLocation extern
+    (enum
+        (Unknown)
+        (Stack)
+        (Global)
+        (Heap)
+    ))
+
+;; 数组初始化模式
+(type ArrayInit extern
+    (enum
+        (Zero)                      ; 零初始化
+        (List (vals ValueVecRef))      ; 初始化列表
+        (Undef)                     ; 未定义初始化
+    ))
+
+;; 数组来源
+(type ArraySource extern
+    (enum
+        (Instruction (inst InstructionRef))
+        (FnParam (func FunctionRef) (idx u32))
+        (BlockParam (block BasicBlockRef) (idx u32)) 
+        (Global (symbol GlobalRef)) 
+    ))
+
+;; 数组内存信息
+(type ArrayMem (primitive ArrayMem))
 
 ;; 值定义
 (type Value extern
     (enum
-        (Const (c ConstValue))
-        (Inst (inst InstructionRef))
-        (FnParam (func FunctionRef) (idx u32))
-        (BlockParam (block BasicBlockRef) (idx u32))
-        (ArrayMem (func FunctionRef) (mem ArrayMemRef))
-        (GlobalSymbol (sym GlobalRef))
-        (GlobalMem (mem ArrayMemRef))
-        (Placeholder (id i32))
+        (Const (ty TypeRef) (c ConstValue))
+        (Inst (ty TypeRef) (inst InstructionRef) (idx u32))
+        (FnParam (ty TypeRef) (func FunctionRef) (idx u32))
+        (BlockParam (ty TypeRef) (block BasicBlockRef) (idx u32))
+        (GlobalSymbol (ty TypeRef) (sym GlobalRef))
+        (Placeholder (ty TypeRef) (id i32))
     ))
 
 ;; 常量值
@@ -70,32 +89,6 @@
         (Int32 (val i32))
         (Float32 (val f32))
     ))
-
-;; 数组内存信息
-(type ArrayMem (primitive ArrayMem))
-
-;; 数组维度信息
-(type ArrayDims (primitive ArrayDims))
-
-;; 访问模式
-(type AccessPattern extern
-    (enum
-        (Sequential)  ;; 顺序访问
-        (Strided (stride u32))  ;; 跨步访问
-        (Random)  ;; 随机访问
-        (Unknown)  ;; 未知访问模式
-    ))
-
-
-;; 内存位置
-(type MemoryLocation extern
-    (enum
-        (Unknown)
-        (Stack (offset i32))  ;; 栈内存位置
-        (Global (symbol GlobalRef))  ;; 全局变量位置
-        (Heap) ;; 堆内存位置
-    ))
-
 
 ;; 二元运算符
 (type Op extern
@@ -136,7 +129,7 @@
 (type InstData (primitive InstData))
 
 ;; 指令元数据
-(type InstMetaData (primitive InstMetaData))
+(type InstructionInfo (primitive InstructionInfo))
 
 ;; 指令定义
 (type Instruction extern
@@ -145,31 +138,18 @@
         (Unary (op UnaryOp) (val Value))
         (Call (func FunctionRef) (args ValueVecRef))
         (Cast (val Value) (to TypeRef))
-        (GlobalGet (mem Value) (global Value))
-        (GlobalSet (mem Value) (global Value) (value Value))
-        (ArrayAlloc (mem Value) (desc ArrayDesc) (init ArrayInit))
-        (ArrayGet (mem Value) (ptr Value) (indices ValueVecRef))
-        (ArrayPut (mem Value) (ptr Value) (indices ValueVecRef) (value Value))
-    ))
-
-;; 数组初始化模式
-(type ArrayInit extern
-    (enum
-        (Zero)                      ; 零初始化
-        (List (vals ValueVecRef))      ; 初始化列表
-        (Undef)                     ; 未定义初始化
+        (ArrayAlloc 
+            (elem TypeRef) (dims U32OptVecRef) (is_const bool)
+            (mem_loc MemoryLocation) (init ArrayInit))
+        (ArrayGet (ptr Value) (indices ValueVecRef))
+        (ArrayPut (ptr Value) (indices ValueVecRef) (value Value))
+        (ArraySlice (ptr Value) (sdims U32OptVecRef))
+        (GlobalScalarGet (global Value))
+        (GlobalScalarSet (global Value) (value Value))
     ))
 
 ;; 全局符号
 (type Global (primitive Global))
-
-;; 全局初始化
-(type GlobalInit extern
-    (enum
-        (Zero)
-        (Const (val ConstValue))
-        (Array (vals GlobalInitVecRef))
-    ))
 
 ;; 终结指令
 (type Terminator extern
@@ -177,12 +157,12 @@
         (Jump (target BasicBlockRef) (args ValueVecRef))
         (Branch (cond Value)    (then_target BasicBlockRef) (then_args ValueVecRef)
                                 (else_target BasicBlockRef) (else_args ValueVecRef))
-        (Return (value ValueOpt)) 
+        (Return (returns ValueVecRef)) 
         (Unreachable)
     ))
 
 ;; 核心SSA
-(type SSAConstructionInfo (primitive SSAConstructionInfo))
+(type SSAConstructInfo (primitive SSAConstructInfo))
 
 (type BasicBlock (primitive BasicBlock))
 

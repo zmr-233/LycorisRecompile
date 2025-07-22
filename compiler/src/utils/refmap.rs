@@ -1,7 +1,8 @@
 //| 一个简单的Id RefMap
 
 use refkey_utils::RefUtils;
-use slotmap::{Key, SecondaryMap, SlotMap, new_key_type};
+use serde::de;
+use slotmap::{Key, SecondaryMap, SlotMap, SparseSecondaryMap, new_key_type};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::{Index, IndexMut};
@@ -49,18 +50,17 @@ new_key_type! {
     #[derive(RefUtils)]
     pub struct ValueVecRef;
 
-    #[derive(RefUtils)]
-    pub struct GlobalInitVecRef;
-
-    #[derive(RefUtils)]
-    pub struct U32VecRef;
 
     #[derive(RefUtils)]
     pub struct U32OptVecRef;
 
+
 }
 
+/// 关联映射 -- 需要和主RefMap相同的内存
 pub type RefSecMap<K, V> = SecondaryMap<K, V>;
+/// 稀疏关联映射 -- 使用HashMap实现 只需要部分存储的数据
+pub type RefSparseMap<K, V> = SparseSecondaryMap<K, V>;
 
 #[derive(Debug, Clone)]
 pub struct RefMap<K: Key, V> {

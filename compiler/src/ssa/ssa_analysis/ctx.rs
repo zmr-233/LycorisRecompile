@@ -82,7 +82,7 @@ impl SSAAnalysisContext {
     ) -> HashMap<String, HashSet<BasicBlockRef>> {
         let construction_info = module
             .ref_pool
-            .get_ssa_construction_info(self.function)
+            .get_ssa_construct_info(self.function)
             .expect("Missing SSA construction info");
 
         let dom_frontiers = self.dominance_frontiers(module);

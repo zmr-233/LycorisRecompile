@@ -237,7 +237,7 @@ fn get_predecessors(
 ) -> Option<&Vec<BasicBlockRef>> {
     module
         .ref_pool
-        .get_ssa_construction_info(func_ref)?
+        .get_ssa_construct_info(func_ref)?
         .block_predecessors
         .get(&block)
 }

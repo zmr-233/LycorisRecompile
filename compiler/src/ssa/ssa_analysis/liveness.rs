@@ -34,7 +34,7 @@ impl LivenessInfo {
         let func = &module.ref_pool.functions[func_ref];
         let construction_info = module
             .ref_pool
-            .get_ssa_construction_info(func_ref)
+            .get_ssa_construct_info(func_ref)
             .expect("Missing SSA construction info for liveness analysis");
 
         // 1. 初始化每个块的def和use集合
@@ -198,8 +198,10 @@ fn analyze_block_instructions(
             // 条件变量被使用
             // TODO: 需要从Value追溯到变量名 如果可能?
         }
-        Terminator::Return { value: Some(_) } => {
+        Terminator::Return { returns } => {
             // 返回值被使用
+            let _return_values = &module.ref_pool.value_vecs[*returns];
+            // TODO: 分析返回值中的变量使用
         }
         _ => {}
     }

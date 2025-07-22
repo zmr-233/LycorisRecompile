@@ -109,10 +109,10 @@ impl<'a> Context for LoweringContext<'a> {
     fn def_instruction(&mut self, value: &Value) -> Option<Instruction> {
         // 判断是否是 Value::Inst，如果是则提取其中的指令
         match value {
-            Value::Inst { inst } => {
+            Value::Inst { inst, .. } => {
                 // 从指令引用获取指令数据
-                let inst_data = self.pool().instructions.get(*inst)?;
-                Some(inst_data.inst)
+                let inst = self.pool().instructions.get(*inst)?;
+                Some(*inst)
             }
             _ => None, // 其他类型的Value不是由指令定义的
         }
@@ -164,64 +164,12 @@ impl<'a> Context for LoweringContext<'a> {
 
     /// InstructionRef到Instruction的转换
     fn ref_to_instruction(&mut self, inst_ref: InstructionRef) -> Instruction {
-        self.pool().instructions[inst_ref].inst
+        self.pool().instructions[inst_ref]
     }
 
     /// Instruction到InstructionRef的转换
     fn ref_from_instruction(&mut self, instruction: &Instruction) -> InstructionRef {
-        // 在lowering阶段，指令类型需要通过上下文推断
-        // 这是一个临时实现，实际应该通过ISLE规则来确定类型
-        let ty = match instruction {
-            Instruction::Binary { op, .. } => match op {
-                Op::IAdd | Op::ISub | Op::IMul | Op::IDiv | Op::IMod => self.module.int32_t,
-                Op::FAdd | Op::FSub | Op::FMul | Op::FDiv => self.module.float32_t,
-                Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => self.module.bool_t,
-                Op::And | Op::Or => self.module.bool_t,
-            },
-            Instruction::Unary { op, .. } => match op {
-                UnaryOp::INeg => self.module.int32_t,
-                UnaryOp::FNeg => self.module.float32_t,
-                UnaryOp::Not => self.module.bool_t,
-            },
-            Instruction::Call { func, .. } => {
-                let function = &self.pool().functions[*func];
-                function.signature.ret
-            }
-            Instruction::Cast { to, .. } => *to,
-            Instruction::GlobalGet { global, .. } => {
-                if let Value::GlobalSymbol { sym } = global {
-                    let global_data = &self.pool().globals[*sym];
-                    global_data.ty
-                } else {
-                    panic!("GlobalGet instruction must use GlobalSymbol value");
-                }
-            }
-            Instruction::GlobalSet { .. } => self.module.unit_t,
-            Instruction::ArrayAlloc { desc, .. } => {
-                self.module.get_array_type(desc.elem, desc.dims)
-            }
-            Instruction::ArrayGet { ptr, .. } => {
-                let ptr_type_data = self.module.get_value_type_data(ptr);
-                match ptr_type_data {
-                    TypeData::ArrayPtr { elem, .. } => elem,
-                    _ => panic!("ArrayGet instruction requires ArrayPtr type"),
-                }
-            }
-            Instruction::ArrayPut { ptr, .. } => {
-                let ptr_type_data = self.module.get_value_type_data(ptr);
-                self.pool()
-                    .types
-                    .find(&ptr_type_data)
-                    .unwrap_or_else(|| panic!("Array type not found in type pool"))
-            }
-        };
-
-        let inst_data = InstData {
-            inst: *instruction,
-            ty,
-            span: None,
-        };
-        self.pool_mut().instructions.intern(&inst_data)
+        self.pool_mut().instructions.intern(instruction)
     }
 
     /// ArrayMemRef到ArrayMem的转换
@@ -242,26 +190,6 @@ impl<'a> Context for LoweringContext<'a> {
     /// ValueVec到ValueVecRef的转换
     fn ref_from_value_vec(&mut self, value_vec: ValueVec) -> ValueVecRef {
         self.pool_mut().value_vecs.intern(&value_vec)
-    }
-
-    /// GlobalInitVecRef到GlobalInitVec的转换
-    fn ref_to_global_init_vec(&mut self, vec_ref: GlobalInitVecRef) -> GlobalInitVec {
-        self.pool().global_init_vecs[vec_ref].clone()
-    }
-
-    /// GlobalInitVec到GlobalInitVecRef的转换
-    fn ref_from_global_init_vec(&mut self, init_vec: GlobalInitVec) -> GlobalInitVecRef {
-        self.pool_mut().global_init_vecs.intern(&init_vec)
-    }
-
-    /// U32VecRef到U32Vec的转换
-    fn ref_to_u32_vec(&mut self, vec_ref: U32VecRef) -> U32Vec {
-        self.pool().u32_vecs[vec_ref].clone()
-    }
-
-    /// U32Vec到U32VecRef的转换
-    fn ref_from_u32_vec(&mut self, u32_vec: U32Vec) -> U32VecRef {
-        self.pool_mut().u32_vecs.intern(&u32_vec)
     }
 
     /// U32OptVecRef到U32OptVec的转换

@@ -55,7 +55,7 @@ impl Module {
         // B. 外部函数声明
         let mut used_external_funcs: Vec<_> = all_externals
             .into_iter()
-            .filter(|(_, func)| self.used_external_functions.contains(&func.name))
+            .filter(|(_, func)| self.used_extfuncs.contains(&func.name))
             .collect();
         used_external_funcs.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
 
@@ -92,8 +92,13 @@ impl Module {
         // 返回类型
         write!(
             &mut result,
-            ") -> {}",
-            self.format_type_ref(func.signature.ret)
+            ") -> ({})",
+            func.signature
+                .returns
+                .iter()
+                .map(|&ty| self.format_type_ref(ty))
+                .collect::<Vec<_>>()
+                .join(", ")
         )
         .unwrap();
 
@@ -107,7 +112,7 @@ impl Module {
         writeln!(&mut result, " {{").unwrap();
 
         // SSA 构造信息 -- 调试用
-        if let Some(info) = self.ref_pool.get_ssa_construction_info(func_ref) {
+        if let Some(info) = self.ref_pool.get_ssa_construct_info(func_ref) {
             writeln!(&mut result, "        # SSA 构造信息:").unwrap();
             if !info.undef_vars.is_empty() {
                 writeln!(&mut result, "        # 未定义变量:").unwrap();
@@ -214,12 +219,12 @@ impl Module {
     pub fn format_instruction(
         &self,
         inst_ref: InstructionRef,
-        inst_data: &InstData,
+        inst: &Instruction,
         _func: &Function,
     ) -> String {
         let result_str = format!("%inst.{}", inst_ref);
 
-        match &inst_data.inst {
+        match inst {
             Instruction::Binary { op, lhs, rhs } => {
                 format!(
                     "        {} = {} {} {}",
@@ -261,46 +266,58 @@ impl Module {
                     self.format_type_ref(*to)
                 )
             }
-            Instruction::GlobalGet { mem, global } => {
+            Instruction::GlobalScalarGet { global } => {
                 format!(
-                    "        {} = global.get {} {}",
+                    "        {} = global.get {}",
                     result_str,
-                    self.format_value(mem),
                     self.format_value(global)
                 )
             }
-            Instruction::GlobalSet { mem, global, value } => {
+            Instruction::GlobalScalarSet { global, value } => {
                 format!(
-                    "        global.set {} {} = {}",
-                    self.format_value(mem),
+                    "        global.set {} = {}",
                     self.format_value(global),
                     self.format_value(value)
                 )
             }
-            Instruction::ArrayAlloc { mem, desc, init } => {
+            Instruction::ArrayAlloc {
+                elem,
+                dims,
+                is_const,
+                mem_loc,
+                init,
+            } => {
+                let dims_str = self.ref_pool.type_dims[*dims]
+                    .iter()
+                    .map(|d| match d {
+                        Some(val) => val.to_string(),
+                        None => "?".to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!(
-                    "        {} = array.alloc {} {} {}",
+                    "        {} = array.alloc {}[{}] {} {:?} {}",
                     result_str,
-                    self.format_value(mem),
-                    self.format_array_desc(desc),
+                    self.format_type_ref(*elem),
+                    dims_str,
+                    if *is_const { "const" } else { "mut" },
+                    mem_loc,
                     self.format_array_init(init)
                 )
             }
-            Instruction::ArrayGet { mem, ptr, indices } => {
+            Instruction::ArrayGet { ptr, indices } => {
                 let indices_str: Vec<_> = self.ref_pool.value_vecs[*indices]
                     .iter()
                     .map(|idx| self.format_value(idx))
                     .collect();
                 format!(
-                    "        {} = array.get {} {} [{}]",
+                    "        {} = array.get {} [{}]",
                     result_str,
-                    self.format_value(mem),
                     self.format_value(ptr),
                     indices_str.join(", ")
                 )
             }
             Instruction::ArrayPut {
-                mem,
                 ptr,
                 indices,
                 value,
@@ -310,12 +327,27 @@ impl Module {
                     .map(|idx| self.format_value(idx))
                     .collect();
                 format!(
-                    "        {} = array.put {} {} [{}] = {}",
+                    "        {} = array.put {} [{}] = {}",
                     result_str,
-                    self.format_value(mem),
                     self.format_value(ptr),
                     indices_str.join(", "),
                     self.format_value(value)
+                )
+            }
+            Instruction::ArraySlice { ptr, sdims } => {
+                let sdims_str = self.ref_pool.type_dims[*sdims]
+                    .iter()
+                    .map(|d| match d {
+                        Some(val) => val.to_string(),
+                        None => "None".to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "        {} = array.slice {} [{}]",
+                    result_str,
+                    self.format_value(ptr),
+                    sdims_str
                 )
             }
         }
@@ -368,10 +400,19 @@ impl Module {
 
                 result
             }
-            Terminator::Return { value } => match value {
-                None => "        return".to_string(),
-                Some(val) => format!("        return {}", self.format_value(val)),
-            },
+            Terminator::Return { returns } => {
+                let return_vals = &self.ref_pool.value_vecs[*returns];
+                if return_vals.is_empty() {
+                    "        return".to_string()
+                } else {
+                    let vals_str = return_vals
+                        .iter()
+                        .map(|val| self.format_value(val))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("        return ({})", vals_str)
+                }
+            }
             Terminator::Unreachable => "        unreachable".to_string(),
         }
     }
@@ -379,11 +420,20 @@ impl Module {
     /// 格式化值（带全局变量名称）
     pub fn format_value(&self, val: &Value) -> String {
         match val {
-            Value::GlobalSymbol { sym: global_ref } => {
+            Value::GlobalSymbol {
+                sym: global_ref, ..
+            } => {
                 if let Some(global) = self.ref_pool.globals.get(*global_ref) {
                     format!("@{}", global.name)
                 } else {
                     format!("@{}", global_ref)
+                }
+            }
+            Value::Inst { inst, idx, .. } => {
+                if *idx == 0 {
+                    format!("%inst.{}", inst)
+                } else {
+                    format!("%inst.{}:{}", inst, idx)
                 }
             }
             _ => val.to_string(),
@@ -397,7 +447,7 @@ impl Module {
             TypeData::Bool => "bool".to_string(),
             TypeData::Int32 => "i32".to_string(),
             TypeData::Float32 => "f32".to_string(),
-            TypeData::ArrayPtr { elem, dims } => {
+            TypeData::ArrayPtr { elem, dims, .. } => {
                 let dims_vec = self.get_dims(*dims);
                 let dims_str: Vec<_> = dims_vec
                     .iter()
@@ -416,44 +466,18 @@ impl Module {
     }
 
     /// 格式化全局初始值
-    pub fn format_global_init(&self, init: &GlobalInit) -> String {
+    pub fn format_global_init(&self, init: &ArrayInit) -> String {
         match init {
-            GlobalInit::Zero => "zeroinit".to_string(),
-            GlobalInit::Const { val: c } => c.to_string(),
-            GlobalInit::Array { vals } => {
-                let vals_str: Vec<_> = self.ref_pool.global_init_vecs[*vals]
+            ArrayInit::Zero => "zeroinit".to_string(),
+            ArrayInit::Undef => "undef".to_string(),
+            ArrayInit::List { vals } => {
+                let vals_str: Vec<_> = self.ref_pool.value_vecs[*vals]
                     .iter()
-                    .map(|v| self.format_global_init(v))
+                    .map(|v| self.format_value(v))
                     .collect();
                 format!("{{ {} }}", vals_str.join(", "))
             }
         }
-    }
-
-    /// 格式化数组描述
-    pub fn format_array_desc(&self, desc: &ArrayDesc) -> String {
-        let dims_str: Vec<_> = self.ref_pool.type_dims[desc.dims]
-            .iter()
-            .map(|d| match d {
-                Some(size) => size.to_string(),
-                None => "?".to_string(),
-            })
-            .collect();
-
-        let mut result = format!(
-            "{}[{}]",
-            self.format_type_ref(desc.elem),
-            dims_str.join(", ")
-        );
-
-        if desc.is_param {
-            result.push_str(" param");
-        }
-        if desc.is_const {
-            result.push_str(" const");
-        }
-
-        result
     }
 
     /// 格式化数组初始化
@@ -758,9 +782,18 @@ pub fn format_terminator_standalone(
 
             result
         }
-        Terminator::Return { value } => match value {
-            None => "        return".to_string(),
-            Some(val) => format!("        return {}", format_value_standalone(val, module)),
+        Terminator::Return { returns } => {
+            let return_vals = &module.ref_pool.value_vecs[*returns];
+            if return_vals.is_empty() {
+                "        return".to_string()
+            } else {
+                let vals_str = return_vals
+                    .iter()
+                    .map(|val| format_value_standalone(val, module))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("        return ({})", vals_str)
+            }
         },
         Terminator::Unreachable => "        unreachable".to_string(),
     }
@@ -769,7 +802,7 @@ pub fn format_terminator_standalone(
 /// 格式化值（独立函数版本，带全局变量名称）
 pub fn format_value_standalone(val: &Value, module: &Module) -> String {
     match val {
-        Value::GlobalSymbol { sym: global_ref } => {
+        Value::GlobalSymbol { sym: global_ref, .. } => {
             if let Some(global) = module.ref_pool.globals.get(*global_ref) {
                 format!("@{}", global.name)
             } else {
@@ -787,7 +820,7 @@ pub fn format_type_standalone(module: &Module, ty_ref: TypeRef) -> String {
         TypeData::Bool => "bool".to_string(),
         TypeData::Int32 => "i32".to_string(),
         TypeData::Float32 => "f32".to_string(),
-        TypeData::ArrayPtr { elem, dims } => {
+        TypeData::ArrayPtr { elem, dims, .. } => {
             let dims_vec = module.get_dims(*dims);
             let dims_str: Vec<_> = dims_vec
                 .iter()
@@ -899,9 +932,9 @@ impl<'a> DebugFormatter<'a> {
         }
 
         // 全局变量
-        if !self.module.ref_pool.globals.is_empty() {
+        if !self.ref_pool.globals.is_empty() {
             writeln!(&mut result, "全局变量:").unwrap();
-            for (global_ref, global) in self.module.ref_pool.globals.iter() {
+            for (global_ref, global) in self.ref_pool.globals.iter() {
                 writeln!(
                     &mut result,
                     "    {} ({}): {} = {}",
@@ -916,11 +949,11 @@ impl<'a> DebugFormatter<'a> {
         }
 
         // 函数
-        for (func_ref, func) in self.module.ref_pool.functions.iter() {
+        for (func_ref, func) in self.ref_pool.functions.iter() {
             writeln!(&mut result, "函数 '{}' (ref: {})", func.name, func_ref).unwrap();
 
             if self.show_ssa_info {
-                if let Some(info) = self.module.ref_pool.get_ssa_construction_info(func_ref) {
+                if let Some(info) = self.ref_pool.get_ssa_construction_info(func_ref) {
                     writeln!(&mut result, "    SSA 构造信息:").unwrap();
                     writeln!(&mut result, "        变量总数: {}", info.variables.len()).unwrap();
                     writeln!(

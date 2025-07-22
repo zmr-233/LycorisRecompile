@@ -1,49 +1,53 @@
 //! SSA IR
 //!
 //! 具体设计如下:
-//! - 无显式Phi指令: 使用带参数的 Terminator(args) 和利用 BlockParam 机制自然处理(可以理解为基于参数位置的Phi)
-//! - 无显式VarName: 使用 Value::Inst(InstructionRef) 包装指令生成的值，不再显式定义VarName, 对于Def-use分析非常方便，而且容易打印
-//! - 函数式数组: 每次改变数组的值都应该视作获得了一个全新的数组
-//! - 显式Memory SSA: 放弃把Memory SSA作为附加元信息，直接在SSA IR中对Memory SSA进行显式建模
-//! - 封装任何低级内存操作: 移除 Load/Store/GetElemPtr等所有低级内存操作和寻址，统一使用Array操作
-//! - 明确数组的Type: 移除 Type::Array 只允许 Type::ArrayPtr, 理由如下:
-//!     如果 Array 独立作为一种类型存在会非常奇怪, 因为任何的数组操作实质都是在对"指针"这个"数组句柄"进行操作,
-//!     因此统一用ArrayPtr描述，能抹平把Array作为参数传递和作为局部值存在的二义性
-//! - 明确数组的Value: 移除Memory等意义不明确的值，新增 ArrayMem(MemRef) , 指向 ArrayMem 的详细内存描述
-//!     ```rust,no-run
-//!     ref_1 = Instruction::ArrayAlloc{mem=Value::ArrayMem(ArrayMemRef), ...}
-//!     ref_2 = Instruction::ArrayGet{mem=Value::ArrayMem(ArrayMemRef),ptr=Value::Inst(ref_1), ...} // 视作使用 ref_1 定义的新ptr
-//!     ref_3 = Instruction::ArrayPut{mem=Value::ArrayMem(ArrayMemRef), ptr=Value::Inst(ref_1), ...}
-//!     ```
-//!     意味着所有的数组写入将会被视作生成了"全新的ArrayPtr"(函数式)
+//! - 无显式Phi指令: 使用参数化的 Terminator(args) 和 BlockParam 机制, 无显式Phi指令
+//!     —— 因为块参数本质上就是一个共同约定的寄存器/栈位置，完全不需要知道前驱信息; 块参数不会像Phi那样显示记录自己的前驱信息
+//!     为了构造方便，前驱等信息可从 SSAConstructInfo 获取
+//! - 无显式 VarName: 使用 Value::Inst(InstructionRef) 来封装指令生成的值
+//! - 显式类型化MemorySSA: 直接在 TypeData::ArrayPtr 中显式获得 ArrayMem信息, 这样意味着能从类型上进行指针分析和相关优化
+//! - 函数式数组: 每次执行 ArrayPut/ArraySlice 都会在语义上视作创建一个新的数组，尽管在汇编级别数组的基地址相同
+//!     对于 array.get %inst1.0 获取值来说 %inst1.0 本身是一个值 Value::Inst{ty: ArrayPtr, inst: InstRef, idx: 0} ，类型为ArrayPtr, InstRef可能指向ArrayAlloc指令
+//! - 数组显式展平为一维内存条带: 即使源数组看起来是多维的, 所有数组也都有一维内存模型, 并在 ArrayPtr 显式使用dims=Vec 来存储所有维度的大小
+//! - 封装低级内存操作: 无低级的 Load/Store/GetElemPtr, 仅使用高级的数组操作，提供 ArrayAlloc/ArrayGet/ArrayPut/ArraySlice 来处理数组元素
+//! - 区分全局标量/全局数组操作: 全局标量操作使用 GlobalScalarGet/GlobalScalarSet, 而全局数组仍然复用 ArrayXXX 操作
+//!     对于全局数组操作使用 ptr = Value::GlobalSymbol(GlobalRef) 来获得内存地址
+//!     将全局标量视作 int a[1] 的特殊数组，意味着所有 Global 都使用 ArrayInit 来进行初始化
+//! - 严格SSA语义的多返回值: 使用 Value::Inst(InstructionRef, idx) 来表示多返回值的情况, 尤其是处理带有副作用的函数调用时, 需要返回额外的数组指针
+//!     %inst1.0, %inst1.1, ... , %inst1.X = Call ... 这并不违反SSA语义, 而且使用该办法解决了带有副作用的函数，需要返回新数组的问题
 //!
-//! - ArrayMem 类型: 和LLVM MemorySSA 语义类似，带有内存版本号, 内存位置, 访问模式等完整信息
-//! - Value::GlobalSymbol: 直接使用 GlobalRef 包装全局符号(仅标量), 通过 GlobalMem(ArrayMemRef) 来表示全局变量的内存版本
-//!     将全局标量变量视为 ar[1] 的方案
-//!
-//! 理由如下:
-//! - 无显式 Phi + BlockParam 来源于 Cranelift编译器的设计
-//! - 竞赛编译器无需考虑编译器性能，只考虑目标产物性能，因此可以用高开销的IR
-//! - 使用函数式数组，统一了Memory SSA和普通SSA的语义，甚至能把数组当作普通的Value参与优化
+//! 其他备注:
+//! - 无显式 Phi + BlockParam 来源于 Cranelift编译器的设计, 数据流会更直观, 避免PhiWall
+//! - "函数式数组" 仅仅只在SSA IR语义上成立, 因为SysY2022是C语言子集, 不会发生真正的CoW, 在汇编上永远都是同一块内存基址
+//! - 竞赛编译器无需考虑编译器性能开销问题
+//! - ILSE 天然处理多个函数返回值问题
+//! - 使用函数式数组能统一数组操作和普通值的SSA语义
 //!
 //! 构造方式:
 //! - 使用两阶段构造 AST → Partial SSA → Full SSA
-//! - AST → PSSA: 简单的一对一翻译语法转换，不处理任何复杂的数组计算
+//! - AST → PSSA: 简单的一对一翻译语法转换, 允许填入 @placeholder.x 占位符
 //! - PSSA: 进行一系列必要的 ssa_analysis 获得下一步改写的必要信息 (例如支配树分析)
-//! - PSSA → SSA: 类似于LLVM MemorySSA 使用 ssa_analysis 的分析信息逐步改写, 完善 BlockParam (Phi)
+//! - PSSA → SSA: 使用 ssa_analysis 的分析信息逐步改写, 完善 BlockParam (Phi), 消除所有 @placeholder.x 占位符
 //!
-//! MemorySSA的LLVM原始文档和代码
-//!    - docs/markdown/06-MemorySSA.md
-//!    - docs/others/MemorySSA/MemorySSA.h
-//!    - docs/others/MemorySSA/MemorySSA.cpp
-//!    - docs/others/MemorySSA/MemorySSAUpdater.h
-//!    - docs/others/MemorySSA/MemorySSAUpdater.cpp
+//! 值得注意:
 //!
-//! 代码结构如下:
-//! - compiler/src/ssa/ir.rs 核心SSA IR定义
-//! - compiler/src/ssa/ir_impl.rs 存放所有impl实现 (非格式化打印)
-//! - compiler/src/ssa/ir_fmt.rs 格式化打印 (单纯的Display不够，格式化SSA需要完整Module上下文)
-//! - compiler/src/ssa/ir_test.rs SSA相关测试
+//! A. "去别名分析": 不同于LLVM IR, 在函数式数组的语义下，要做的实际上是"去别名分析"
+//!     - 最坏情况下假设所有参数数组都可能别名
+//!     - 但是通过维度信息、调用图分析、切片分析等，去证明某些数组肯定不别名
+//!     - 对于"不变切片"（不修改、不逃逸的切片），可以进行活跃变量分析
+//!     - 当不变切片的活跃区间没有和其他数组的 ArrayPut 重合时，可以进行"去别名"
+//!     - 这种方法允许将指令引用移动到更早的位置，优化代码执行顺序
+//!     
+//!     具体到实现上，在函数式语义下:
+//!     ```ssa
+//!     %inst1.0 = array.alloc i32[2,3,4]
+//!     %inst2.0 = array.put %inst1.0 [1,0,1] = 42                  # 这里返回了一个全新的数组 %inst2.0
+//!     %inst3.0 = array.get %inst2.0 [1,0,2]                       # 去别名分析能够让 get %inst2.0 变成 %inst1.0, 这样就可以允许移动了
+//!     %inst4.0, %inst4.1 = call @ArraySumFunc(%inst2.0, 2, 3, 4)  # 这里传入了 %inst2.0, 普遍最坏推断使得该函数要返回 %inst4.1 的新数组
+//!     %inst5.0 = array.get %inst4.1 [0,1,2]                       # 通过去别名分析让 get %inst4.1 变成 %inst1.0, 这样就可以允许移动了
+//!     ...
+//!     ```
+//!     意味着分析的重点从"它们是否别名？" 转变为"它们是否共享同一个底层内存，并且在两次访问之间发生了修改？" 的问题
 
 use crate::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -60,24 +64,74 @@ pub enum TypeData {
     Int32,
     Float32,
     // 多维数组平铺为单层 ArrayPtr
-    // 例如 int[2][3] 应该是 ArrayPtr { elem: int32, dims: [Some(2), Some(3)] }
+    // 例如 int[2][3]   => ArrayPtr { elem: Int32, dims: [2, 3] }
+    //      int[][3]    => ArrayPtr { elem: Int32, dims: [None, 3] }
+    //      int[]       => ArrayPtr { elem: Int32, dims: [None] }
     ArrayPtr {
-        elem: TypeRef,      // 元素类型
-        dims: U32OptVecRef, // 维度 -- None表示未知维度
+        elem: TypeRef,      // 基本元素类型 -- 只可能是 Bool, Int32, Float32 不可能嵌套ArrayPtr
+        dims: U32OptVecRef, // 切片维度 -- None表示未知维度 -- 注意这不是原始维度，原始维度需要在 ArrayMem 上递归
+        mem: ArrayMemRef, // 内存信息 -- 在构造 TypeData 的时候，应该用RefMap::insert 而不是 RefMap::intern 来插入 ArrayMem,
+                          // 防止多个ptr获得同一个mem, 因为ArrayMem 带有 version 内存版本
     },
 }
 
-/// 数组描述 -- 仅仅用于ArrayAlloc构造数组使用
+//==============================================================================
+// 数组/内存信息
+//==============================================================================
+
+/// 内存位置
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ArrayDesc {
-    /// 元素类型
-    pub elem: TypeRef,
-    /// 维度信息（None表示未知，用于函数参数）
-    pub dims: U32OptVecRef,
-    /// 是否为参数
-    pub is_param: bool,
+pub enum MemoryLocation {
+    Unknown,
+    Stack,
+    Global,
+    Heap,
+}
+
+/// 数组初始化模式
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArrayInit {
+    Zero,                       // 零初始化 -- 全为0/全局数组
+    List { vals: ValueVecRef }, // 使用初始化列表
+    Undef,                      // 未定义 -- 局部数组
+}
+
+/// 数组来源 - 用于lowering时确定地址计算方式
+/// 来源只追踪上一级直接来源
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArraySource {
+    /// 来源于指令生成的数组
+    Instruction {
+        inst: InstructionRef, // 指向ArrayAlloc/ArraySlice指令
+    },
+    /// 来源于函数参数
+    FnParam { func: FunctionRef, idx: u32 },
+    /// 来源于基本块参数 (块参数自身，和下一级直接用块参数的ArrayPtr都是 BlockParam)
+    BlockParam {
+        block: BasicBlockRef, // 所在的基本块
+        idx: u32,             // 参数索引
+    },
+    /// 全局数组
+    Global { symbol: GlobalRef },
+}
+
+/// 数组内存信息
+/// ArrayMem代表了独一无二的底层内存块的"某个版本"，而ArraySource则记录了这个版本是如何产生的
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ArrayMem {
+    /// 数组来源
+    pub source: ArraySource,
+    /// 元素类型 -- 只能是基本类型
+    pub elem_type: TypeRef,
+    /// 内存版本号 -- 类似于 MemorySSA
+    pub version: u32,
     /// 是否为常量数组
     pub is_const: bool,
+    // ArrayMem 不再记录原始维度dims信息 -- 因为除了slice会制造None维度外，大部分时候原始维度和ArrayPtr的dims是相同的
+    // 意味着对于切片来说需要在source上递归动态查找
+    // 需要通过  slice3 -> slice2 -> slice1 -> alloc 才能获得原始维度
+    // 而且较为危险的是, 在循环中, Merged可能间接引用自己, 因此需要进行循环检测 visited: HashSet 防止无限递归
+    // 对于专门的内存分析Pass，需要建立 SliceChainInfo 来缓存 slice 链, 以便于快速查找原始维度和切片信息
 }
 
 //==============================================================================
@@ -89,28 +143,34 @@ pub struct ArrayDesc {
 pub enum Value {
     /// 常量
     #[strum(serialize = "{c}")]
-    Const { c: ConstValue },
+    Const { ty: TypeRef, c: ConstValue },
     /// 指令结果
-    #[strum(serialize = "%inst.{inst}")]
-    Inst { inst: InstructionRef },
+    #[strum(serialize = "%inst.{inst}:{idx}")]
+    Inst {
+        ty: TypeRef,
+        inst: InstructionRef,
+        idx: u32, // 只有Call指令可能有多个返回值，因此其他指令都是idx: 0
+    },
     /// 函数参数
-    #[strum(serialize = "%arg.{func}.{idx}")]
-    FnParam { func: FunctionRef, idx: u32 },
+    #[strum(serialize = "%arg{func}.{idx}")]
+    FnParam {
+        ty: TypeRef,
+        func: FunctionRef,
+        idx: u32,
+    },
     /// 块参数
-    #[strum(serialize = "%bb{block}.p{idx}")]
-    BlockParam { block: BasicBlockRef, idx: u32 },
-    /// 数组内存版本
-    #[strum(serialize = "#mem.{func}.{mem}")]
-    ArrayMem { func: FunctionRef, mem: ArrayMemRef },
-    /// 全局符号 -- 仅标量
+    #[strum(serialize = "%bb{block}.{idx}")]
+    BlockParam {
+        ty: TypeRef,
+        block: BasicBlockRef,
+        idx: u32,
+    },
+    /// 全局变量的符号 -- 标量/数组的符号均使用 GlobalSymbol
     #[strum(serialize = "@{sym}")]
-    GlobalSymbol { sym: GlobalRef },
-    /// 全局变量内存版本
-    #[strum(serialize = "#mem.{mem}")]
-    GlobalMem { mem: ArrayMemRef },
+    GlobalSymbol { ty: TypeRef, sym: GlobalRef },
     // 仅仅用于AST -> PSSA 构造时占位符
     #[strum(serialize = "@placeholder.{id}")]
-    Placeholder { id: i32 },
+    Placeholder { ty: TypeRef, id: i32 },
 }
 
 /// 常量值
@@ -128,60 +188,6 @@ pub enum ConstValue {
     /// 32位浮点数
     #[strum(serialize = "{val}")]
     Float32 { val: f32 },
-}
-
-//==============================================================================
-// 内存信息
-//==============================================================================
-
-/// 数组内存信息
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ArrayMem {
-    /// 内存版本号
-    pub version: u32,
-    /// 基础类型
-    pub base_type: TypeRef,
-    /// 数组维度信息
-    pub dims: ArrayDims,
-    /// 总大小（字节）
-    pub total_size: u32,
-    /// 访问模式
-    pub access_pattern: AccessPattern,
-    /// 内存位置
-    pub location: MemoryLocation,
-    /// 是否为常量数组
-    pub is_const: bool,
-}
-
-/// 数组维度信息
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ArrayDims {
-    /// 各维度大小
-    pub sizes: U32Vec,
-    /// 各维度步长
-    pub strides: U32Vec,
-}
-
-/// 访问模式
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AccessPattern {
-    /// 顺序访问
-    Sequential,
-    /// 跨步访问
-    Strided { stride: u32 },
-    /// 随机访问
-    Random,
-    /// 未知
-    Unknown,
-}
-
-/// 内存位置
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MemoryLocation {
-    Unknown,
-    Stack { offset: u32 },
-    Global { symbol: GlobalRef },
-    Heap,
 }
 
 //==============================================================================
@@ -250,31 +256,11 @@ pub enum UnaryOp {
 // 指令集
 //==============================================================================
 
-// InstPool已删除 - 所有RefMap已移至RefMapPool统一管理
-
-/// 指令数据
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct InstData {
-    pub inst: Instruction, // 指令类型
-    pub ty: TypeRef,       // 结果类型
-    pub span: SpanOpt,     // 源码位置
-}
-
 /// 指令元数据
 #[derive(Debug, Clone, Copy, Default)]
-pub struct InstMetadata {
-    /// 是否有副作用
-    pub has_side_effect: bool,
-    /// 是否可以被消除
-    pub can_eliminate: bool,
-    /// 是否可以被移动 -- 重排序
-    pub can_move: bool,
-    /// 是否是纯函数
-    pub is_pure: bool,
-    /// 调试信息 -- 原始源代码行
-    pub source_line: Option<u32>,
-    /// 优化标记 -- 是否已被pass处理过
-    pub optimized: bool,
+pub struct InstructionInfo {
+    /// 源码位置
+    pub span: SpanOpt,
 }
 
 /// 指令定义
@@ -297,47 +283,57 @@ pub enum Instruction {
     /// 类型转换
     Cast { val: Value, to: TypeRef },
 
-    // === 全局变量操作 ===
-    /// 读取全局变量
-    GlobalGet {
-        mem: Value,    // 当前使用的内存版本
-        global: Value, // Value::Global(GlobalRef) 的包装
-    },
-    /// 写入全局变量
-    GlobalSet {
-        mem: Value, // 初始内存版本
-        global: Value,
-        value: Value,
-    },
-
-    // === 数组操作（Memory SSA核心） ===
+    // === 局部数组操作 ===
     /// 分配数组
     ArrayAlloc {
-        mem: Value,      // 初始内存版本
-        desc: ArrayDesc, // 内存构造描述
-        init: ArrayInit, // 初始化模式
+        elem: TypeRef,           // 元素类型
+        dims: U32OptVecRef,      // 维度信息 -- 理论上直接构造时不允许有None
+        is_const: bool,          // 是否为常量数组
+        mem_loc: MemoryLocation, // 内存位置枚举
+        init: ArrayInit,         // 初始化模式
     },
     /// 读取数组元素
     ArrayGet {
-        mem: Value,           // 初始内存版本
-        ptr: Value,           // 数组指针 必须是前序ArrayAlloc/Put的结果
+        ptr: Value,           // 数组指针 允许是Value::GlobalSymbol(GlobalRef)
         indices: ValueVecRef, // 多维索引
     },
     /// 更新数组元素 -- 产生新版本
     ArrayPut {
-        mem: Value, // 注意是当前所使用的内存版本, 而不是新定义的 (新定义的可能在下一个ArrayGet的mem)
-        ptr: Value, // 数组指针
+        ptr: Value,           // 数组指针
         indices: ValueVecRef, // 多维索引
-        value: Value, // 要存储的值
+        value: Value,         // 要存储的值
     },
-}
+    /// 数组切片 - 获取子数组视图
+    /// int a[2][3][4];     => %inst1.0: ArrayPtr{elem: Int32, dims: [2, 3, 4], mem: ArrayMem{..}}
+    ///                                 = ArrayAlloc { elem: Int32, dims: [2, 3, 4], ... }
+    /// int b1[] = a[1][2]; => %inst2.0: ArrayPtr{elem: Int32, dims: [None ], mem: ArrayMem{..}}
+    ///                                 = ArraySlice { ptr: %inst1.0, sdims: [1, 2, None] }
+    /// int b2[][4] = a[0]; => %inst3.0: ArrayPtr{elem: Int32, dims: [None, 4], mem: ArrayMem{..}}
+    ///                                 = ArraySlice { ptr: %inst1.0, sdims: [0, None, None] }
+    /// int b3[][3][4] = a; => %inst4.0: ArrayPtr{elem: Int32, dims: [None, 3, 4], mem: ArrayMem{..}}
+    ///                                 = ArraySlice { ptr: %inst1.0, sdims: [None, None, None] }
+    ///
+    /// ArraySlice.sdims vs ArrayPtr.dims:
+    /// sdims 和 dims 是输入输出的关系
+    /// 假设原始指针ptr指向N维数组 [D_1, D_2, ..., D_n]，那么内存被视作 一维条带 D_1 x D_2 x ... x D_n 大小
+    /// 那么sdims也应该是长度N的向量 [S_1, S_2, ..., S_n], 根据 S_i 的每一个值决定了输出 dims
+    /// - S_i = k 整数值: 视作 "把第i个维度的索引固定为k", 意味着 b1[] = a[1][2] 实际上是 [1][2][?] 的内存访问，因为被固定了，因此不会出现在dims中
+    /// - S_i = None: 视作 "自由选择第i个维度的索引", 意味着 b2[][4] = a[0] 实际上是 [0][?][4] 的内存访问，因为没有固定，因此dims中会出现None，甚至可以越界访问
+    /// 因此结果的dims就是由所有在sdims中对应位置为None的原始维度D_i按顺序组成的
+    ///
+    /// —— 但 b2[][4] = a[0] 之所以类型是 [0][?][4] 而不是 [0][?][?], 是因为必须要知道每个 b2[i][j] 的地址计算是 i + j * 4
+    ArraySlice {
+        ptr: Value, // 原数组指针 -- 要么是Value::GlobalSymbol(GlobalRef), 要么是 Value::Inst(InstructionRef)
+        sdims: U32OptVecRef, // 切片维度 -- 注意与切片获得的ArrayPtr的dims进行区分!
+    },
 
-/// 数组初始化模式
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ArrayInit {
-    Zero,                       // 零初始化 -- 全为0/全局数组
-    List { vals: ValueVecRef }, // 使用初始化列表
-    Undef,                      // 未定义 -- 局部数组
+    // === 全局标量操作 ===
+    /// 读取全局标量
+    GlobalScalarGet {
+        global: Value, // Value::GlobalSymbol(GlobalRef) 的包装 -- 但是只允许是标量
+    },
+    /// 写入全局标量
+    GlobalScalarSet { global: Value, value: Value },
 }
 
 //==============================================================================
@@ -347,19 +343,12 @@ pub enum ArrayInit {
 /// 全局符号
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Global {
-    pub name: String,     // 符号名
-    pub ty: TypeRef,      // 符号类型
-    pub init: GlobalInit, // 初始值
-    pub is_const: bool,   // 是否为常量
-    pub span: SpanOpt,    // 源码位置
-}
-
-/// 全局初始值
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GlobalInit {
-    Zero,                             // 零初始化
-    Const { val: ConstValue },        // 常量值
-    Array { vals: GlobalInitVecRef }, // 数组初始化列表
+    pub name: String,    // 符号名
+    pub ty: TypeRef,     // 符号类型
+    pub init: ArrayInit, // 初始值 -- 将全局标量视作 int a[1] 的特殊数组
+    // 警告: Global ArrayInit::List 虽然使用ValueVecRef, 但是源代码保证所有Value均为编译期常量, 需要在编译期直接求值
+    pub is_const: bool, // 是否为常量
+    pub span: SpanOpt,  // 源码位置
 }
 
 /// 终结指令
@@ -379,33 +368,9 @@ pub enum Terminator {
         else_args: ValueVecRef,
     },
     /// 函数返回
-    Return { value: ValueOpt },
+    Return { returns: ValueVecRef },
     /// 不可达
     Unreachable,
-}
-
-/// SSA构造信息 - 用于两阶段SSA构造
-#[derive(Debug, Clone, Default)]
-pub struct SSAConstructionInfo {
-    /// 未定义变量追踪: 块 -> [(变量名, 类型)]
-    /// 记录use_var时找不到定义的变量 -- 供插入BlockParam使用
-    pub undef_vars: HashMap<BasicBlockRef, Vec<(String, TypeRef)>>,
-
-    /// 块前驱关系: 块 -> 前驱列表
-    /// 用于计算支配关系和插入Phi节点
-    pub block_predecessors: HashMap<BasicBlockRef, Vec<BasicBlockRef>>,
-
-    /// 变量定义映射: 变量名 -> (块 -> 值)
-    /// 记录每个变量在各块中定义 -- 用于SSA重命名
-    pub variables: HashMap<String, HashMap<BasicBlockRef, Value>>,
-
-    /// 已填充块集合
-    /// 标记哪些块已经完成指令填充
-    pub filled_blocks: HashSet<BasicBlockRef>,
-
-    /// 占位符值映射: (块, 值) -> (变量名, 类型)
-    /// 记录哪些值是占位符，以及变量名和类型
-    pub placeholder_values: HashMap<(BasicBlockRef, Value), (String, TypeRef)>,
 }
 
 /// 基本块
@@ -442,8 +407,8 @@ pub struct Function {
 pub struct FunctionSignature {
     /// 参数类型
     pub params: Vec<TypeRef>,
-    /// 返回类型
-    pub ret: TypeRef,
+    /// 返回值 -- 允许有多个返回值, 使用 Value::Inst{InstRef -> Call, ids: N } 来表示第N个返回值
+    pub returns: Vec<TypeRef>,
 }
 
 /// 模块 - 编译单元
@@ -461,7 +426,36 @@ pub struct Module {
     /// 入口函数
     pub entry: Option<FunctionRef>,
     /// 已使用的外部函数名称集合
-    pub used_external_functions: HashSet<String>,
+    pub used_extfuncs: HashSet<String>,
+}
+
+//==============================================================================
+// 辅助构造信息 -- 这个结构只在函数PSSA -> SSA的转换阶段需要
+// 一旦被完全转换成SSA形式，这个信息就可以被丢弃
+//==============================================================================
+
+/// SSA构造信息 - 用于两阶段SSA构造
+#[derive(Debug, Clone, Default)]
+pub struct SSAConstructInfo {
+    /// 未定义变量追踪: 块 -> [(变量名, 类型)]
+    /// 记录use_var时找不到定义的变量 -- 供插入BlockParam使用
+    pub undef_vars: HashMap<BasicBlockRef, Vec<(String, TypeRef)>>,
+
+    /// 块前驱关系: 块 -> 前驱列表
+    /// 用于计算支配关系和插入Phi节点
+    pub block_predecessors: HashMap<BasicBlockRef, Vec<BasicBlockRef>>,
+
+    /// 变量定义映射: 变量名 -> (块 -> 值)
+    /// 记录每个变量在各块中定义 -- 用于SSA重命名
+    pub variables: HashMap<String, HashMap<BasicBlockRef, Value>>,
+
+    /// 已填充块集合
+    /// 标记哪些块已经完成指令填充
+    pub filled_blocks: HashSet<BasicBlockRef>,
+
+    /// 占位符值映射: (块, 值) -> (变量名, 类型)
+    /// 记录哪些值是占位符，以及变量名和类型
+    pub placeholder_values: HashMap<(BasicBlockRef, Value), (String, TypeRef)>,
 }
 
 //==============================================================================
@@ -469,9 +463,6 @@ pub struct Module {
 //==============================================================================
 
 pub type ValueVec = Vec<Value>;
-pub type ValueOpt = Option<Value>;
-pub type GlobalInitVec = Vec<GlobalInit>;
-pub type U32Vec = Vec<u32>;
 pub type U32OptVec = Vec<Option<u32>>;
 pub type SpanOpt = Option<Span>;
 
@@ -484,22 +475,20 @@ pub struct RefMapPool {
     // === Type ===
     pub types: RefMap<TypeRef, TypeData>,
     pub type_dims: RefMap<U32OptVecRef, U32OptVec>,
+    pub array_mems: RefMap<ArrayMemRef, ArrayMem>,
 
-    // === Vec ===
+    // === Value ===
     pub value_vecs: RefMap<ValueVecRef, ValueVec>,
-    pub global_init_vecs: RefMap<GlobalInitVecRef, GlobalInitVec>,
-    pub u32_vecs: RefMap<U32VecRef, U32Vec>,
 
-    // === Inst & Metadata ===
-    pub instructions: RefMap<InstructionRef, InstData>,
-    pub inst_metadata: RefSecMap<InstructionRef, InstMetadata>,
+    // === Instruction ===
+    pub instructions: RefMap<InstructionRef, Instruction>,
+    pub instruction_info: RefSecMap<InstructionRef, InstructionInfo>,
 
     // === Core IR struct ===
     pub basic_blocks: RefMap<BasicBlockRef, BasicBlock>,
     pub functions: RefMap<FunctionRef, Function>,
     pub globals: RefMap<GlobalRef, Global>,
-    pub array_mems: RefMap<ArrayMemRef, ArrayMem>,
 
-    // === SSA Construction Info (separate from Function for Hash compatibility) ===
-    pub ssa_construction_info_map: RefSecMap<FunctionRef, SSAConstructionInfo>,
+    // === SSA Construction Info ===
+    pub ssa_construct_info: RefSecMap<FunctionRef, SSAConstructInfo>,
 }

@@ -67,23 +67,6 @@
 (decl pure ref_from_value_vec (ValueVec) ValueVecRef)
 (extern constructor ref_from_value_vec ref_from_value_vec)
 
-;; GlobalInitVecRef <=> GlobalInitVec
-(convert GlobalInitVecRef GlobalInitVec ref_to_global_init_vec)
-(convert GlobalInitVec GlobalInitVecRef ref_from_global_init_vec)
-
-(decl pure ref_to_global_init_vec (GlobalInitVecRef) GlobalInitVec)
-(extern constructor ref_to_global_init_vec ref_to_global_init_vec)
-(decl pure ref_from_global_init_vec (GlobalInitVec) GlobalInitVecRef)
-(extern constructor ref_from_global_init_vec ref_from_global_init_vec)
-
-;; U32VecRef <=> U32Vec
-(convert U32VecRef U32Vec ref_to_u32_vec)
-(convert U32Vec U32VecRef ref_from_u32_vec)
-
-(decl pure ref_to_u32_vec (U32VecRef) U32Vec)
-(extern constructor ref_to_u32_vec ref_to_u32_vec)
-(decl pure ref_from_u32_vec (U32Vec) U32VecRef)
-(extern constructor ref_from_u32_vec ref_from_u32_vec)
 
 ;; U32OptVecRef <=> U32OptVec
 (convert U32OptVecRef U32OptVec ref_to_u32_opt_vec)
