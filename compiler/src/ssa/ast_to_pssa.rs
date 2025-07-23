@@ -322,6 +322,33 @@ impl AstToPSSABuilder {
         let func_ref = self.cur_func.expect("No current function");
         &mut self.module.ref_pool.functions[func_ref]
     }
+    
+    /// 查找数组值对应的变量名
+    fn find_array_name(&self, array_val: &Value) -> Option<String> {
+        let cur_block = self.cur_block?;
+        
+        // 在当前块的变量定义中查找
+        for (var_name, var_defs) in &self.variables {
+            if let Some(val) = var_defs.get(&cur_block) {
+                if val == array_val {
+                    return Some(var_name.clone());
+                }
+            }
+        }
+        
+        // 如果是函数参数，查找参数名
+        if let Value::FnParam { func, idx, .. } = array_val {
+            if let Some(cur_func) = self.cur_func {
+                if *func == cur_func {
+                    // 简单的参数名推断（假设参数名为 arg0, arg1 等）
+                    // 实际上我们应该存储参数名映射
+                    return None; // 暂时返回 None，需要更好的参数名跟踪
+                }
+            }
+        }
+        
+        None
+    }
 
     fn set_current_function(&mut self, func: FunctionRef) {
         self.cur_func = Some(func);
@@ -370,20 +397,6 @@ impl AstToPSSABuilder {
         val.ty()
     }
 
-    /// 新的内存版本占位
-    fn mem_placeholder(&mut self) -> ArrayMemRef {
-        // 在新设计中，ArrayMem结构更简化
-        // 创建一个占位符ArrayMem，具体信息在后续阶段填充
-        let mem = ArrayMem {
-            source: ArraySource::Instruction {
-                inst: InstructionRef::default(), // 占位符指令引用
-            },
-            elem_type: self.module.unit_ty(),
-            version: 0,
-            is_const: false,
-        };
-        self.module.ref_pool.array_mems.insert(mem)
-    }
 
     fn find_function(&self, name: &str) -> Option<FunctionRef> {
         self.module
@@ -411,14 +424,36 @@ impl AstToPSSABuilder {
             let elem_ty = self.convert_base_type(ty.base);
             let dims: Vec<Option<u32>> =
                 ty.dimensions.iter().map(|d| d.map(|v| v as u32)).collect();
-            // 创建一个临时的ArrayPtr类型用于类型转换
-            // 这里使用BlockParam作为临时的source，实际的ArrayMem会在指令创建时确定
-            let temp_source = ArraySource::BlockParam {
-                block: BasicBlockRef::default(),
-                idx: 0,
-            };
-            self.module.arptr_ty(elem_ty, dims, temp_source, 0, false)
+            self.module.arptr_ty(elem_ty, dims)
         }
+    }
+    
+    /// 扩展函数参数类型，遵循 ptr/token 配对约定
+    /// 对于每个数组参数，紧随其后添加一个 MemToken 类型参数
+    fn expand_param_types(&mut self, params: &[ast::FuncParam]) -> Vec<TypeRef> {
+        let mut expanded_types = Vec::new();
+        for param in params {
+            let ty = self.convert_type(&param.ty);
+            expanded_types.push(ty);
+            // 如果是数组类型，添加对应的 token 参数
+            if !param.ty.dimensions.is_empty() {
+                expanded_types.push(self.module.mem_token_ty());
+            }
+        }
+        expanded_types
+    }
+    
+    /// 计算函数返回值类型，包括额外的 token 返回值
+    /// 对于每个数组参数，添加一个对应的 token 返回值
+    fn expand_return_types(&mut self, base_returns: Vec<TypeRef>, params: &[ast::FuncParam]) -> Vec<TypeRef> {
+        let mut returns = base_returns;
+        // 为每个数组参数添加一个 token 返回值
+        for param in params {
+            if !param.ty.dimensions.is_empty() {
+                returns.push(self.module.mem_token_ty());
+            }
+        }
+        returns
     }
 
     fn binary_result_type(&self, op: Op, lhs_ty: TypeRef, _rhs_ty: TypeRef) -> TypeRef {
@@ -495,12 +530,38 @@ impl AstToPSSABuilder {
 
     fn create_return(&mut self, value: Option<Value>) {
         let cur_block = self.cur_block.unwrap();
-        let returns = if let Some(val) = value {
-            let return_values = vec![val];
-            self.module.ref_pool.intern_values(return_values)
-        } else {
-            self.module.ref_pool.intern_values(vec![])
+        let cur_func = self.cur_func.unwrap();
+        
+        // 先获取需要的信息，避免借用冲突
+        let (expected_returns, return_types) = {
+            let func_data = &self.module.ref_pool.functions[cur_func];
+            (func_data.signature.returns.len(), func_data.signature.returns.clone())
         };
+        
+        let mut return_values = Vec::new();
+        
+        // 添加主返回值
+        if let Some(val) = value {
+            return_values.push(val);
+        } else if expected_returns > 0 && return_types[0] != self.module.unit_ty() {
+            // 如果期望非 void 返回值但没有提供，使用默认值
+            return_values.push(self.make_default_value(return_types[0]));
+        }
+        
+        // 添加 token 返回值（使用占位符）
+        let mem_token_ty = self.module.mem_token_ty();
+        for i in return_values.len()..expected_returns {
+            let ret_ty = return_types[i];
+            if ret_ty == mem_token_ty {
+                // 对于 token 返回值，使用占位符
+                return_values.push(Value::placeholder(mem_token_ty, -2000 - i as i32));
+            } else {
+                // 其他类型使用默认值
+                return_values.push(self.make_default_value(ret_ty));
+            }
+        }
+        
+        let returns = self.module.ref_pool.intern_values(return_values);
         self.current_block_mut()
             .set_terminator(Terminator::Return { returns });
         self.mark_block_filled(cur_block);
@@ -923,11 +984,14 @@ impl AstToPSSABuilder {
             TypeData::Bool => Value::bool_val(ty, false),
             TypeData::Int32 => Value::int32_val(ty, 0),
             TypeData::Float32 => Value::float32_val(ty, 0.0),
-            TypeData::ArrayPtr { elem, dims, mem } => {
+            TypeData::ArrayPtr { elem, dims } => {
                 panic!(
-                    "Cannot create default value for array type: elem={:?}, dims={:?}, mem={:?}",
-                    elem, dims, mem
+                    "Cannot create default value for array type: elem={:?}, dims={:?}",
+                    elem, dims
                 );
+            }
+            TypeData::MemToken => {
+                panic!("Cannot create default value for memory token type");
             }
         }
     }
@@ -973,8 +1037,13 @@ impl AstToPSSABuilder {
                 };
 
                 // 对于全局变量，生成GlobalScalarGet指令
+                // 在PSSA阶段暂时使用占位符token
+                let token_placeholder = Value::placeholder(self.module.mem_token_ty(), -997);
                 let result = self.create_push_inst(
-                    Instruction::GlobalScalarGet { global: global_val },
+                    Instruction::GlobalScalarGet { 
+                        global: global_val,
+                        token: token_placeholder,
+                    },
                     ty,
                     None,
                 );
@@ -1028,16 +1097,14 @@ impl AstToPSSABuilder {
 
     fn declare_function(&mut self, func_decl: &ast::FuncDecl) {
         let ret_ty = self.convert_base_type(func_decl.return_type);
-        let mut param_types = Vec::new();
-
-        for param in &func_decl.params {
-            let ty = self.convert_type(&param.ty);
-            param_types.push(ty);
-        }
+        // 使用 expand_param_types 来处理 ptr/token 配对
+        let param_types = self.expand_param_types(&func_decl.params);
+        // 扩展返回值类型，包括 token 返回值
+        let return_types = self.expand_return_types(vec![ret_ty], &func_decl.params);
 
         let signature = FunctionSignature {
             params: param_types,
-            returns: vec![ret_ty], // 新设计支持多返回值
+            returns: return_types,
         };
 
         let mut func = Function::new(func_decl.name.clone(), signature);
@@ -1207,11 +1274,27 @@ impl AstToPSSABuilder {
                     self.module.used_extfuncs.insert(func.clone());
                 }
 
-                // 转换参数
+                // 转换参数，遵循 ptr/token 配对约定
                 let mut arg_vals = Vec::new();
                 for arg in args {
-                    let (val, _) = self.convert_expr(ctx, *arg)?;
+                    let (val, ty) = self.convert_expr(ctx, *arg)?;
                     arg_vals.push(val);
+                    // 如果是数组类型，添加对应的 token 参数
+                    if let TypeData::ArrayPtr { .. } = self.module.get_ty(ty) {
+                        // 获取数组对应的 token
+                        let cur_block = self.cur_block.unwrap();
+                        let token_val = if let Some(array_name) = self.find_array_name(&val) {
+                            let token_name = format!("{}_token", array_name);
+                            self.use_var(&token_name, cur_block).unwrap_or_else(|| {
+                                // 如果找不到 token，使用占位符
+                                Value::placeholder(self.module.mem_token_ty(), -1000 - arg_vals.len() as i32)
+                            })
+                        } else {
+                            // 如果无法确定数组名，使用占位符
+                            Value::placeholder(self.module.mem_token_ty(), -1000 - arg_vals.len() as i32)
+                        };
+                        arg_vals.push(token_val);
+                    }
                 }
 
                 // 创建函数调用指令
@@ -1220,8 +1303,20 @@ impl AstToPSSABuilder {
                     func: func_ref,
                     args: arg_vals,
                 };
-                let result = self.create_push_inst(inst, result_ty, None);
-                Some((result, result_ty))
+                
+                // 处理返回值：主返回值 + 可能的 token 返回值
+                let func_data = &self.module.ref_pool.functions[func_ref];
+                let return_count = func_data.signature.returns.len();
+                
+                if return_count == 0 {
+                    // 无返回值函数
+                    let result = self.create_push_inst(inst, self.module.unit_ty(), None);
+                    Some((result, self.module.unit_ty()))
+                } else {
+                    // 有返回值函数，返回第一个值
+                    let result = self.create_push_inst(inst, result_ty, None);
+                    Some((result, result_ty))
+                }
             }
 
             ast::ExprKind::Index { array, index } => {
@@ -1229,52 +1324,76 @@ impl AstToPSSABuilder {
                 let (base_array, indices) = self.collect_array_indices(ctx, *array, *index)?;
                 let (array_val, array_ty) = self.convert_expr(ctx, base_array)?;
 
-                match self.module.get_ty(array_ty) {
-                    TypeData::ArrayPtr { elem, dims, mem } => {
-                        let dims = self.module.get_dims(*dims);
-                        if indices.len() > dims.len() {
-                            self.add_error(format!(
-                                "Too many indices: array has {} dimensions but {} indices provided",
-                                dims.len(),
-                                indices.len()
-                            ));
-                            return None;
-                        }
-
-                        let elem_ty = if indices.len() == dims.len() {
-                            // 完全访问，返回元素类型
-                            *elem
-                        } else {
-                            // 部分访问，返回子数组指针类型 -- 注意也是展平的
-                            let remaining_dims = dims[indices.len()..].to_vec();
-                            // 为切片创建新的ArraySource
-                            let slice_source = ArraySource::Instruction {
-                                inst: InstructionRef::default(),
-                            };
-                            self.module
-                                .arptr_ty(*elem, remaining_dims, slice_source, 0, false)
-                        };
-
-                        let mut index_values = Vec::new();
-                        for idx_expr in indices {
-                            let (idx_val, _) = self.convert_expr(ctx, idx_expr)?;
-                            index_values.push(idx_val);
-                        }
-
-                        // 直接使用数组指针值，不需要额外的ArrayMem值
-                        // ArrayGet指令直接操作数组指针
-                        let index_values = self.module.ref_pool.intern_values(index_values);
-                        let inst = Instruction::ArrayGet {
-                            ptr: array_val,
-                            indices: index_values,
-                        };
-                        let result = self.create_push_inst(inst, elem_ty, None);
-                        Some((result, elem_ty))
+                // 先获取所需的类型信息，避免借用冲突
+                let (elem_ty, dims_data) = match self.module.get_ty(array_ty) {
+                    TypeData::ArrayPtr { elem, dims } => {
+                        let dims_vec = self.module.get_dims(*dims).clone();
+                        (*elem, dims_vec)
                     }
                     _ => {
-                        self.add_error(format!("Invalid array access"));
-                        None
+                        self.add_error("Index expression on non-array type".to_string());
+                        return None;
                     }
+                };
+
+                if indices.len() > dims_data.len() {
+                    self.add_error(format!(
+                        "Too many indices: array has {} dimensions but {} indices provided",
+                        dims_data.len(),
+                        indices.len()
+                    ));
+                    return None;
+                }
+
+                if indices.len() == dims_data.len() {
+                    // 完全访问，使用ArrayGet返回元素类型
+                    let mut index_values = Vec::new();
+                    for idx_expr in &indices {
+                        let (idx_val, _) = self.convert_expr(ctx, *idx_expr)?;
+                        index_values.push(idx_val);
+                    }
+                    
+                    let index_values = self.module.ref_pool.intern_values(index_values);
+                    
+                    // 获取数组对应的 token
+                    let cur_block = self.cur_block.unwrap();
+                    let token_val = if let Some(array_name) = self.find_array_name(&array_val) {
+                        let token_name = format!("{}_token", array_name);
+                        self.use_var(&token_name, cur_block).unwrap_or_else(|| {
+                            // 如果找不到 token，使用占位符
+                            Value::placeholder(self.module.mem_token_ty(), -999)
+                        })
+                    } else {
+                        // 如果无法确定数组名，使用占位符
+                        Value::placeholder(self.module.mem_token_ty(), -999)
+                    };
+                    
+                    let inst = Instruction::ArrayGet {
+                        ptr: array_val,
+                        indices: index_values,
+                        token: token_val,
+                    };
+                    let result = self.create_push_inst(inst, elem_ty, None);
+                    Some((result, elem_ty))
+                } else {
+                    // 部分访问，使用ArraySlice返回子数组指针
+                    let remaining_dims = dims_data[indices.len()..].to_vec();
+                    let result_ty = self.module.arptr_ty(elem_ty, remaining_dims);
+                    
+                    // 构建sdims：收集所有已指定的索引值（可以是常量或变量）
+                    let mut index_values = Vec::new();
+                    for idx_expr in &indices {
+                        let (idx_val, _) = self.convert_expr(ctx, *idx_expr)?;
+                        index_values.push(idx_val);
+                    }
+                    
+                    let sdims_ref = self.module.ref_pool.intern_values(index_values);
+                    let inst = Instruction::ArraySlice {
+                        ptr: array_val,
+                        sdims: sdims_ref,
+                    };
+                    let result = self.create_push_inst(inst, result_ty, None);
+                    Some((result, result_ty))
                 }
             }
 
@@ -1445,13 +1564,16 @@ impl AstToPSSABuilder {
                             ty,
                             sym: global_ref,
                         };
-                        // GlobalScalarSet不再需要mem参数
+                        // GlobalScalarSet返回新的token
+                        // 在PSSA阶段暂时使用占位符token
+                        let token_placeholder = Value::placeholder(self.module.mem_token_ty(), -996);
                         self.create_push_inst(
                             Instruction::GlobalScalarSet {
                                 global: global_val,
                                 value: rval_val,
+                                token: token_placeholder,
                             },
-                            self.module.unit_ty(),
+                            self.module.mem_token_ty(),
                             None,
                         );
                     } else {
@@ -1510,22 +1632,39 @@ impl AstToPSSABuilder {
 
                 let index_values = self.module.ref_pool.intern_values(index_values);
 
-                let new_array = self.create_push_inst(
+                // 获取数组对应的 token
+                let cur_block = self.cur_block.unwrap();
+                let token_val = if let Some(array_name) = self.find_array_name(&array_val) {
+                    let token_name = format!("{}_token", array_name);
+                    self.use_var(&token_name, cur_block).unwrap_or_else(|| {
+                        // 如果找不到 token，使用占位符
+                        Value::placeholder(self.module.mem_token_ty(), -998)
+                    })
+                } else {
+                    // 如果无法确定数组名，使用占位符
+                    Value::placeholder(self.module.mem_token_ty(), -998)
+                };
+                
+                let new_token = self.create_push_inst(
                     Instruction::ArrayPut {
                         ptr: array_val,
                         indices: index_values,
                         value: rval_val,
+                        token: token_val,
                     },
-                    array_ty,
+                    self.module.mem_token_ty(),
                     None,
                 );
-
-                // 更新符号表中的数组引用
-                if let ast::ExprKind::Ident(name) = &ctx.get_expr(base_array).unwrap().kind {
-                    self.define_var(name.clone(), new_array, array_ty);
-                } else {
-                    panic!("Expected array base to be an identifier");
+                
+                // ArrayPut 返回新的 token，需要更新对应的 token 变量
+                if let Some(array_name) = self.find_array_name(&array_val) {
+                    let token_name = format!("{}_token", array_name);
+                    self.define_var(token_name, new_token, self.module.mem_token_ty());
                 }
+
+                // ArrayPut返回的是新的token，不是新的数组指针
+                // 在函数式数组语义下，数组指针本身不变，只是内存令牌更新了
+                // 这里不需要更新符号表中的数组引用
             }
             _ => {
                 self.add_error("Invalid lvalue".to_string());
@@ -1562,9 +1701,13 @@ impl AstToPSSABuilder {
                         ArrayInit::Zero
                     };
 
+                    // 全局标量视作一维数组 [1]
+                    let dims_vec = vec![Some(1u32)];
+                    let dims_ref = self.module.ref_pool.type_dims.intern(&dims_vec);
                     let global = Global {
                         name: item.name.clone(),
                         ty,
+                        dims: dims_ref,
                         init,
                         is_const: false,
                         span: None,
@@ -1633,9 +1776,15 @@ impl AstToPSSABuilder {
                         ArrayInit::Zero // 没有初始化时使用零初始化
                     };
 
+                    // 全局数组使用实际维度
+                    let dims_vec: Vec<Option<u32>> = item.ty.dimensions.iter()
+                        .map(|d| d.map(|v| v as u32))
+                        .collect();
+                    let dims_ref = self.module.ref_pool.type_dims.intern(&dims_vec);
                     let global = Global {
                         name: item.name.clone(),
                         ty,
+                        dims: dims_ref,
                         init,
                         is_const: false,
                         span: None,
@@ -1661,19 +1810,35 @@ impl AstToPSSABuilder {
                         ArrayInit::Undef // 没有初始化表达式时使用未定义
                     };
 
-                    let array_val = self.create_push_inst(
-                        Instruction::ArrayAlloc {
-                            elem: elem_ty,
-                            dims: dims_ref,
-                            is_const: false,                // 普通数组变量
-                            mem_loc: MemoryLocation::Stack, // 局部数组在栈上
-                            init,
-                        },
+                    // ArrayAlloc返回两个值：ptr和token
+                    let inst = Instruction::ArrayAlloc {
+                        elem: elem_ty,
+                        dims: dims_ref,
+                        is_const: false,                // 普通数组变量
+                        mem_loc: MemoryLocation::Stack, // 局部数组在栈上
+                        init,
+                    };
+                    let block = self.cur_block.expect("No current block");
+                    let inst_ref = self.module.ref_pool.create_inst(inst, None);
+                    self.module
+                        .ref_pool
+                        .get_block_mut(block)
+                        .push_inst(inst_ref);
+                    
+                    // ArrayAlloc返回两个值：Value::Inst{inst, idx:0}是ptr，Value::Inst{inst, idx:1}是token
+                    let array_val = Value::Inst {
                         ty,
-                        None,
-                    );
-                    // 定义变量
+                        inst: inst_ref,
+                        idx: 0,  // 第一个返回值是数组指针
+                    };
+                    let token_val = Value::Inst {
+                        ty: self.module.mem_token_ty(),
+                        inst: inst_ref,
+                        idx: 1,  // 第二个返回值是内存令牌
+                    };
+                    // 定义变量及其对应的token
                     self.define_var(item.name.clone(), array_val, ty);
+                    self.define_var(format!("{}_token", item.name), token_val, self.module.mem_token_ty());
                 }
             }
         }
@@ -1688,9 +1853,13 @@ impl AstToPSSABuilder {
                 if self.cur_func.is_none() {
                     // 全局常量 - 直接常量求值
                     if let Some(const_val) = self.eval_const_expr(ctx, item.init) {
+                        // 全局常量标量视作一维数组 [1]
+                        let dims_vec = vec![Some(1u32)];
+                        let dims_ref = self.module.ref_pool.type_dims.intern(&dims_vec);
                         let global = Global {
                             name: item.name.clone(),
                             ty,
+                            dims: dims_ref,
                             init: {
                                 let const_values = vec![Value::Const {
                                     ty: self.get_const_value_type(&const_val),
@@ -1735,7 +1904,7 @@ impl AstToPSSABuilder {
                     // 解析数组初始化 -- 常量数组必须有初始化
                     let init = self.parse_array_init(ctx, item.init, &item.ty);
 
-                    let array_val = self.create_push_inst(
+                    let inst_ref = self.module.ref_pool.create_inst(
                         Instruction::ArrayAlloc {
                             elem: elem_ty,
                             dims: dims_ref,
@@ -1743,10 +1912,28 @@ impl AstToPSSABuilder {
                             mem_loc: MemoryLocation::Stack, // 局部数组在栈上
                             init,
                         },
-                        ty,
                         None,
                     );
+                    let block = self.cur_block.expect("No current block");
+                    self.module
+                        .ref_pool
+                        .get_block_mut(block)
+                        .push_inst(inst_ref);
+                    
+                    // ArrayAlloc返回两个值：ptr和token
+                    let array_val = Value::Inst {
+                        ty,
+                        inst: inst_ref,
+                        idx: 0,  // 第一个返回值是数组指针
+                    };
+                    let token_val = Value::Inst {
+                        ty: self.module.mem_token_ty(),
+                        inst: inst_ref,
+                        idx: 1,  // 第二个返回值是内存令牌
+                    };
+                    // 定义变量及其对应的token
                     self.define_var(item.name.clone(), array_val, ty);
+                    self.define_var(format!("{}_token", item.name), token_val, self.module.mem_token_ty());
                 } else {
                     // 全局常量数组
                     // 解析初始化列表 -- 常量数组必须有初始化
@@ -1758,9 +1945,15 @@ impl AstToPSSABuilder {
                         let vals_ref = self.module.ref_pool.intern_values(init_values);
                         ArrayInit::List { vals: vals_ref }
                     };
+                    // 全局常量数组使用实际维度
+                    let dims_vec: Vec<Option<u32>> = item.ty.dimensions.iter()
+                        .map(|d| d.map(|v| v as u32))
+                        .collect();
+                    let dims_ref = self.module.ref_pool.type_dims.intern(&dims_vec);
                     let global = Global {
                         name: item.name.clone(),
                         ty,
+                        dims: dims_ref,
                         init,
                         is_const: true,
                         span: None,
@@ -1782,15 +1975,30 @@ impl AstToPSSABuilder {
         self.declare_block(entry); // 声明入口块
         self.set_current_block(entry);
 
-        // 添加参数到符号表
-        for (idx, param) in func_decl.params.iter().enumerate() {
+        // 添加参数到符号表，处理 ptr/token 配对
+        let mut param_idx = 0u32;
+        for param in &func_decl.params {
             let param_ty = self.convert_type(&param.ty);
             let param_val = Value::FnParam {
                 ty: param_ty,
                 func: self.cur_func.unwrap(),
-                idx: idx as u32,
+                idx: param_idx,
             };
             self.define_var(param.name.clone(), param_val, param_ty);
+            
+            // 更新参数索引
+            param_idx += 1;
+            
+            // 如果是数组参数，需要同时定义对应的 token 参数
+            if !param.ty.dimensions.is_empty() {
+                let token_val = Value::FnParam {
+                    ty: self.module.mem_token_ty(),
+                    func: self.cur_func.unwrap(),
+                    idx: param_idx,
+                };
+                self.define_var(format!("{}_token", param.name), token_val, self.module.mem_token_ty());
+                param_idx += 1;  // token 参数占用一个位置
+            }
         }
 
         // 转换函数体

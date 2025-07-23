@@ -2,12 +2,14 @@ pub mod ast_to_pssa;
 pub mod ir;
 pub mod ir_fmt;
 pub mod ir_impl;
+pub mod memory_token_analysis;
 pub mod pssa_to_ssa;
 pub mod runtime;
 pub mod ssa_analysis;
 pub mod ssa_optimize;
 
 use self::ast_to_pssa::ast_to_pssa;
+use self::memory_token_analysis::MemoryTokenAnalyzer;
 use self::pssa_to_ssa::pssa_to_ssa;
 use self::ssa_optimize::DeadCodeEliminator;
 // use self::ir_fmt::ModulePrinter;
@@ -54,9 +56,16 @@ impl CompilerPass for SSAPass {
 
         // 第二阶段 PSSA → SSA
         log::info!("Converting PSSA to full SSA...");
-        let ssa_module = pssa_to_ssa(pssa_module).map_err(|e| {
+        let mut ssa_module = pssa_to_ssa(pssa_module).map_err(|e| {
             CompilerError::Internal(format!("PSSA to SSA conversion failed: {}", e))
         })?;
+
+        // 第三阶段 内存令牌分析和修复
+        log::info!("Analyzing and fixing memory tokens...");
+        let token_analyzer = MemoryTokenAnalyzer::new();
+        token_analyzer
+            .analyze_and_fix(&mut ssa_module)
+            .map_err(|e| CompilerError::Internal(format!("Memory token analysis failed: {}", e)))?;
 
         log::info!("SSA conversion completed");
 

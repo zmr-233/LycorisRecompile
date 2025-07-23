@@ -222,7 +222,32 @@ impl Module {
         inst: &Instruction,
         _func: &Function,
     ) -> String {
-        let result_str = format!("%inst.{}", inst_ref);
+        // 根据指令类型决定结果格式
+        let result_str = match inst {
+            Instruction::Call { func, .. } => {
+                // Call指令可能有多个返回值
+                let func_data = &self.ref_pool.functions[*func];
+                let return_count = func_data.signature.returns.len();
+
+                if return_count <= 1 {
+                    format!("%inst.{}", inst_ref)
+                } else {
+                    // 多返回值格式: %inst.N:0, %inst.N:1, ...
+                    (0..return_count)
+                        .map(|idx| format!("%inst.{}:{}", inst_ref, idx))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            }
+            Instruction::ArrayAlloc { .. } => {
+                // ArrayAlloc返回两个值: ptr和token
+                format!("%inst.{}:0, %inst.{}:1", inst_ref, inst_ref)
+            }
+            _ => {
+                // 其他指令只有单一返回值
+                format!("%inst.{}", inst_ref)
+            }
+        };
 
         match inst {
             Instruction::Binary { op, lhs, rhs } => {
@@ -266,18 +291,21 @@ impl Module {
                     self.format_type_ref(*to)
                 )
             }
-            Instruction::GlobalScalarGet { global } => {
+            Instruction::GlobalScalarGet { global, token } => {
                 format!(
-                    "        {} = global.get {}",
+                    "        {} = global.get {} ({})",
                     result_str,
-                    self.format_value(global)
+                    self.format_value(global),
+                    self.format_value(token)
                 )
             }
-            Instruction::GlobalScalarSet { global, value } => {
+            Instruction::GlobalScalarSet { global, value, token } => {
                 format!(
-                    "        global.set {} = {}",
+                    "        {} = global.set {} = {} ({})",
+                    result_str,
                     self.format_value(global),
-                    self.format_value(value)
+                    self.format_value(value),
+                    self.format_value(token)
                 )
             }
             Instruction::ArrayAlloc {
@@ -305,42 +333,42 @@ impl Module {
                     self.format_array_init(init)
                 )
             }
-            Instruction::ArrayGet { ptr, indices } => {
+            Instruction::ArrayGet { ptr, indices, token } => {
                 let indices_str: Vec<_> = self.ref_pool.value_vecs[*indices]
                     .iter()
                     .map(|idx| self.format_value(idx))
                     .collect();
                 format!(
-                    "        {} = array.get {} [{}]",
+                    "        {} = array.get {} [{}] ({})",
                     result_str,
                     self.format_value(ptr),
-                    indices_str.join(", ")
+                    indices_str.join(", "),
+                    self.format_value(token)
                 )
             }
             Instruction::ArrayPut {
                 ptr,
                 indices,
                 value,
+                token,
             } => {
                 let indices_str: Vec<_> = self.ref_pool.value_vecs[*indices]
                     .iter()
                     .map(|idx| self.format_value(idx))
                     .collect();
                 format!(
-                    "        {} = array.put {} [{}] = {}",
+                    "        {} = array.put {} [{}] = {} ({})",
                     result_str,
                     self.format_value(ptr),
                     indices_str.join(", "),
-                    self.format_value(value)
+                    self.format_value(value),
+                    self.format_value(token)
                 )
             }
             Instruction::ArraySlice { ptr, sdims } => {
-                let sdims_str = self.ref_pool.type_dims[*sdims]
+                let sdims_str = self.ref_pool.value_vecs[*sdims]
                     .iter()
-                    .map(|d| match d {
-                        Some(val) => val.to_string(),
-                        None => "None".to_string(),
-                    })
+                    .map(|val| self.format_value(val))
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!(
@@ -436,6 +464,12 @@ impl Module {
                     format!("%inst.{}:{}", inst, idx)
                 }
             }
+            Value::FnParam { idx, .. } => {
+                format!("%arg.{}", idx)
+            }
+            Value::BlockParam { block, idx, .. } => {
+                format!("%bb{}.{}", block, idx)
+            }
             _ => val.to_string(),
         }
     }
@@ -462,6 +496,7 @@ impl Module {
                     dims_str.join(", ")
                 )
             }
+            TypeData::MemToken => "token".to_string(),
         }
     }
 
@@ -807,6 +842,13 @@ pub fn format_value_standalone(val: &Value, module: &Module) -> String {
                 format!("@{}", global.name)
             } else {
                 format!("@{}", global_ref)
+            }
+        }
+        Value::Inst { inst, idx, .. } => {
+            if *idx == 0 {
+                format!("%inst.{}", inst)
+            } else {
+                format!("%inst.{}:{}", inst, idx)
             }
         }
         _ => val.to_string(),

@@ -9,6 +9,7 @@ use crate::prelude::*;
 use crate::ssa::ir::*;
 use crate::ssa::ssa_analysis::SSAAnalysisContext;
 use std::collections::{HashMap, HashSet};
+use slotmap::Key;
 
 pub struct PSSAToSSAConverter {
     /// 分析上下文缓存
@@ -240,44 +241,147 @@ impl PSSAToSSAConverter {
             }
         }
 
-        // 🔴 关键修复：确保分支块接收所有可能需要的变量
-        // 扫描所有块，找出分支结构
+        // 🔴 关键修复：传递性活跃变量分析
+        // 分析每个块需要传递给后继块的变量，确保所有必需的参数都有Phi节点
+        
+        // 第一步：构建后继块需求映射
+        let mut successor_needs: HashMap<BasicBlockRef, HashSet<String>> = HashMap::new();
+        
         for (block_ref, block) in &module.ref_pool.basic_blocks {
-            if let Terminator::Branch {
-                then_target,
-                else_target,
-                ..
-            } = &block.terminator
-            {
-                // 这是一个分支块，需要确保then和else分支都能接收到所有可能需要的变量
-
-                // 收集在分支块中定义的所有变量
-                let mut branch_vars: HashSet<String> = HashSet::new();
-                for (var, var_defs) in &construction_info.variables {
-                    if var_defs.contains_key(&block_ref) {
-                        branch_vars.insert(var.clone());
+            // 收集后继块
+            let successors = match &block.terminator {
+                Terminator::Jump { target, .. } => vec![*target],
+                Terminator::Branch { then_target, else_target, .. } => {
+                    vec![*then_target, *else_target]
+                }
+                _ => vec![],
+            };
+            
+            for &succ in &successors {
+                let succ_needs = successor_needs.entry(succ).or_default();
+                
+                // 分析后继块需要的变量（从占位符和未定义变量）
+                for ((placeholder_block, _value), (var_name, _ty)) in &construction_info.placeholder_values {
+                    if *placeholder_block == succ {
+                        succ_needs.insert(var_name.clone());
                     }
                 }
-
-                // 为then分支和else分支都添加这些变量的 BlockParam 节点
-                for var in &branch_vars {
-                    let phi_blocks = phi_locations.entry(var.clone()).or_default();
-                    if phi_blocks.insert(*then_target) {
-                        // log::debug!(
-                        //     "Added Phi for '{}' in then-block {} (branch target)",
-                        //     var,
-                        //     then_target
-                        // );
-                    }
-                    if phi_blocks.insert(*else_target) {
-                        // log::debug!(
-                        //     "Added Phi for '{}' in else-block {} (branch target)",
-                        //     var,
-                        //     else_target
-                        // );
+                
+                if let Some(undef_vars) = construction_info.undef_vars.get(&succ) {
+                    for (var_name, _ty) in undef_vars {
+                        succ_needs.insert(var_name.clone());
                     }
                 }
             }
+        }
+        
+        // 第二步：基于后继需求和当前定义，确定每个块需要的参数
+        for (block_ref, _) in &module.ref_pool.basic_blocks {
+            let mut needs_vars = HashSet::new();
+            
+            // 当前块的变量定义
+            let mut has_i_def = false;
+            let mut has_j_def = false;
+            if let Some(i_defs) = construction_info.variables.get("i_1") {
+                has_i_def = i_defs.contains_key(&block_ref);
+            }
+            if let Some(j_defs) = construction_info.variables.get("j_2") {
+                has_j_def = j_defs.contains_key(&block_ref);
+            }
+            
+            // 1. 直接使用的变量（从占位符）
+            for ((placeholder_block, _value), (var_name, _ty)) in &construction_info.placeholder_values {
+                if *placeholder_block == block_ref {
+                    needs_vars.insert(var_name.clone());
+                }
+            }
+            
+            // 2. 未定义但需要的变量
+            if let Some(undef_vars) = construction_info.undef_vars.get(&block_ref) {
+                for (var_name, _ty) in undef_vars {
+                    needs_vars.insert(var_name.clone());
+                }
+            }
+            
+            // 3. 传递性需求：检查当前块的后继块需要哪些变量
+            let successors = match &module.ref_pool.basic_blocks[block_ref].terminator {
+                Terminator::Jump { target, .. } => vec![*target],
+                Terminator::Branch { then_target, else_target, .. } => {
+                    vec![*then_target, *else_target]
+                }
+                _ => vec![],
+            };
+            
+            for &succ_block in &successors {
+                if let Some(succ_needs) = successor_needs.get(&succ_block) {
+                    for var_name in succ_needs {
+                        // 通用处理：如果后继块需要某个变量，但当前块没有定义，则当前块需要此变量作为参数
+                        if let Some(var_defs) = construction_info.variables.get(var_name) {
+                            let has_def = var_defs.contains_key(&block_ref);
+                            if !has_def {
+                                needs_vars.insert(var_name.clone());
+                                log::debug!("Block {} needs '{}' to pass to successor block {}", 
+                                          block_ref, var_name, succ_block);
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // 为需要的变量添加Phi节点
+            for var_name in &needs_vars {
+                // 🔴 特殊检查：防止内层循环体获得不修改的变量参数
+                // 检查当前块是否不修改该变量，但后继块需要该变量
+                let has_modification = if let Some(var_defs) = construction_info.variables.get(var_name) {
+                    var_defs.contains_key(&block_ref)
+                } else {
+                    false
+                };
+                
+                // 如果当前块不修改该变量，但需要传递给后继，则不应该添加Phi节点
+                // 应该通过继承机制处理
+                if !has_modification {
+                    // 检查是否所有后继块都有该变量作为参数（即可以通过继承处理）
+                    let successors = match &module.ref_pool.basic_blocks[block_ref].terminator {
+                        Terminator::Jump { target, .. } => vec![*target],
+                        Terminator::Branch { then_target, else_target, .. } => vec![*then_target, *else_target],
+                        _ => vec![],
+                    };
+                    
+                    let all_successors_have_param = successors.iter().all(|&succ| {
+                        // 检查后继块是否会有该变量的参数（通过检查其他分析）
+                        // 这里简化为检查是否该后继块在Phi分析中会得到该变量
+                        if let Some(already_added) = phi_locations.get(var_name) {
+                            already_added.contains(&succ)
+                        } else {
+                            // 如果还没分析到，则检查该后继块是否会需要该变量
+                            if let Some(succ_needs) = successor_needs.get(&succ) {
+                                succ_needs.contains(var_name)
+                            } else {
+                                false
+                            }
+                        }
+                    });
+                    
+                    if all_successors_have_param {
+                        log::debug!(
+                            "Block {} will inherit '{}' from successors instead of adding Phi (no modification)", 
+                            block_ref, var_name
+                        );
+                        continue;
+                    }
+                }
+                
+                let phi_blocks = phi_locations.entry(var_name.clone()).or_default();
+                if phi_blocks.insert(block_ref) {
+                    log::debug!("Added Phi for '{}' in block {} (needed by analysis)", var_name, block_ref);
+                }
+            }
+            
+            log::debug!(
+                "Block {} analysis: has_i_def={}, has_j_def={}, needs_vars={:?}",
+                block_ref, has_i_def, has_j_def, needs_vars
+            );
         }
 
         Ok(phi_locations)
@@ -320,10 +424,21 @@ impl PSSAToSSAConverter {
             }
         }
 
-        // 对每个需要Phi的块 :
+        // 🔴 修复：确保参数顺序的一致性
+        // 按块分组，然后对每个块按变量名排序添加参数
+        let mut block_vars: HashMap<BasicBlockRef, Vec<String>> = HashMap::new();
         for (var, blocks) in phi_locations {
-            // log::debug!("Variable '{}' needs Phi in blocks: {:?}", var, blocks);
             for &block in blocks {
+                block_vars.entry(block).or_default().push(var.clone());
+            }
+        }
+
+        // 对每个块，按变量名排序添加参数
+        for (block, mut vars) in block_vars {
+            vars.sort(); // 🔴 关键修复：按变量名排序，确保确定性顺序
+            log::debug!("Block {}: Adding BlockParams for variables in order: {:?}", block, vars);
+
+            for var in vars {
                 // 检查是否已经为这个变量在这个块添加了参数
                 if block_param_map.contains_key(&(block, var.clone())) {
                     log::debug!(
@@ -336,7 +451,7 @@ impl PSSAToSSAConverter {
 
                 // 获取变量类型
                 let var_ty =
-                    self.determine_variable_type(module, func_ref, var, block, construction_info)?;
+                    self.determine_variable_type(module, func_ref, &var, block, construction_info)?;
 
                 // 添加BlockParam
                 let param_idx = module.ref_pool.get_block(block).params.len() as u32;
@@ -344,13 +459,32 @@ impl PSSAToSSAConverter {
 
                 // 记录映射
                 block_param_map.insert((block, var.clone()), param_idx);
-                // log::debug!(
-                //     "Block {}: Added BlockParam for '{}' at index {} (type: {:?})",
-                //     block,
-                //     var,
-                //     param_idx,
-                //     var_ty
-                // );
+                
+                // 如果是数组指针类型，添加对应的 token 参数
+                if let TypeData::ArrayPtr { .. } = module.ref_pool.types[var_ty] {
+                    let token_idx = module.ref_pool.get_block(block).params.len() as u32;
+                    let mem_token_ty = module.mem_token_ty();
+                    module.ref_pool.get_block_mut(block).params.push(mem_token_ty);
+                    
+                    // 为 token 创建一个特殊的变量名
+                    let token_var_name = format!("{}_token", var);
+                    block_param_map.insert((block, token_var_name), token_idx);
+                    
+                    log::debug!(
+                        "Block {}: Added token BlockParam for '{}' at index {} (following ptr at {})",
+                        block,
+                        var,
+                        token_idx,
+                        param_idx
+                    );
+                }
+                log::debug!(
+                    "Block {}: Added BlockParam for '{}' at index {} (type: {:?})",
+                    block,
+                    var,
+                    param_idx,
+                    var_ty
+                );
             }
         }
 
@@ -512,7 +646,19 @@ impl PSSAToSSAConverter {
             }
         }
 
-        // 2. 处理当前块的变量定义 -- 包括常量和指令结果
+        // 2. 清理继承的变量栈 - 只保留当前块有参数的变量
+        // 🔴 防止内层循环体等块从前驱继承不应有的变量
+        let current_block_params: HashSet<String> = block_param_map
+            .keys()
+            .filter(|(param_block, _)| *param_block == block)
+            .map(|(_, var_name)| var_name.clone())
+            .collect();
+        
+        // 清理变量栈，只保留当前块有参数的变量
+        var_stacks.retain(|var_name, _| current_block_params.contains(var_name));
+        stack_pops.retain(|var_name| current_block_params.contains(var_name));
+        
+        // 3. 处理当前块的变量定义 -- 包括常量和指令结果
         // 将当前块定义的变量推入值栈
         for (var_name, var_defs) in &construction_info.variables {
             if let Some(&defined_value) = var_defs.get(&block) {
@@ -575,10 +721,20 @@ impl PSSAToSSAConverter {
             if let Some(inst) = module.ref_pool.instructions.get_mut(inst_ref) {
                 match inst {
                     Instruction::Binary { lhs, rhs, .. } => {
+                        let old_lhs = *lhs;
+                        let old_rhs = *rhs;
                         *lhs =
                             Self::lookup_value_static(&*lhs, var_stacks, block, construction_info)?;
                         *rhs =
                             Self::lookup_value_static(&*rhs, var_stacks, block, construction_info)?;
+                        log::debug!(
+                            "Binary instruction in block {}: lhs {:?} -> {:?}, rhs {:?} -> {:?}",
+                            block,
+                            old_lhs,
+                            lhs,
+                            old_rhs,
+                            rhs
+                        );
                     }
                     Instruction::Unary { val, .. } => {
                         *val =
@@ -609,15 +765,21 @@ impl PSSAToSSAConverter {
                         *val =
                             Self::lookup_value_static(&*val, var_stacks, block, construction_info)?;
                     }
-                    Instruction::GlobalScalarGet { global } => {
+                    Instruction::GlobalScalarGet { global, token } => {
                         *global = Self::lookup_value_static(
                             &*global,
                             var_stacks,
                             block,
                             construction_info,
                         )?;
+                        *token = Self::lookup_value_static(
+                            &*token,
+                            var_stacks,
+                            block,
+                            construction_info,
+                        )?;
                     }
-                    Instruction::GlobalScalarSet { global, value } => {
+                    Instruction::GlobalScalarSet { global, value, token } => {
                         *global = Self::lookup_value_static(
                             &*global,
                             var_stacks,
@@ -630,10 +792,17 @@ impl PSSAToSSAConverter {
                             block,
                             construction_info,
                         )?;
+                        *token = Self::lookup_value_static(
+                            &*token,
+                            var_stacks,
+                            block,
+                            construction_info,
+                        )?;
                     }
-                    Instruction::ArrayGet { ptr, indices } => {
+                    Instruction::ArrayGet { ptr, indices, token } => {
                         *ptr =
                             Self::lookup_value_static(&*ptr, var_stacks, block, construction_info)?;
+                        *token = Self::lookup_value_static(&*token, var_stacks, block, construction_info)?;
                         let mut new_indices = Vec::new();
                         let old_indices = *indices;
                         for idx in &module.ref_pool.value_vecs[old_indices] {
@@ -656,9 +825,11 @@ impl PSSAToSSAConverter {
                         ptr,
                         indices,
                         value,
+                        token,
                     } => {
                         *ptr =
                             Self::lookup_value_static(&*ptr, var_stacks, block, construction_info)?;
+                        *token = Self::lookup_value_static(&*token, var_stacks, block, construction_info)?;
                         let mut new_indices = Vec::new();
                         let old_indices = *indices;
                         for idx in &module.ref_pool.value_vecs[old_indices] {
@@ -705,16 +876,6 @@ impl PSSAToSSAConverter {
         for succ in &successors {
             let mut args = Vec::new();
 
-            // Debug: 打印当前变量栈状态
-            // log::debug!("Current variable stacks for block {}:", block);
-            // for (var_name, stack) in var_stacks.iter() {
-            //     if let Some(&top_val) = stack.last() {
-            //         log::debug!("  '{}': {:?}", var_name, top_val);
-            //     } else {
-            //         log::debug!("  '{}': <empty stack>", var_name);
-            //     }
-            // }
-
             // 获取后继块的所有参数信息，按照参数顺序排列
             let mut param_info: Vec<(u32, String)> = Vec::new();
             for ((param_block, var), &param_idx) in block_param_map {
@@ -724,7 +885,6 @@ impl PSSAToSSAConverter {
             }
             // 按参数索引排序，确保参数顺序正确
             param_info.sort_by_key(|&(idx, _)| idx);
-            // log::debug!("Block {} expects parameters: {:?}", succ, param_info);
 
             // 为每个参数位置提供对应的值
             for (param_idx, var) in param_info {
@@ -739,14 +899,6 @@ impl PSSAToSSAConverter {
                             });
                         }
                         args[param_idx as usize] = val;
-                        // log::debug!(
-                        //     "Block {} -> Block {}: Passing '{}' = {:?} at param[{}]",
-                        //     block,
-                        //     succ,
-                        //     var,
-                        //     val,
-                        //     param_idx
-                        // );
                     } else {
                         log::error!(
                             "Block {} -> Block {}: Variable '{}' has empty stack",
@@ -763,18 +915,120 @@ impl PSSAToSSAConverter {
                         }
                     }
                 } else {
-                    log::error!(
-                        "Block {} -> Block {}: Variable '{}' not found in stacks",
+                    // 🔴 关键修复：变量继承逻辑
+                    // 如果当前块没有这个变量，但需要传递给后继块，
+                    // 检查当前块是否有该变量的block parameter来传递
+                    log::debug!(
+                        "Block {} -> Block {}: Variable '{}' not in current stack, trying inheritance",
                         block,
                         succ,
                         var
                     );
-                    // 使用Unit作为默认值
-                    while args.len() <= param_idx as usize {
-                        args.push(Value::Const {
-                            ty: module.unit_ty(),
-                            c: ConstValue::Unit,
-                        });
+                    
+                    // 检查当前块是否有该变量的block parameter
+                    if let Some(&current_param_idx) = block_param_map.get(&(block, var.clone())) {
+                        let inherited_val = Value::BlockParam {
+                            ty: module.ref_pool.basic_blocks[block].params[current_param_idx as usize],
+                            block: block,
+                            idx: current_param_idx,
+                        };
+                        
+                        while args.len() <= param_idx as usize {
+                            args.push(Value::Const {
+                                ty: module.unit_ty(),
+                                c: ConstValue::Unit,
+                            });
+                        }
+                        args[param_idx as usize] = inherited_val;
+                        
+                        log::debug!(
+                            "Block {} -> Block {}: Inherited from current block '{}' = {:?} at param[{}]",
+                            block,
+                            succ,
+                            var,
+                            inherited_val,
+                            param_idx
+                        );
+                    } else {
+                        // 🔴 优化继承逻辑：优先查找当前块的前驱块，特别是目标块
+                        let mut inherited = false;
+                        
+                        // 1. 首先检查目标块是否是当前块的前驱，并且目标块有该变量的参数
+                        if let Some(predecessors) = construction_info.block_predecessors.get(&block) {
+                            if predecessors.contains(succ) {
+                                // 目标块是当前块的前驱（跳回情况）
+                                if let Some(&target_param_idx) = block_param_map.get(&(*succ, var.clone())) {
+                                    let inherited_val = Value::BlockParam {
+                                        ty: module.ref_pool.basic_blocks[*succ].params[target_param_idx as usize],
+                                        block: *succ,
+                                        idx: target_param_idx,
+                                    };
+                                    
+                                    while args.len() <= param_idx as usize {
+                                        args.push(Value::Const {
+                                            ty: module.unit_ty(),
+                                            c: ConstValue::Unit,
+                                        });
+                                    }
+                                    args[param_idx as usize] = inherited_val;
+                                    inherited = true;
+                                    
+                                    log::debug!(
+                                        "Block {} -> Block {}: Inherited from predecessor/target block '{}' = {:?} at param[{}]",
+                                        block,
+                                        succ,
+                                        var,
+                                        inherited_val,
+                                        param_idx
+                                    );
+                                }
+                            }
+                        }
+                        
+                        // 2. 如果没有找到，再查找目标块的参数（原有逻辑）
+                        if !inherited {
+                            if let Some(&target_param_idx) = block_param_map.get(&(*succ, var.clone())) {
+                                let inherited_val = Value::BlockParam {
+                                    ty: module.ref_pool.basic_blocks[*succ].params[target_param_idx as usize],
+                                    block: *succ,
+                                    idx: target_param_idx,
+                                };
+                                
+                                while args.len() <= param_idx as usize {
+                                    args.push(Value::Const {
+                                        ty: module.unit_ty(),
+                                        c: ConstValue::Unit,
+                                    });
+                                }
+                                args[param_idx as usize] = inherited_val;
+                                inherited = true;
+                                
+                                log::debug!(
+                                    "Block {} -> Block {}: Inherited from target block '{}' = {:?} at param[{}]",
+                                    block,
+                                    succ,
+                                    var,
+                                    inherited_val,
+                                    param_idx
+                                );
+                            }
+                        }
+                        
+                        if !inherited {
+                            log::error!(
+                                "Block {} -> Block {}: Variable '{}' not found in stacks and no inheritance available",
+                                block,
+                                succ,
+                                var
+                            );
+                            // 使用Unit作为默认值
+                            while args.len() <= param_idx as usize {
+                                args.push(Value::Const {
+                                    ty: module.unit_ty(),
+                                    c: ConstValue::Unit,
+                                });
+                            }
+                        }
                     }
                 }
             }

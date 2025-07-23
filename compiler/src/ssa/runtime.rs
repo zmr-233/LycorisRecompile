@@ -32,33 +32,21 @@ pub fn create_runtime_functions(module: &mut Module) -> Vec<Function> {
         Function::new_external(
             "getarray".to_string(),
             FunctionSignature {
-                params: vec![module.arptr_ty(
-                    module.int32_ty(),
-                    vec![],
-                    ArraySource::FnParam {
-                        func: FunctionRef::null(),
-                        idx: 0,
-                    },
-                    0,
-                    false,
-                )],
-                returns: vec![module.int32_ty()],
+                params: vec![
+                    module.arptr_ty(module.int32_ty(), vec![]),
+                    module.mem_token_ty(), // token 参数
+                ],
+                returns: vec![module.int32_ty(), module.mem_token_ty()],
             },
         ),
         Function::new_external(
             "getfarray".to_string(),
             FunctionSignature {
-                params: vec![module.arptr_ty(
-                    module.float32_ty(),
-                    vec![],
-                    ArraySource::FnParam {
-                        func: FunctionRef::null(),
-                        idx: 0,
-                    },
-                    0,
-                    false,
-                )],
-                returns: vec![module.int32_ty()],
+                params: vec![
+                    module.arptr_ty(module.float32_ty(), vec![]),
+                    module.mem_token_ty(), // token 参数
+                ],
+                returns: vec![module.int32_ty(), module.mem_token_ty()],
             },
         ),
         // I/O 函数 - 输出
@@ -88,18 +76,10 @@ pub fn create_runtime_functions(module: &mut Module) -> Vec<Function> {
             FunctionSignature {
                 params: vec![
                     module.int32_ty(),
-                    module.arptr_ty(
-                        module.int32_ty(),
-                        vec![],
-                        ArraySource::FnParam {
-                            func: FunctionRef::null(),
-                            idx: 0,
-                        },
-                        0,
-                        false,
-                    ),
+                    module.arptr_ty(module.int32_ty(), vec![]),
+                    module.mem_token_ty(), // token 参数
                 ],
-                returns: vec![module.unit_ty()],
+                returns: vec![module.unit_ty(), module.mem_token_ty()],
             },
         ),
         Function::new_external(
@@ -107,18 +87,10 @@ pub fn create_runtime_functions(module: &mut Module) -> Vec<Function> {
             FunctionSignature {
                 params: vec![
                     module.int32_ty(),
-                    module.arptr_ty(
-                        module.float32_ty(),
-                        vec![],
-                        ArraySource::FnParam {
-                            func: FunctionRef::null(),
-                            idx: 0,
-                        },
-                        0,
-                        false,
-                    ),
+                    module.arptr_ty(module.float32_ty(), vec![]),
+                    module.mem_token_ty(), // token 参数
                 ],
-                returns: vec![module.unit_ty()],
+                returns: vec![module.unit_ty(), module.mem_token_ty()],
             },
         ),
         // TODO: 格式化输出函数 -- 可变参数函数，使用特殊处理
@@ -128,20 +100,12 @@ pub fn create_runtime_functions(module: &mut Module) -> Vec<Function> {
             "putf".to_string(),
             FunctionSignature {
                 params: vec![
-                    module.arptr_ty(
-                        module.int32_ty(),
-                        vec![],
-                        ArraySource::FnParam {
-                            func: FunctionRef::null(),
-                            idx: 0,
-                        },
-                        0,
-                        false,
-                    ), // 格式字符串 (const char*)
-                    module.int32_ty(), // 参数个数
-                                       // 注意: 这里无法完全表示可变参数，需要在调用时特殊处理
+                    module.arptr_ty(module.int32_ty(), vec![]), // 格式字符串 (const char*)
+                    module.mem_token_ty(),                      // token 参数
+                    module.int32_ty(),                          // 参数个数
+                                                                // 注意: 这里无法完全表示可变参数，需要在调用时特殊处理
                 ],
-                returns: vec![module.unit_ty()],
+                returns: vec![module.unit_ty(), module.mem_token_ty()],
             },
         ),
         // 计时函数
@@ -232,29 +196,17 @@ pub fn get_function_signature(name: &str, module: &mut Module) -> Option<Functio
             returns: vec![module.float32_ty()],
         }),
         "getarray" => Some(FunctionSignature {
-            params: vec![module.arptr_ty(
-                module.int32_ty(),
-                vec![],
-                ArraySource::FnParam {
-                    func: FunctionRef::null(),
-                    idx: 0,
-                },
-                0,
-                false,
-            )],
+            params: vec![
+                module.arptr_ty(module.int32_ty(), vec![]),
+                module.mem_token_ty(),
+            ],
             returns: vec![module.int32_ty()],
         }),
         "getfarray" => Some(FunctionSignature {
-            params: vec![module.arptr_ty(
-                module.float32_ty(),
-                vec![],
-                ArraySource::FnParam {
-                    func: FunctionRef::null(),
-                    idx: 0,
-                },
-                0,
-                false,
-            )],
+            params: vec![
+                module.arptr_ty(module.float32_ty(), vec![]),
+                module.mem_token_ty(),
+            ],
             returns: vec![module.int32_ty()],
         }),
         "putint" => Some(FunctionSignature {
@@ -272,32 +224,16 @@ pub fn get_function_signature(name: &str, module: &mut Module) -> Option<Functio
         "putarray" => Some(FunctionSignature {
             params: vec![
                 module.int32_ty(),
-                module.arptr_ty(
-                    module.int32_ty(),
-                    vec![],
-                    ArraySource::FnParam {
-                        func: FunctionRef::null(),
-                        idx: 0,
-                    },
-                    0,
-                    false,
-                ),
+                module.arptr_ty(module.int32_ty(), vec![]),
+                module.mem_token_ty(),
             ],
             returns: vec![module.unit_ty()],
         }),
         "putfarray" => Some(FunctionSignature {
             params: vec![
                 module.int32_ty(),
-                module.arptr_ty(
-                    module.float32_ty(),
-                    vec![],
-                    ArraySource::FnParam {
-                        func: FunctionRef::null(),
-                        idx: 0,
-                    },
-                    0,
-                    false,
-                ),
+                module.arptr_ty(module.float32_ty(), vec![]),
+                module.mem_token_ty(),
             ],
             returns: vec![module.unit_ty()],
         }),

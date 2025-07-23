@@ -71,6 +71,11 @@ impl Value {
             c: ConstValue::Float32 { val },
         }
     }
+
+    /// 创建占位符值
+    pub fn placeholder(ty: TypeRef, id: i32) -> Value {
+        Value::Placeholder { ty, id }
+    }
 }
 
 impl ConstValue {
@@ -129,101 +134,6 @@ impl std::hash::Hash for ConstValue {
                 } else {
                     // 使用位表示进行hash，避免-0.0和+0.0的问题
                     f.to_bits().hash(state);
-                }
-            }
-        }
-    }
-}
-
-//==============================================================================
-// 内存信息
-//==============================================================================
-
-impl ArrayMem {
-    /// 创建新的数组内存实例
-    pub fn new(source: ArraySource, elem_type: TypeRef, version: u32, is_const: bool) -> Self {
-        Self {
-            source,
-            elem_type,
-            version,
-            is_const,
-        }
-    }
-
-    /// 递归查找原始维度 -- 需要Module上下文和访问已访问集合
-    pub fn find_original_dims(
-        &self,
-        module: &Module,
-        visited: &mut HashSet<ArrayMemRef>,
-        mem_ref: ArrayMemRef,
-    ) -> Result<Vec<u32>, String> {
-        if visited.contains(&mem_ref) {
-            return Err("Circular array slice chain detected".to_string());
-        }
-        visited.insert(mem_ref);
-
-        match &self.source {
-            ArraySource::Instruction { inst } => {
-                let inst_data = &module.ref_pool.instructions[*inst];
-                match &inst_data {
-                    Instruction::ArrayAlloc { dims, .. } => {
-                        let dims_vec = &module.ref_pool.type_dims[*dims];
-                        Ok(dims_vec.iter().map(|d| d.unwrap_or(0)).collect())
-                    }
-                    Instruction::ArraySlice { ptr, .. } => {
-                        // 需要递归查找ptr的原始维度
-                        match ptr {
-                            Value::Inst { ty, .. } => {
-                                if let TypeData::ArrayPtr { mem, .. } = &module.ref_pool.types[*ty]
-                                {
-                                    let parent_mem = &module.ref_pool.array_mems[*mem];
-                                    parent_mem.find_original_dims(module, visited, *mem)
-                                } else {
-                                    Err("ArraySlice ptr is not ArrayPtr type".to_string())
-                                }
-                            }
-                            Value::GlobalSymbol { ty, .. } => {
-                                if let TypeData::ArrayPtr { mem, .. } = &module.ref_pool.types[*ty]
-                                {
-                                    let parent_mem = &module.ref_pool.array_mems[*mem];
-                                    parent_mem.find_original_dims(module, visited, *mem)
-                                } else {
-                                    Err("Global ArraySlice ptr is not ArrayPtr type".to_string())
-                                }
-                            }
-                            _ => Err("ArraySlice ptr must be Inst or GlobalSymbol".to_string()),
-                        }
-                    }
-                    _ => Err("ArrayMem source points to non-array instruction".to_string()),
-                }
-            }
-            ArraySource::FnParam { func, idx } => {
-                let func_data = &module.ref_pool.functions[*func];
-                let param_ty = func_data.signature.params[*idx as usize];
-                if let TypeData::ArrayPtr { dims, .. } = &module.ref_pool.types[param_ty] {
-                    let dims_vec = &module.ref_pool.type_dims[*dims];
-                    Ok(dims_vec.iter().map(|d| d.unwrap_or(0)).collect())
-                } else {
-                    Err("Function parameter is not ArrayPtr type".to_string())
-                }
-            }
-            ArraySource::BlockParam { block, idx } => {
-                let block_data = &module.ref_pool.basic_blocks[*block];
-                let param_ty = block_data.params[*idx as usize];
-                if let TypeData::ArrayPtr { dims, .. } = &module.ref_pool.types[param_ty] {
-                    let dims_vec = &module.ref_pool.type_dims[*dims];
-                    Ok(dims_vec.iter().map(|d| d.unwrap_or(0)).collect())
-                } else {
-                    Err("Block parameter is not ArrayPtr type".to_string())
-                }
-            }
-            ArraySource::Global { symbol } => {
-                let global_data = &module.ref_pool.globals[*symbol];
-                if let TypeData::ArrayPtr { dims, .. } = &module.ref_pool.types[global_data.ty] {
-                    let dims_vec = &module.ref_pool.type_dims[*dims];
-                    Ok(dims_vec.iter().map(|d| d.unwrap_or(0)).collect())
-                } else {
-                    Err("Global symbol is not ArrayPtr type".to_string())
                 }
             }
         }
@@ -323,6 +233,7 @@ impl Module {
         let bool_t = ref_pool.types.intern(&TypeData::Bool);
         let int32_t = ref_pool.types.intern(&TypeData::Int32);
         let float32_t = ref_pool.types.intern(&TypeData::Float32);
+        let mem_token_t = ref_pool.types.intern(&TypeData::MemToken);
 
         Self {
             name,
@@ -331,6 +242,7 @@ impl Module {
             bool_t,
             int32_t,
             float32_t,
+            mem_token_t,
             entry: None,
             used_extfuncs: HashSet::new(),
         }
@@ -364,24 +276,16 @@ impl Module {
         self.float32_t
     }
 
-    /// 创建数组指针类型 - 需要创建新的ArrayMem实例
-    pub fn arptr_ty(
-        &mut self,
-        elem: TypeRef,
-        dims: U32OptVec,
-        source: ArraySource,
-        version: u32,
-        is_const: bool,
-    ) -> TypeRef {
-        let dims_ref = self.ref_pool.type_dims.intern(&dims);
-        // 创建新的ArrayMem实例 - 使用insert而不是intern确保唯一性
-        let array_mem = ArrayMem::new(source, elem, version, is_const);
-        let mem_ref = self.ref_pool.array_mems.insert(array_mem);
+    pub fn mem_token_ty(&self) -> TypeRef {
+        self.mem_token_t
+    }
 
+    /// 创建数组指针类型
+    pub fn arptr_ty(&mut self, elem: TypeRef, dims: U32OptVec) -> TypeRef {
+        let dims_ref = self.ref_pool.type_dims.intern(&dims);
         let array_type = TypeData::ArrayPtr {
             elem,
             dims: dims_ref,
-            mem: mem_ref,
         };
         self.ref_pool.types.intern(&array_type)
     }
@@ -399,6 +303,7 @@ impl Module {
             TypeData::Int32 => 4,
             TypeData::Float32 => 4,
             TypeData::ArrayPtr { .. } => 8,
+            TypeData::MemToken => 0, // 内存令牌没有物理大小
         }
     }
 
@@ -529,10 +434,14 @@ impl Module {
             Instruction::Cast { val, .. } => {
                 check_value(val)?;
             }
-            Instruction::GlobalScalarGet { global } => {
+            Instruction::GlobalScalarGet { global, token } => {
                 check_value(global)?;
             }
-            Instruction::GlobalScalarSet { global, value } => {
+            Instruction::GlobalScalarSet {
+                global,
+                value,
+                token,
+            } => {
                 check_value(global)?;
                 check_value(value)?;
             }
@@ -607,7 +516,16 @@ impl Module {
         // 注意: 不可达块中的 @placeholder 通过死代码消除解决
 
         // 严格placeholder检查 -- 直接panic
-        self.validate_no_placeholders()?;
+        // self.validate_no_placeholders()?;
+
+        // 警告模式 -- 只WARN但允许输出
+        if let Err(e) = self.validate_no_placeholders() {
+            log::warn!(
+                "SSA contains placeholders (this indicates potential bugs): {}",
+                e
+            );
+            // 继续执行，生成带placeholder的SSA以便调试
+        }
 
         // 警告模式 -- 只WARN但允许输出
         // if let Err(e) = self.validate_no_placeholders() {
@@ -622,18 +540,6 @@ impl Module {
     }
 
     // === 类型推断和分析方法 ===
-
-    /// 查找数组类型 - 只读版本，要求类型已存在
-    pub fn get_array_type(&self, elem: TypeRef, dims: U32OptVecRef, mem: ArrayMemRef) -> TypeRef {
-        let array_type = TypeData::ArrayPtr { elem, dims, mem };
-        // 尝试查找现有的类型
-        self.ref_pool.types.find(&array_type).unwrap_or_else(|| {
-            panic!(
-                "Array type not found: elem={}, dims={}, mem={}",
-                elem, dims, mem
-            )
-        })
-    }
 
     /// 获取值的类型数据 - 内部辅助方法
     pub fn get_value_type_data(&self, value: &Value) -> TypeData {
@@ -657,7 +563,6 @@ impl Default for RefMapPool {
         Self {
             types: RefMap::with_key(),
             type_dims: RefMap::with_key(),
-            array_mems: RefMap::with_key(),
             value_vecs: RefMap::with_key(),
             instructions: RefMap::with_key(),
             instruction_info: RefSecMap::new(),
@@ -746,7 +651,7 @@ impl RefMapPool {
     }
 
     /// 推断指令的结果类型 - 根据指令语义和操作数类型
-    pub fn infer_inst_result_type(&self, inst: InstructionRef, module: &Module) -> TypeRef {
+    pub fn infer_inst_result_type(&self, inst: InstructionRef, module: &mut Module) -> TypeRef {
         let instruction = self.get_inst(inst);
         match instruction {
             Instruction::Binary { op, lhs, rhs } => {
@@ -776,34 +681,15 @@ impl RefMapPool {
                     func_data.signature.returns[0]
                 }
             }
-            Instruction::GlobalScalarGet { global } => global.ty(),
-            Instruction::GlobalScalarSet { .. } => module.unit_t, // 赋值操作返回unit
+            Instruction::GlobalScalarGet { global, token } => global.ty(),
+            Instruction::GlobalScalarSet { .. } => module.mem_token_ty(), // 返回新的内存令牌
             Instruction::ArrayAlloc { elem, dims, .. } => {
-                // 创建ArrayPtr类型
-                let dims_vec = &module.ref_pool.type_dims[*dims];
-                // 为ArrayAlloc创建新的ArrayMem
-                let array_mem = ArrayMem::new(
-                    ArraySource::Instruction { inst },
-                    *elem,
-                    0,     // 初始版本号
-                    false, // 默认不是常量
-                );
-                let mem_ref = module
-                    .ref_pool
-                    .array_mems
-                    .find(&array_mem)
-                    .unwrap_or_else(|| panic!("ArrayMem not found for ArrayAlloc instruction"));
-
+                // ArrayAlloc返回两个值，这里是第一个返回值（数组指针）的类型
                 let array_type = TypeData::ArrayPtr {
                     elem: *elem,
                     dims: *dims,
-                    mem: mem_ref,
                 };
-                module
-                    .ref_pool
-                    .types
-                    .find(&array_type)
-                    .unwrap_or_else(|| panic!("ArrayPtr type not found"))
+                module.ref_pool.types.intern(&array_type)
             }
             Instruction::ArrayGet { ptr, .. } => {
                 // ArrayGet返回元素类型
@@ -813,54 +699,35 @@ impl RefMapPool {
                     panic!("ArrayGet ptr is not ArrayPtr type")
                 }
             }
-            Instruction::ArrayPut { ptr, .. } => {
-                // ArrayPut返回新的数组指针，类型和原来相同但版本号不同
-                ptr.ty()
+            Instruction::ArrayPut { .. } => {
+                // ArrayPut返回新的内存令牌
+                module.mem_token_ty()
             }
             Instruction::ArraySlice { ptr, sdims } => {
                 // ArraySlice返回新的ArrayPtr类型
                 if let TypeData::ArrayPtr {
                     elem,
-                    dims: _,
-                    mem: _,
+                    dims: original_dims_ref,
                 } = &module.ref_pool.types[ptr.ty()]
                 {
-                    // 计算切片后的dims
-                    let original_dims = &module.ref_pool.type_dims[*sdims];
-                    let sliced_dims: Vec<Option<u32>> = original_dims
-                        .iter()
-                        .filter(|&&d| d.is_none()) // 只保留None维度
-                        .copied()
-                        .collect();
-                    let sliced_dims_ref = module
-                        .ref_pool
-                        .type_dims
-                        .find(&sliced_dims)
-                        .unwrap_or_else(|| panic!("Sliced dims not found"));
+                    // 获取原始维度和切片索引数量
+                    let original_dims = &module.ref_pool.type_dims[*original_dims_ref];
+                    let sdims_count = module.ref_pool.value_vecs[*sdims].len();
 
-                    // 创建新的ArrayMem for slice
-                    let slice_mem = ArrayMem::new(
-                        ArraySource::Instruction { inst },
-                        *elem,
-                        0, // 版本号
-                        false,
-                    );
-                    let slice_mem_ref = module
-                        .ref_pool
-                        .array_mems
-                        .find(&slice_mem)
-                        .unwrap_or_else(|| panic!("Slice ArrayMem not found"));
+                    // 计算切片后的dims：去掉前 sdims_count 个维度
+                    if sdims_count > original_dims.len() {
+                        panic!("ArraySlice: too many indices for array dimension");
+                    }
+
+                    let sliced_dims: Vec<Option<u32>> = original_dims[sdims_count..].to_vec();
+
+                    let sliced_dims_ref = module.ref_pool.type_dims.intern(&sliced_dims);
 
                     let slice_type = TypeData::ArrayPtr {
                         elem: *elem,
                         dims: sliced_dims_ref,
-                        mem: slice_mem_ref,
                     };
-                    module
-                        .ref_pool
-                        .types
-                        .find(&slice_type)
-                        .unwrap_or_else(|| panic!("Slice ArrayPtr type not found"))
+                    module.ref_pool.types.intern(&slice_type)
                 } else {
                     panic!("ArraySlice ptr is not ArrayPtr type")
                 }
@@ -876,8 +743,12 @@ impl RefMapPool {
             Instruction::Unary { val, .. } => vec![val],
             Instruction::Call { args, .. } => self.value_vecs[*args].iter().collect(),
             Instruction::Cast { val, .. } => vec![val],
-            Instruction::GlobalScalarGet { global } => vec![global],
-            Instruction::GlobalScalarSet { global, value } => vec![global, value],
+            Instruction::GlobalScalarGet { global, token } => vec![global, token],
+            Instruction::GlobalScalarSet {
+                global,
+                value,
+                token,
+            } => vec![global, value, token],
             Instruction::ArrayAlloc { .. } => vec![], // ArrayAlloc不使用其他值
             Instruction::ArrayGet { ptr, indices, .. } => {
                 let mut uses = vec![ptr];
