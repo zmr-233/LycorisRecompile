@@ -1,4 +1,5 @@
-use crate::{Settings, asm, lexer, parser, ssa, utils::prelude::*};
+use crate::utils::metadata::MetadataPass;
+use crate::{Settings, lexer, parser, ssa, utils::prelude::*}; //asm, interpreter,
 use clap::ValueEnum;
 use enum_dispatch::enum_dispatch;
 use std::{fs::File, path::PathBuf};
@@ -89,7 +90,8 @@ pub enum MainPass {
     Lexer(lexer::LexerPass),
     Parser(parser::ParserPass),
     SSA(ssa::SSAPass),
-    ASM(asm::AsmPass),
+    // Interpreter(interpreter::InterpreterPass),
+    // ASM(asm::AsmPass),
     // SSAOptimizer(SSAOptimizerPass),
     // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
 }
@@ -111,7 +113,8 @@ impl CompilerPipeline {
             MainPass::Lexer(lexer::LexerPass::new()),
             MainPass::Parser(parser::ParserPass::new()),
             MainPass::SSA(ssa::SSAPass::new()),
-            MainPass::ASM(asm::AsmPass::new()),
+            // MainPass::Interpreter(interpreter::InterpreterPass::new()),
+            // MainPass::ASM(asm::AsmPass::new()),
         ];
         Self {
             passes,

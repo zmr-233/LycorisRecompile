@@ -61,7 +61,7 @@ pub enum BaseType {
 
 /// 完整类型 -- 数组
 #[derive(Debug, Clone, PartialEq, Eq, derive_new::new)]
-pub struct Type {
+pub struct TypeNode {
     pub base: BaseType,
     /// 数组维度 -- 非数组Vec![] & Vec![None] 是未指定大小的维度
     pub dimensions: Vec<Option<i32>>,
@@ -106,7 +106,7 @@ pub struct ConstDecl {
 #[derive(Debug, Clone, PartialEq, derive_new::new)]
 pub struct ConstDefItem {
     pub name: String,
-    pub ty: Type,
+    pub ty: TypeNode,
     pub init: ExprRef, // 常量初始化表达式
 }
 
@@ -121,7 +121,7 @@ pub struct VarDecl {
 #[derive(Debug, Clone, PartialEq, derive_new::new)]
 pub struct VarDefItem {
     pub name: String,
-    pub ty: Type,
+    pub ty: TypeNode,
     pub init: Option<ExprRef>, // 可选的初始化表达式
 }
 
@@ -138,7 +138,7 @@ pub struct FuncDecl {
 #[derive(Debug, Clone, PartialEq, derive_new::new)]
 pub struct FuncParam {
     pub name: String,
-    pub ty: Type,
+    pub ty: TypeNode,
 }
 
 // ============================================================================

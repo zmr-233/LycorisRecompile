@@ -1,266 +1,77 @@
-//! Runtime 运行时函数
+//! SysY2022 运行时库函数定义
 
+use super::ast_to_ssa::AstToSsa;
+use super::ir::*;
 use crate::prelude::*;
-use crate::ssa::ir::*;
-use slotmap::Key;
 
-/// SysY2022运行时函数
-pub fn create_runtime_functions(module: &mut Module) -> Vec<Function> {
-    vec![
+impl AstToSsa {
+    /// 注册运行时库函数
+    pub(super) fn register_runtime_functions(&mut self) {
+        let int32_t = self.module().int32_t;
+        let float32_t = self.module().float32_t;
+        let token_ty = self.module().token_ty();
+
         // I/O 函数 - 输入
-        Function::new_external(
-            "getint".to_string(),
-            FunctionSignature {
-                params: vec![],
-                returns: vec![module.int32_ty()],
-            },
-        ),
-        Function::new_external(
-            "getch".to_string(),
-            FunctionSignature {
-                params: vec![],
-                returns: vec![module.int32_ty()],
-            },
-        ),
-        Function::new_external(
-            "getfloat".to_string(),
-            FunctionSignature {
-                params: vec![],
-                returns: vec![module.float32_ty()],
-            },
-        ),
-        Function::new_external(
-            "getarray".to_string(),
-            FunctionSignature {
-                params: vec![
-                    module.arptr_ty(module.int32_ty(), vec![]),
-                    module.mem_token_ty(), // token 参数
-                ],
-                returns: vec![module.int32_ty(), module.mem_token_ty()],
-            },
-        ),
-        Function::new_external(
-            "getfarray".to_string(),
-            FunctionSignature {
-                params: vec![
-                    module.arptr_ty(module.float32_ty(), vec![]),
-                    module.mem_token_ty(), // token 参数
-                ],
-                returns: vec![module.int32_ty(), module.mem_token_ty()],
-            },
-        ),
+        self.register_runtime_func("getint", vec![], vec![int32_t]);
+        self.register_runtime_func("getch", vec![], vec![int32_t]);
+        self.register_runtime_func("getfloat", vec![], vec![float32_t]);
+
+        // getarray(int a[], token) -> (int, token')
+        let empty_dims = self.module_mut().pool.type_dims.intern(&vec![]);
+        let int_array_ty = self.module_mut().arptr_ty(int32_t, empty_dims);
+
+        self.register_runtime_func(
+            "getarray",
+            vec![int_array_ty, token_ty],
+            vec![int32_t, token_ty],
+        );
+
+        // getfarray(float a[], token) -> (int, token')
+        let float_array_ty = self.module_mut().arptr_ty(float32_t, empty_dims);
+        self.register_runtime_func(
+            "getfarray",
+            vec![float_array_ty, token_ty],
+            vec![int32_t, token_ty],
+        );
+
         // I/O 函数 - 输出
-        Function::new_external(
-            "putint".to_string(),
-            FunctionSignature {
-                params: vec![module.int32_ty()],
-                returns: vec![module.unit_ty()],
-            },
-        ),
-        Function::new_external(
-            "putch".to_string(),
-            FunctionSignature {
-                params: vec![module.int32_ty()],
-                returns: vec![module.unit_ty()],
-            },
-        ),
-        Function::new_external(
-            "putfloat".to_string(),
-            FunctionSignature {
-                params: vec![module.float32_ty()],
-                returns: vec![module.unit_ty()],
-            },
-        ),
-        Function::new_external(
-            "putarray".to_string(),
-            FunctionSignature {
-                params: vec![
-                    module.int32_ty(),
-                    module.arptr_ty(module.int32_ty(), vec![]),
-                    module.mem_token_ty(), // token 参数
-                ],
-                returns: vec![module.unit_ty(), module.mem_token_ty()],
-            },
-        ),
-        Function::new_external(
-            "putfarray".to_string(),
-            FunctionSignature {
-                params: vec![
-                    module.int32_ty(),
-                    module.arptr_ty(module.float32_ty(), vec![]),
-                    module.mem_token_ty(), // token 参数
-                ],
-                returns: vec![module.unit_ty(), module.mem_token_ty()],
-            },
-        ),
-        // TODO: 格式化输出函数 -- 可变参数函数，使用特殊处理
-        // putf arg0-格式字符串，arg1-参数个数，arg*-可变参数
-        // 需要特殊处理可变参数
-        Function::new_external(
-            "putf".to_string(),
-            FunctionSignature {
-                params: vec![
-                    module.arptr_ty(module.int32_ty(), vec![]), // 格式字符串 (const char*)
-                    module.mem_token_ty(),                      // token 参数
-                    module.int32_ty(),                          // 参数个数
-                                                                // 注意: 这里无法完全表示可变参数，需要在调用时特殊处理
-                ],
-                returns: vec![module.unit_ty(), module.mem_token_ty()],
-            },
-        ),
+        self.register_runtime_func("putint", vec![int32_t], vec![]);
+        self.register_runtime_func("putch", vec![int32_t], vec![]);
+        self.register_runtime_func("putfloat", vec![float32_t], vec![]);
+
+        // putarray(int n, int a[], token) -> (void, token')
+        self.register_runtime_func(
+            "putarray",
+            vec![int32_t, int_array_ty, token_ty],
+            vec![token_ty],
+        );
+
+        // putfarray(int n, float a[], token) -> (void, token')
+        self.register_runtime_func(
+            "putfarray",
+            vec![int32_t, float_array_ty, token_ty],
+            vec![token_ty],
+        );
+
+        // putf(format, token, ...) - 格式化输出（可变参数）
+        // 注意：SysY2022 的 putf 需要特殊处理，这里只注册基本签名
+        let char_array_ty = self.module_mut().arptr_ty(int32_t, empty_dims); // char 作为 int32 处理
+        self.register_runtime_func("putf", vec![char_array_ty, token_ty], vec![token_ty]);
+
         // 计时函数
-        Function::new_external(
-            "starttime".to_string(),
-            FunctionSignature {
-                params: vec![],
-                returns: vec![module.unit_ty()],
-            },
-        ),
-        Function::new_external(
-            "stoptime".to_string(),
-            FunctionSignature {
-                params: vec![],
-                returns: vec![module.unit_ty()],
-            },
-        ),
-        // 内部计时函数 -- 宏展开后的实际函数
-        Function::new_external(
-            "_sysy_starttime".to_string(),
-            FunctionSignature {
-                params: vec![module.int32_ty()], // 行号
-                returns: vec![module.unit_ty()],
-            },
-        ),
-        Function::new_external(
-            "_sysy_stoptime".to_string(),
-            FunctionSignature {
-                params: vec![module.int32_ty()], // 行号
-                returns: vec![module.unit_ty()],
-            },
-        ),
-        // 构造函数和析构函数 -- 计时器初始化
-        Function::new_external(
-            "before_main".to_string(),
-            FunctionSignature {
-                params: vec![],
-                returns: vec![module.unit_ty()],
-            },
-        ),
-        Function::new_external(
-            "after_main".to_string(),
-            FunctionSignature {
-                params: vec![],
-                returns: vec![module.unit_ty()],
-            },
-        ),
-    ]
-}
+        self.register_runtime_func("starttime", vec![], vec![]);
+        self.register_runtime_func("stoptime", vec![], vec![]);
 
-/// 检查函数是否为SysY运行时库函数
-pub fn is_runtime_function(name: &str) -> bool {
-    matches!(
-        name,
-        "getint"
-            | "getch"
-            | "getfloat"
-            | "getarray"
-            | "getfarray"
-            | "putint"
-            | "putch"
-            | "putfloat"
-            | "putarray"
-            | "putfarray"
-            | "putf"
-            | "starttime"
-            | "stoptime"
-            | "_sysy_starttime"
-            | "_sysy_stoptime"
-            | "before_main"
-            | "after_main"
-    )
-}
+        // 内部计时函数（带行号参数）
+        self.register_runtime_func("_sysy_starttime", vec![int32_t], vec![]);
+        self.register_runtime_func("_sysy_stoptime", vec![int32_t], vec![]);
+    }
 
-/// 获取签名信息用于类型检查
-pub fn get_function_signature(name: &str, module: &mut Module) -> Option<FunctionSignature> {
-    match name {
-        "getint" => Some(FunctionSignature {
-            params: vec![],
-            returns: vec![module.int32_ty()],
-        }),
-        "getch" => Some(FunctionSignature {
-            params: vec![],
-            returns: vec![module.int32_ty()],
-        }),
-        "getfloat" => Some(FunctionSignature {
-            params: vec![],
-            returns: vec![module.float32_ty()],
-        }),
-        "getarray" => Some(FunctionSignature {
-            params: vec![
-                module.arptr_ty(module.int32_ty(), vec![]),
-                module.mem_token_ty(),
-            ],
-            returns: vec![module.int32_ty()],
-        }),
-        "getfarray" => Some(FunctionSignature {
-            params: vec![
-                module.arptr_ty(module.float32_ty(), vec![]),
-                module.mem_token_ty(),
-            ],
-            returns: vec![module.int32_ty()],
-        }),
-        "putint" => Some(FunctionSignature {
-            params: vec![module.int32_ty()],
-            returns: vec![module.unit_ty()],
-        }),
-        "putch" => Some(FunctionSignature {
-            params: vec![module.int32_ty()],
-            returns: vec![module.unit_ty()],
-        }),
-        "putfloat" => Some(FunctionSignature {
-            params: vec![module.float32_ty()],
-            returns: vec![module.unit_ty()],
-        }),
-        "putarray" => Some(FunctionSignature {
-            params: vec![
-                module.int32_ty(),
-                module.arptr_ty(module.int32_ty(), vec![]),
-                module.mem_token_ty(),
-            ],
-            returns: vec![module.unit_ty()],
-        }),
-        "putfarray" => Some(FunctionSignature {
-            params: vec![
-                module.int32_ty(),
-                module.arptr_ty(module.float32_ty(), vec![]),
-                module.mem_token_ty(),
-            ],
-            returns: vec![module.unit_ty()],
-        }),
-        "starttime" => Some(FunctionSignature {
-            params: vec![],
-            returns: vec![module.unit_ty()],
-        }),
-        "stoptime" => Some(FunctionSignature {
-            params: vec![],
-            returns: vec![module.unit_ty()],
-        }),
-        "_sysy_starttime" => Some(FunctionSignature {
-            params: vec![module.int32_ty()],
-            returns: vec![module.unit_ty()],
-        }),
-        "_sysy_stoptime" => Some(FunctionSignature {
-            params: vec![module.int32_ty()],
-            returns: vec![module.unit_ty()],
-        }),
-        "before_main" => Some(FunctionSignature {
-            params: vec![],
-            returns: vec![module.unit_ty()],
-        }),
-        "after_main" => Some(FunctionSignature {
-            params: vec![],
-            returns: vec![module.unit_ty()],
-        }),
-        _ => None,
+    /// 注册单个运行时函数
+    fn register_runtime_func(&mut self, name: &str, params: Vec<Type>, returns: Vec<Type>) {
+        let func = FuncNode::new_external(name.to_string(), FunctionSignature { params, returns });
+        let func_ref = self.module_mut().pool.functions.insert(func);
+        self.add_func_mapping(name.to_string(), func_ref);
+        self.module_mut().used_extfuncs.insert(name.to_string());
     }
 }

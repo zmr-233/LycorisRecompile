@@ -1,5 +1,4 @@
-//| 一个简单的Id RefMap
-
+//! 基于slotmap的双向映射 RefMap
 use refkey_utils::RefUtils;
 use serde::de;
 use slotmap::{Key, SecondaryMap, SlotMap, SparseSecondaryMap, new_key_type};
@@ -29,32 +28,28 @@ new_key_type! {
     // === SSA/IR引用 ===
     /// 类型系统
     #[derive(RefUtils)]
-    pub struct TypeRef;
+    pub struct Type;
     /// 全局符号引用
     #[derive(RefUtils)]
-    pub struct GlobalRef;
+    pub struct Global;
     /// 函数引用
     #[derive(RefUtils)]
-    pub struct FunctionRef;
+    pub struct Func;
     /// 基本块引用
     #[derive(RefUtils)]
-    pub struct BasicBlockRef;
+    pub struct Block;
     /// 指令引用
     #[derive(RefUtils)]
-    pub struct InstructionRef;
-    /// 数组内存引用
+    pub struct Inst;
+    /// 值名
     #[derive(RefUtils)]
-    pub struct ArrayMemRef;
+    pub struct VarName;
 
     // === ISLE Copy trait ===
     #[derive(RefUtils)]
-    pub struct ValueVecRef;
-
-
+    pub struct ValueVec;
     #[derive(RefUtils)]
-    pub struct U32OptVecRef;
-
-
+    pub struct U32OptVec;
 }
 
 /// 关联映射 -- 需要和主RefMap相同的内存

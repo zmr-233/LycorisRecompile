@@ -23,6 +23,8 @@ pub enum CompilerError {
     Internal(String),
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
+    #[error("SSA error: {0}")]
+    SSAError(String),
 }
 
 impl CompilerError {
@@ -46,6 +48,31 @@ impl CompilerError {
         Self::ArgumentError {
             msg: msg.to_string(),
         }
+    }
+
+    /// 通用错误构造函数
+    pub fn new(msg: impl Display) -> Self {
+        Self::Internal(msg.to_string())
+    }
+
+    /// 运行时错误
+    pub fn runtime_error(msg: impl Display) -> Self {
+        Self::Internal(format!("Runtime error: {}", msg))
+    }
+
+    /// IO错误包装
+    pub fn io_error(msg: impl Display) -> Self {
+        Self::Internal(format!("IO error: {}", msg))
+    }
+
+    /// 阶段错误
+    pub fn stage_error(msg: impl Display) -> Self {
+        Self::Internal(format!("Stage error: {}", msg))
+    }
+
+    /// SSA 错误
+    pub fn ssa_error(msg: impl Display) -> Self {
+        Self::SSAError(msg.to_string())
     }
 }
 

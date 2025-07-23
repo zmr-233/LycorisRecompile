@@ -201,7 +201,7 @@ impl Parser {
             self.eat(TokenType::RBrack, "Expected ']'")?;
         }
 
-        let ty = Type::new(base_type, dimensions);
+        let ty = TypeNode::new(base_type, dimensions);
         self.eat(TokenType::Assign, "Expected '=' in const definition")?;
         let init_expr = self.parse_expression()?;
         let init_ref = self.ctx.add_expr(init_expr);
@@ -269,7 +269,7 @@ impl Parser {
             self.eat(TokenType::RBrack, "Expected ']'")?;
         }
 
-        let ty = Type::new(base_type, dimensions);
+        let ty = TypeNode::new(base_type, dimensions);
         let init = if self.match_token(TokenType::Assign) {
             let init_expr = self.parse_expression()?;
             let init_ref = self.ctx.add_expr(init_expr);
@@ -337,7 +337,7 @@ impl Parser {
             }
         }
 
-        let ty = Type::new(base_type, dimensions);
+        let ty = TypeNode::new(base_type, dimensions);
         Ok(FuncParam::new(name, ty))
     }
 

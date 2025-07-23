@@ -4,7 +4,7 @@ use super::ast::*;
 use crate::prelude::*;
 use std::fmt::{self, Display, Formatter};
 
-impl Display for Type {
+impl Display for TypeNode {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         write!(f, "{}", self.base)?;
         for dim in &self.dimensions {

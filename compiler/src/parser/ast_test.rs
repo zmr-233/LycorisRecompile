@@ -46,7 +46,7 @@ mod tests {
         let init_expr = ctx.add_expr(Expr::new(ExprKind::Int(5)));
         let var_item = VarDefItem::new(
             "x".to_string(),
-            Type::new(BaseType::Int, vec![]),
+            TypeNode::new(BaseType::Int, vec![]),
             Some(init_expr),
         );
         let var_decl = VarDecl::new(BaseType::Int, vec![var_item]);
