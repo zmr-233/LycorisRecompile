@@ -49,7 +49,7 @@ impl SSAOptimizerPass {
                 Box::new(Mem2RegPass::new()),
                 // 阶段 2: 清理 Mem2Reg 产生的死代码（无用的 Alloc/Load/Store）。
                 // 这为后续 Pass 提供了更干净的 IR，提高了效率。
-              // Box::new(DcePass::new()),
+               Box::new(DcePass::new()),
                 // 阶段 3: 构建内存依赖图，为内存优化做准备。
              // Box::new(MemorySSAAnalysis::new()),
                 // 阶段 4: 利用内存依赖图进行优化（如 RLE, DSE）。

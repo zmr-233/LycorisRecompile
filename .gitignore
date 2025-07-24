@@ -34,7 +34,6 @@ merge-to-main.sh
 sync-with-main.sh
 
 # tests temp file
-*.rs
 *.c
 *.out
 *.ssa

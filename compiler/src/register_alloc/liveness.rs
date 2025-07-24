@@ -1,242 +1,164 @@
-//! 活跃性分析模块。
+//! 活跃性分析 (Liveness Analysis) 的实现。
 //!
-//! 此模块负责计算在每个程序点的活跃虚拟寄存器集合。
-//! 活跃性分析是构建干扰图的基础。一个虚拟寄存器在某点是“活跃”的，
-//! 如果它持有的值在未来的某个执行路径上可能会被使用。
-//!
-//! 我们使用一个经典的反向数据流分析方法来解决这个问题：
-//!
-//! 1.  **数据流值**: 活跃的虚拟寄存器集合。
-//! 2.  **方向**: 反向分析 (从块的出口到入口)。
-//! 3.  **数据流方程**:
-//!     - `live_out[B] = UNION(live_in[S])` for all successors `S` of block `B`.
-//!     - `live_in[B] = use[B] UNION (live_out[B] - def[B])`.
-//!
-//! 整个过程在一个 `LivenessAnalyzer` 结构体中完成，最终产出 `LivenessInfo`。
+//! 此模块计算在程序中每个点的活跃虚拟寄存器集合。
+//! “活跃”意味着一个寄存器的当前值在未来可能会被读取。
+//! 这是构建活跃区间和干扰图的基础。
 
-use super::target_info::{PhysicalReg, TargetInfo};
 use crate::{
-    regalloc_log,
-    virtual_rv::ir::{self as vr, VirtRvBlock, VirtRvFunc, VirtRvInst, VirtRvTerm},
+    prelude::*,
+    register_alloc::target_info::{PhysicalReg, TargetInfo},
+    // 修复 1: 在这里导入 CallDest
+    virtual_rv::ir::{CallDest, FSlot, Slot, VirtRvBlockLabel, VirtRvFunc, VirtRvInst, VirtRvTerm},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt; // 新增：导入格式化模块
 
-/// 统一表示整数和浮点虚拟寄存器，以便在分析中统一处理。
+/// 一个统一的枚举，用于表示整数或浮点虚拟寄存器。
+/// 这使得数据流集合可以同时处理两种类型的寄存器。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LiveReg {
-    Int(vr::Slot),
-    Float(vr::FSlot),
+    Int(Slot),
+    Float(FSlot),
 }
 
-// --- 新增 From 实现，解决 linear_scan.rs 中的 trait bound 错误 ---
-// 这允许 Slot 和 FSlot 能够被无缝转换为 LiveReg，满足泛型约束。
-impl From<vr::Slot> for LiveReg {
-    fn from(slot: vr::Slot) -> Self {
-        LiveReg::Int(slot)
-    }
-}
-
-impl From<vr::FSlot> for LiveReg {
-    fn from(fslot: vr::FSlot) -> Self {
-        LiveReg::Float(fslot)
-    }
-}
-
-/// 一个活跃虚拟寄存器的集合。
-pub type LiveSet = HashSet<LiveReg>;
-
-/// 存储一个函数完整的活跃性分析结果。
-#[derive(Debug, Default)]
-pub struct LivenessInfo {
-    /// 映射：基本块 -> 在该块入口处活跃的虚拟寄存器集合。
-    pub live_in: HashMap<vr::VirtRvBlockLabel, LiveSet>,
-    /// 映射：基本块 -> 在该块出口处活跃的虚拟寄存器集合。
-    pub live_out: HashMap<vr::VirtRvBlockLabel, LiveSet>,
-}
-
-/// 执行活跃性分析的主函数。
-pub fn analyze(func: &VirtRvFunc, target: &TargetInfo) -> LivenessInfo {
-    let mut analyzer = LivenessAnalyzer::new(func, target);
-    analyzer.run()
-}
-
-/// 活跃性分析的内部工作结构体。
-struct LivenessAnalyzer<'a> {
-    func: &'a VirtRvFunc,
-    target: &'a TargetInfo,
-    /// 控制流图：后继节点
-    successors: HashMap<vr::VirtRvBlockLabel, Vec<vr::VirtRvBlockLabel>>,
-    /// 控制流图：前驱节点
-    predecessors: HashMap<vr::VirtRvBlockLabel, Vec<vr::VirtRvBlockLabel>>,
-    /// 每个块定义的虚拟寄存器集合
-    def_sets: HashMap<vr::VirtRvBlockLabel, LiveSet>,
-    /// 每个块使用的虚拟寄存器集合
-    use_sets: HashMap<vr::VirtRvBlockLabel, LiveSet>,
-    /// 最终的分析结果
-    result: LivenessInfo,
-}
-
-impl<'a> LivenessAnalyzer<'a> {
-    fn new(func: &'a VirtRvFunc, target: &'a TargetInfo) -> Self {
-        Self {
-            func,
-            target,
-            successors: HashMap::new(),
-            predecessors: HashMap::new(),
-            def_sets: HashMap::new(),
-            use_sets: HashMap::new(),
-            result: LivenessInfo::default(),
+// --- 新增 Display 实现 ---
+impl fmt::Display for LiveReg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LiveReg::Int(s) => write!(f, "{}", s),
+            LiveReg::Float(fs) => write!(f, "{}", fs),
         }
     }
+}
 
-    /// 运行完整的分析流程。
-    fn run(&mut self) -> LivenessInfo {
-        regalloc_log!(info, "开始对函数 '{}' 进行活跃性分析", self.func.name);
-
-        // 步骤 1: 构建控制流图 (CFG)
-        self.compute_cfg();
-
-        // 步骤 2: 计算每个基本块的 use 和 def 集合
-        self.compute_use_def();
-
-        // 步骤 3: 通过不动点迭代求解数据流方程
-        self.solve_dataflow();
-
-        regalloc_log!(info, "函数 '{}' 的活跃性分析完成", self.func.name);
-        // 返回填充好的结果
-        std::mem::take(&mut self.result)
-    }
-
-    /// 步骤 1: 构建控制流图。
-    fn compute_cfg(&mut self) {
-        for (label, block) in &self.func.blocks {
-            self.successors.entry(*label).or_default();
-            self.predecessors.entry(*label).or_default();
-
-            let successors = get_block_successors(&block.term);
-            for succ_label in &successors {
-                self.predecessors
-                    .entry(*succ_label)
-                    .or_default()
-                    .push(*label);
-            }
-            self.successors.insert(*label, successors);
+impl LiveReg {
+    /// 检查寄存器是否是虚拟的（即槽号超出了物理寄存器的范围）。
+    pub fn is_virtual(&self) -> bool {
+        const NUM_PHYS_REGS: u32 = 64; // 32 int + 32 float
+        match self {
+            LiveReg::Int(s) => s.0 >= NUM_PHYS_REGS,
+            LiveReg::Float(f) => f.0 >= NUM_PHYS_REGS,
         }
     }
+}
+impl From<Slot> for LiveReg {
+    fn from(s: Slot) -> Self {
+        LiveReg::Int(s)
+    }
+}
 
-    /// 步骤 2: 计算所有基本块的 use 和 def 集合。
-    fn compute_use_def(&mut self) {
-        for (label, block) in &self.func.blocks {
-            let mut def = LiveSet::new();
-            let mut r#use = LiveSet::new();
+impl From<FSlot> for LiveReg {
+    fn from(f: FSlot) -> Self {
+        LiveReg::Float(f)
+    }
+}
 
-            // 遍历指令来计算 use 和 def
+/// 存储活跃性分析的结果。
+#[derive(Debug, Clone, Default)]
+pub struct LivenessAnalysis {
+    /// 映射：基本块 -> 在块入口处活跃的寄存器集合。
+    pub live_in: HashMap<VirtRvBlockLabel, HashSet<LiveReg>>,
+    /// 映射：基本块 -> 在块出口处活跃的寄存器集合。
+    pub live_out: HashMap<VirtRvBlockLabel, HashSet<LiveReg>>,
+}
+
+impl LivenessAnalysis {
+    /// 对一个函数运行活跃性分析。
+    pub fn compute(func: &VirtRvFunc) -> Self {
+        let target = TargetInfo::new();
+
+        // 1. 计算每个块的 use 和 def 集合
+        let mut use_sets = HashMap::new();
+        let mut def_sets = HashMap::new();
+        for (label, block) in &func.blocks {
+            let mut block_uses = HashSet::new();
+            let mut block_defs = HashSet::new();
+
+            // 遍历块内的所有指令
             for inst in &block.insts {
-                let (inst_use, inst_def) = get_inst_use_def(inst, self.target);
-                // use[B] = use[B] U (inst_use - def[B])
-                r#use.extend(inst_use.difference(&def));
-                // def[B] = def[B] U inst_def
-                def.extend(inst_def);
+                let (inst_uses, inst_defs) = get_inst_use_def(inst, &target);
+                for u in inst_uses {
+                    // 一个 use 只有在它没有被当前块中更早的指令定义时，
+                    // 才被认为是块的 use。
+                    if !block_defs.contains(&u) {
+                        block_uses.insert(u);
+                    }
+                }
+                block_defs.extend(inst_defs);
             }
 
-            // 处理终结符
-            let (term_use, term_def) = get_term_use_def(&block.term, self.target);
-            r#use.extend(term_use.difference(&def));
-            def.extend(term_def);
+            // 处理终结符指令
+            let (term_uses, term_defs) = get_term_use_def(&block.term);
+            for u in term_uses {
+                if !block_defs.contains(&u) {
+                    block_uses.insert(u);
+                }
+            }
+            block_defs.extend(term_defs);
 
-            self.def_sets.insert(*label, def);
-            self.use_sets.insert(*label, r#use);
+            use_sets.insert(*label, block_uses);
+            def_sets.insert(*label, block_defs);
         }
-    }
 
-    /// 步骤 3: 求解数据流方程。
-    fn solve_dataflow(&mut self) {
-        // 关键修复：获取控制流图的逆后序（RPO）
-        // 这是进行反向数据流分析时最高效的迭代顺序。
-        let rpo = super::live_interval::get_rpo(self.func);
+        // 2. 初始化 live_in 和 live_out 集合
+        let mut analysis = LivenessAnalysis::default();
+        for label in func.blocks.keys() {
+            analysis.live_in.insert(*label, HashSet::new());
+            analysis.live_out.insert(*label, HashSet::new());
+        }
 
+        // 3. 迭代数据流方程直到收敛
+        let rpo = compute_rpo(func);
         let mut changed = true;
         while changed {
             changed = false;
-
-            // 关键修复：按逆后序遍历块。
-            // 这确保了活跃性信息能以最快的速度在CFG中反向传播，
-            // 特别是能正确处理循环，确保循环变量的活跃性被正确计算。
-            for &label in rpo.iter().rev() {
-                // --- 计算 live_out ---
-                // live_out[B] = UNION(live_in[S]) for all successors S of B
-                let mut new_live_out = LiveSet::new();
-                if let Some(succs) = self.successors.get(&label) {
-                    for succ_label in succs {
-                        if let Some(succ_live_in) = self.result.live_in.get(succ_label) {
-                            new_live_out.extend(succ_live_in);
-                        }
-                    }
+            // 按逆后序遍历以加快收敛
+            for label in rpo.iter().rev() {
+                // live_out[b] = U_{s in succ(b)} live_in[s]
+                let block = &func.blocks[label];
+                let mut new_live_out = HashSet::new();
+                for succ_label in get_successors(&block.term) {
+                    let succ_live_in = &analysis.live_in[&succ_label];
+                    new_live_out.extend(succ_live_in);
                 }
 
-                // --- 计算 live_in ---
-                // live_in[B] = use[B] UNION (live_out[B] - def[B])
-                let use_b = self.use_sets.get(&label).unwrap();
-                let def_b = self.def_sets.get(&label).unwrap();
+                // live_in[b] = use[b] U (live_out[b] - def[b])
+                let use_set = &use_sets[label];
+                let def_set = &def_sets[label];
                 let mut live_out_minus_def = new_live_out.clone();
-                live_out_minus_def.retain(|v| !def_b.contains(v));
+                live_out_minus_def.retain(|r| !def_set.contains(r));
 
-                let mut new_live_in = use_b.clone();
+                let mut new_live_in = use_set.clone();
                 new_live_in.extend(live_out_minus_def);
 
-                // --- 检查是否有变化 ---
-                let old_live_in = self.result.live_in.entry(label).or_default();
-                if *old_live_in != new_live_in {
-                    *old_live_in = new_live_in;
+                // 检查 live_out 是否发生变化
+                if analysis.live_out[label] != new_live_out {
+                    analysis.live_out.insert(*label, new_live_out);
                     changed = true;
                 }
 
-                // 更新 live_out
-                self.result.live_out.insert(label, new_live_out);
+                // 检查 live_in 是否发生变化 (优化)
+                if analysis.live_in[label] != new_live_in {
+                    analysis.live_in.insert(*label, new_live_in);
+                    changed = true;
+                }
             }
         }
+        analysis
     }
 }
 
-// --- 辅助函数 ---
-
-/// 从块的终结符获取其所有后继块。
-fn get_block_successors(term: &VirtRvTerm) -> Vec<vr::VirtRvBlockLabel> {
-    match term {
-        VirtRvTerm::J(target) => vec![*target],
-        VirtRvTerm::Branch {
-            then_target,
-            else_target,
-            ..
-        } => vec![*then_target, *else_target],
-        VirtRvTerm::Ret { .. } | VirtRvTerm::Unreachable => vec![],
-        // 尾调用没有显式的后继块，它直接转移控制权
-        VirtRvTerm::TailCall { .. } | VirtRvTerm::TailCallIndirect { .. } => vec![],
-    }
-}
-
-/// 获取单条指令的 use 和 def 集合。
-pub fn get_inst_use_def(inst: &VirtRvInst, target: &TargetInfo) -> (LiveSet, LiveSet) {
-    let mut r#use = LiveSet::new();
-    let mut def = LiveSet::new();
-
-    // 辅助宏
-    // 修复 1: 在宏末尾添加分号，使其成为返回 () 的语句块，解决 mismatched types 错误。
-    macro_rules! u_int { ($($s:expr),*) => { $(r#use.insert(LiveReg::Int($s));)* ; }; }
-    macro_rules! u_float { ($($s:expr),*) => { $(r#use.insert(LiveReg::Float($s));)* ; }; }
-    macro_rules! d_int {
-        ($s:expr) => {
-            def.insert(LiveReg::Int($s));
-        };
-    }
-    macro_rules! d_float {
-        ($s:expr) => {
-            def.insert(LiveReg::Float($s));
-        };
-    }
+/// 从一条虚拟指令中提取其使用和定义的寄存器。
+///
+/// # Returns
+///
+/// 一个元组 `(uses, defs)`。
+pub fn get_inst_use_def(inst: &VirtRvInst, target: &TargetInfo) -> (Vec<LiveReg>, Vec<LiveReg>) {
+    let mut uses = Vec::new();
+    let mut defs = Vec::new();
 
     match inst {
-        // R-Type
+        // R-Type: dest, src1, src2
         VirtRvInst::Add(d, s1, s2)
         | VirtRvInst::Sub(d, s1, s2)
         | VirtRvInst::Mul(d, s1, s2)
@@ -260,10 +182,11 @@ pub fn get_inst_use_def(inst: &VirtRvInst, target: &TargetInfo) -> (LiveSet, Liv
         | VirtRvInst::Sraw(d, s1, s2)
         | VirtRvInst::Slt(d, s1, s2)
         | VirtRvInst::Sltu(d, s1, s2) => {
-            d_int!(*d);
-            u_int!(*s1, *s2);
+            defs.push((*d).into());
+            uses.push((*s1).into());
+            uses.push((*s2).into());
         }
-        // I-Type
+        // I-Type: dest, src, imm
         VirtRvInst::Addi(d, s, _)
         | VirtRvInst::Addiw(d, s, _)
         | VirtRvInst::Xori(d, s, _)
@@ -275,153 +198,195 @@ pub fn get_inst_use_def(inst: &VirtRvInst, target: &TargetInfo) -> (LiveSet, Liv
         | VirtRvInst::Slliw(d, s, _)
         | VirtRvInst::Srliw(d, s, _)
         | VirtRvInst::Sraiw(d, s, _) => {
-            d_int!(*d);
-            u_int!(*s);
+            defs.push((*d).into());
+            uses.push((*s).into());
         }
-        // U-Type
+        // Unary: dest, src
         VirtRvInst::Seqz(d, s)
         | VirtRvInst::Snez(d, s)
         | VirtRvInst::SextW(d, s)
         | VirtRvInst::Neg(d, s)
         | VirtRvInst::Mv(d, s) => {
-            d_int!(*d);
-            u_int!(*s);
+            defs.push((*d).into());
+            uses.push((*s).into());
         }
-        // Memory
+        // Load: dest, base, offset
         VirtRvInst::Lw(d, base, _) | VirtRvInst::Ld(d, base, _) => {
-            d_int!(*d);
-            u_int!(*base);
+            defs.push((*d).into());
+            uses.push((*base).into());
         }
+        // Store: src, base, offset
         VirtRvInst::Sw(src, base, _) | VirtRvInst::Sd(src, base, _) => {
-            u_int!(*src, *base);
+            uses.push((*src).into());
+            uses.push((*base).into());
         }
+        // Float Load/Store
         VirtRvInst::Fld(d, base, _) => {
-            d_float!(*d);
-            u_int!(*base);
+            defs.push((*d).into());
+            uses.push((*base).into());
         }
-        VirtRvInst::Fsd(src, base, _) => {
-            u_float!(*src);
-            u_int!(*base);
+        VirtRvInst::Fsd(s, base, _) => {
+            uses.push((*s).into());
+            uses.push((*base).into());
         }
-        // Float
+        // Float R-Type
         VirtRvInst::FaddD(d, s1, s2)
         | VirtRvInst::FsubD(d, s1, s2)
         | VirtRvInst::FmulD(d, s1, s2)
         | VirtRvInst::FdivD(d, s1, s2) => {
-            d_float!(*d);
-            u_float!(*s1, *s2);
+            defs.push((*d).into());
+            uses.push((*s1).into());
+            uses.push((*s2).into());
         }
+        // Float Compare
         VirtRvInst::FeqD(d, s1, s2) | VirtRvInst::FltD(d, s1, s2) | VirtRvInst::FleD(d, s1, s2) => {
-            d_int!(*d);
-            u_float!(*s1, *s2);
+            defs.push((*d).into());
+            uses.push((*s1).into());
+            uses.push((*s2).into());
         }
-        VirtRvInst::FcvtDS(d, s) => {
-            d_float!(*d);
-            u_float!(*s);
+        // Float Unary/Convert
+        VirtRvInst::FcvtDS(d, s) | VirtRvInst::FnegD(d, s) | VirtRvInst::FmvD(d, s) => {
+            defs.push((*d).into());
+            uses.push((*s).into());
         }
         VirtRvInst::FcvtDW(d, s) => {
-            d_float!(*d);
-            u_int!(*s);
+            defs.push((*d).into());
+            uses.push((*s).into());
         }
         VirtRvInst::FcvtWD(d, s) => {
-            d_int!(*d);
-            u_float!(*s);
-        }
-        VirtRvInst::FnegD(d, s) | VirtRvInst::FmvD(d, s) => {
-            d_float!(*d);
-            u_float!(*s);
+            defs.push((*d).into());
+            uses.push((*s).into());
         }
         VirtRvInst::FmvXW(d, s) => {
-            d_float!(*d);
-            u_int!(*s);
+            defs.push((*d).into());
+            uses.push((*s).into());
         }
         VirtRvInst::FmvWX(d, s) => {
-            d_int!(*d);
-            u_float!(*s);
+            defs.push((*d).into());
+            uses.push((*s).into());
         }
         // Load Immediate/Address
         VirtRvInst::Li(d, _) | VirtRvInst::La(d, _) | VirtRvInst::Lga(d, _) => {
-            d_int!(*d);
+            defs.push((*d).into());
         }
         // Call
         VirtRvInst::Call {
             dest, args, fargs, ..
         } => {
-            // Use: all arguments
-            args.iter().for_each(|s| {
-                u_int!(*s);
-            });
-            fargs.iter().for_each(|s| {
-                u_float!(*s);
-            });
-            // Def: destination register and all caller-saved registers
-            // 修复 2: 将 match 的每个臂都包装在 {} 中，以确保它们的类型都是 ()，
-            // 解决 `match` arms have incompatible types 错误。
+            // 修复 2: 使用 LiveReg::from() 帮助类型推断
+            uses.extend(args.iter().map(|s| LiveReg::from(*s)));
+            uses.extend(fargs.iter().map(|f| LiveReg::from(*f)));
             match dest {
-                vr::CallDest::Int(s) => {
-                    d_int!(*s);
-                }
-                vr::CallDest::Float(s) => {
-                    d_float!(*s);
-                }
-                vr::CallDest::None => {}
-            };
-            // All caller-saved registers are considered "defined" (clobbered) by the call.
-            def.extend(
-                target
-                    .caller_saved_general
-                    .iter()
-                    // 关键修复：删除之前添加的 .filter()，确保 a0 被正确视为由 call 定义（覆盖）
-                    .map(|&r| LiveReg::Int(vr::Slot(r as u32))),
-            );
-            def.extend(
-                target
-                    .caller_saved_float
-                    .iter()
-                    // 关键修复：同样删除浮点寄存器的 filter
-                    .map(|&r| {
-                        // 附带修复一个潜在的bug：正确计算FSlot索引
-                        let fslot_idx = r as u32 - (PhysicalReg::Ft0 as u32);
-                        LiveReg::Float(vr::FSlot(fslot_idx))
-                    }),
-            );
+                CallDest::Int(d) => defs.push((*d).into()),
+                CallDest::Float(f) => defs.push((*f).into()),
+                CallDest::None => {}
+            }
+            // 关键修复：移除错误的调用者保存寄存器定义。
+            // 正确的处理方式是在干扰图中为跨调用点的活跃区间
+            // 添加与调用者保存寄存器的干扰。
         }
-        VirtRvInst::CallIndirect { .. } => {
-            unimplemented!("Liveness for CallIndirect is not yet implemented.");
+        VirtRvInst::CallIndirect {
+            dest,
+            func_ptr,
+            args,
+            fargs,
+        } => {
+            uses.push((*func_ptr).into());
+            // 修复 2: 使用 LiveReg::from() 帮助类型推断
+            uses.extend(args.iter().map(|s| LiveReg::from(*s)));
+            uses.extend(fargs.iter().map(|f| LiveReg::from(*f)));
+            match dest {
+                CallDest::Int(d) => defs.push((*d).into()),
+                CallDest::Float(f) => defs.push((*f).into()),
+                CallDest::None => {}
+            }
+            // 关键修复：同上
         }
+        // StackAlloc
         VirtRvInst::StackAlloc { dest, .. } => {
-            d_int!(*dest);
+            defs.push((*dest).into());
         }
     }
-
-    (r#use, def)
+    (uses, defs)
 }
 
-/// 获取终结符指令的 use 和 def 集合。
-pub fn get_term_use_def(term: &VirtRvTerm, target: &TargetInfo) -> (LiveSet, LiveSet) {
-    let mut r#use = LiveSet::new();
-    let def = LiveSet::new(); // Terminators usually don't define registers
+/// 从一条终结符指令中提取其使用和定义的寄存器。
+pub fn get_term_use_def(term: &VirtRvTerm) -> (Vec<LiveReg>, Vec<LiveReg>) {
+    let mut uses = Vec::new();
+    let defs = Vec::new(); // Terminators typically don't define registers
 
     match term {
         VirtRvTerm::J(_) | VirtRvTerm::Unreachable => {}
         VirtRvTerm::Branch { cond, .. } => {
-            r#use.insert(LiveReg::Int(*cond));
+            uses.push((*cond).into());
         }
         VirtRvTerm::Ret { int_val, float_val } => {
-            // A `ret` implicitly uses the return value registers and the return address register.
             if let Some(s) = int_val {
-                r#use.insert(LiveReg::Int(*s));
+                uses.push((*s).into());
             }
-            if let Some(s) = float_val {
-                r#use.insert(LiveReg::Float(*s));
+            if let Some(f) = float_val {
+                uses.push((*f).into());
             }
-            // According to ABI, `ra` is used by `ret`.
-            r#use.insert(LiveReg::Int(vr::Slot(PhysicalReg::Ra as u32)));
         }
-        VirtRvTerm::TailCall { .. } | VirtRvTerm::TailCallIndirect { .. } => {
-            unimplemented!("Liveness for TailCall is not yet implemented.");
+        VirtRvTerm::TailCall { args, fargs, .. } => {
+            // 修复 2: 使用 LiveReg::from() 帮助类型推断
+            uses.extend(args.iter().map(|s| LiveReg::from(*s)));
+            uses.extend(fargs.iter().map(|f| LiveReg::from(*f)));
+        }
+        VirtRvTerm::TailCallIndirect {
+            func_ptr,
+            args,
+            fargs,
+        } => {
+            uses.push((*func_ptr).into());
+            // 修复 2: 使用 LiveReg::from() 帮助类型推断
+            uses.extend(args.iter().map(|s| LiveReg::from(*s)));
+            uses.extend(fargs.iter().map(|f| LiveReg::from(*f)));
         }
     }
+    (uses, defs)
+}
 
-    (r#use, def)
+// --- CFG Helpers ---
+
+/// 从终结符指令获取后继块。
+fn get_successors(term: &VirtRvTerm) -> Vec<VirtRvBlockLabel> {
+    match term {
+        VirtRvTerm::J(target) => vec![*target],
+        VirtRvTerm::Branch {
+            then_target,
+            else_target,
+            ..
+        } => vec![*then_target, *else_target],
+        VirtRvTerm::Ret { .. } | VirtRvTerm::Unreachable => vec![],
+        VirtRvTerm::TailCall { .. } | VirtRvTerm::TailCallIndirect { .. } => vec![],
+    }
+}
+
+/// 计算函数的逆后序遍历 (RPO)。
+fn compute_rpo(func: &VirtRvFunc) -> Vec<VirtRvBlockLabel> {
+    let mut visited = HashSet::new();
+    let mut post_order = Vec::new();
+
+    fn post_order_traverse(
+        label: VirtRvBlockLabel,
+        func: &VirtRvFunc,
+        visited: &mut HashSet<VirtRvBlockLabel>,
+        post_order: &mut Vec<VirtRvBlockLabel>,
+    ) {
+        visited.insert(label);
+        let block = &func.blocks[&label];
+        for succ in get_successors(&block.term) {
+            if !visited.contains(&succ) {
+                post_order_traverse(succ, func, visited, post_order);
+            }
+        }
+        post_order.push(label);
+    }
+
+    if !func.blocks.is_empty() {
+        post_order_traverse(func.entry_block, func, &mut visited, &mut post_order);
+    }
+
+    post_order.into_iter().rev().collect()
 }

@@ -9,7 +9,7 @@ use crate::{
         ssa_optimizer_pass::SSAOptimizerPass,
     },
     prelude::*,
-    register_alloc::RegisterAllocPass,
+    register_alloc::GraphColorAllocPass,
     virtual_rv::SSAToVirtRvPass,
     // 修正：从 virtual_rv_pass 导入
     virtual_rv_pass::{PeepholePass, PostAllocCleanupPass, StackLayoutPass},
@@ -115,7 +115,7 @@ pub enum MainPass {
     SSAToVirtRv(SSAToVirtRvPass),
     StackLayout(StackLayoutPass), // 在寄存器分配前运行
     Peephole(PeepholePass),
-    RegisterAlloc(RegisterAllocPass),
+    RegisterAlloc(GraphColorAllocPass),
     PostAllocCleanup(PostAllocCleanupPass),
     AsmEmitter(AsmEmitterPass),
     Metadata(MetadataPass),
@@ -138,7 +138,7 @@ impl CompilerPipeline {
             MainPass::SSAToVirtRv(SSAToVirtRvPass::new()),
             MainPass::StackLayout(StackLayoutPass::new()), // 添加新 Pass 到管线
             MainPass::Peephole(PeepholePass::new()),
-            MainPass::RegisterAlloc(RegisterAllocPass::new()),
+            MainPass::RegisterAlloc(GraphColorAllocPass::new()),
             MainPass::PostAllocCleanup(PostAllocCleanupPass::new()),
             MainPass::AsmEmitter(AsmEmitterPass::new()),
             MainPass::Metadata(MetadataPass::new()),

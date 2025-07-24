@@ -292,6 +292,7 @@ impl fmt::Display for CallDest {
 }
 
 impl fmt::Display for VirtRvFunc {
+    
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // 格式化函数签名
         let args: Vec<String> = self.args.iter().map(|s| s.to_string()).collect();
@@ -491,5 +492,21 @@ impl fmt::Display for VirtRvTerm {
             }
             Unreachable => write!(f, "unreachable"),
         }
+    }
+}
+// 在这里添加新的 impl 块
+impl VirtRvFunc {
+    /// 分配一个新的整数虚拟寄存器 (slot)，返回其 ID。
+    pub fn new_slot(&mut self) -> u32 {
+        let slot_id = self.slot_count;
+        self.slot_count += 1;
+        slot_id
+    }
+
+    /// 分配一个新的浮点虚拟寄存器 (fslot)，返回其 ID。
+    pub fn new_fslot(&mut self) -> u32 {
+        let fslot_id = self.fslot_count;
+        self.fslot_count += 1;
+        fslot_id
     }
 }

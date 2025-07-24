@@ -434,86 +434,13 @@ impl<'a> Lowerer<'a> {
             VRI::Lga(d, label) => self.asm_prog.add_inst(AI::La(p(*d)?, label.0.clone())),
 
             // --- 调用 ---
-            VRI::Call {
-                func, args, fargs, ..
-            } => {
-                // 查找被调用函数的 SSA 定义以获取其类型签名
-                let ssa_func = self
-                    .ssa_ctx
-                    .unwrap()
-                    .functions
-                    .values()
-                    .find(|f| f.name == func.0)
-                    .ok_or_else(|| {
-                        CompilerError::lower_error(format!("在降低时未找到函数 '{}'", func.0))
-                    })?;
-                let func_ty = self.ssa_ctx.unwrap().types[ssa_func.ty]
-                    .as_function()
-                    .unwrap();
-
-                // 1. 传递整数/指针参数 (逻辑不变)
-                for (i, arg_slot) in args.iter().enumerate() {
-                    if let Some(&arg_preg) = target.arg_regs.get(i) {
-                        let src_preg = p(*arg_slot)?;
-                        if src_preg != arg_preg {
-                            self.asm_prog.add_inst(AI::Mv(arg_preg, src_preg));
-                        }
-                    }
-                }
-
-                // 2. 传递浮点参数 (这是关键的)
-                for (i, farg_fslot) in fargs.iter().enumerate() {
-                    if let Some(&farg_preg) = target.float_arg_regs.get(i) {
-                        let src_preg = fp(*farg_fslot)?;
-
-                        // 检查此参数在函数签名中是否为 f32
-                        if let Some(&param_ty_ref) = func_ty.0.get(i + args.len()) {
-                            if param_ty_ref == self.ssa_ctx.unwrap().f32_ty {
-                                // 如果目标函数期望一个 float (f32)，
-                                // 我们必须将内部的 double (f64) 转换为 single (f32)。
-                                self.asm_prog.add_inst(AI::FcvtSD(farg_preg, src_preg));
-                                continue; // 继续下一个参数
-                            }
-                        }
-
-                        // 默认情况下（或如果类型不是 f32），我们传递一个 double。
-                        // 仅当源和目标寄存器不同时才需要移动。
-                        if src_preg != farg_preg {
-                            self.asm_prog.add_inst(AI::FmvD(farg_preg, src_preg));
-                        }
-                    }
-                }
-
-                // 3. 最后生成调用指令
+            VRI::Call { func, .. } => {
+                // 移除所有参数移动的 for 循环
+                // 现在分配器已经保证了参数在正确的位置
                 self.asm_prog.add_inst(AI::Call(func.0.clone()));
             }
-            VRI::CallIndirect {
-                func_ptr,
-                args,
-                fargs,
-                ..
-            } => {
-                // let target = TargetInfo::new(); // 已移到函数顶部
-
-                // (与 Call 相同的参数传递逻辑)
-                for (i, arg_slot) in args.iter().enumerate() {
-                    if let Some(&arg_preg) = target.arg_regs.get(i) {
-                        let src_preg = p(*arg_slot)?;
-                        if src_preg != arg_preg {
-                            self.asm_prog.add_inst(AI::Mv(arg_preg, src_preg));
-                        }
-                    }
-                }
-                for (i, farg_fslot) in fargs.iter().enumerate() {
-                    if let Some(&farg_preg) = target.float_arg_regs.get(i) {
-                        let src_preg = fp(*farg_fslot)?;
-                        if src_preg != farg_preg {
-                            self.asm_prog.add_inst(AI::FmvD(farg_preg, src_preg));
-                        }
-                    }
-                }
-
-                // 生成间接调用指令
+            VRI::CallIndirect { func_ptr, .. } => {
+                // 移除所有参数移动的 for 循环
                 self.asm_prog
                     .add_inst(AI::Jalr(PhysicalReg::Ra, p(*func_ptr)?, 0));
             }
@@ -537,7 +464,6 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// 降低终结符指令。
     fn lower_term(&mut self, term: &vr::VirtRvTerm) -> CEResult<()> {
         use AsmInst as AI;
         use vr::VirtRvTerm as VRT;
@@ -557,27 +483,9 @@ impl<'a> Lowerer<'a> {
                 ));
                 self.asm_prog.add_inst(AI::J(else_target.to_string()));
             }
-            VRT::Ret { int_val, float_val } => {
-                // --- 这是关键的 ---
-                // 在发出 ret 指令前，先将返回值移动到 ABI 指定的返回寄存器。
-
-                if let Some(val_slot) = int_val {
-                    let src_preg = Self::slot_to_preg(*val_slot)?;
-                    let ret_preg = PhysicalReg::A0; // ABI 规定
-                    if src_preg != ret_preg {
-                        self.asm_prog.add_inst(AI::Mv(ret_preg, src_preg));
-                    }
-                }
-
-                if let Some(val_fslot) = float_val {
-                    let src_preg = Self::fslot_to_preg(*val_fslot)?;
-                    let ret_preg = PhysicalReg::Fa0; // ABI 规定
-                    if src_preg != ret_preg {
-                        self.asm_prog.add_inst(AI::FmvD(ret_preg, src_preg));
-                    }
-                }
-
-                // 最后，发出 ret 伪指令。
+            VRT::Ret { .. } => {
+                // 移除返回值移动的 if let Some ... 逻辑
+                // 分配器已经保证了返回值在 a0/fa0
                 self.asm_prog.add_inst(AI::Ret);
             }
             VRT::Unreachable => { /* 不生成任何代码 */ }

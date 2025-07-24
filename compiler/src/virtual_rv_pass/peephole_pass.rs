@@ -2,11 +2,14 @@ use crate::{
     compiler_log,
     prelude::*,
     register_alloc::{
-        liveness::{self, LiveReg, LiveSet, get_inst_use_def, get_term_use_def},
+        // 修正 1: 导入 LivenessAnalysis 结构体
+        liveness::{self, LiveReg, LivenessAnalysis, get_inst_use_def, get_term_use_def},
         target_info::TargetInfo,
     },
-    virtual_rv::ir::{VirtRvBlock, VirtRvFunc, VirtRvInst},
+    virtual_rv::ir::{VirtRvBlock, VirtRvFunc, VirtRvInst, VirtRvTerm},
 };
+// 修正 2: 导入 HashSet
+use std::collections::HashSet;
 
 /// 对 Virtual RV IR 进行窥孔优化的 Pass。
 ///
@@ -74,12 +77,11 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
             let mut changed_in_iteration = false;
 
             //  1: 对整个函数进行一次完整的活跃性分析。
-            let liveness_info = liveness::analyze(self.func, self.target);
+            // 修正 3: 调用 LivenessAnalysis::compute
+            let liveness_info = LivenessAnalysis::compute(self.func);
 
             // 需要收集块标签以避免在迭代时持有对 func 的可变借用。
             let block_labels: Vec<_> = self.func.blocks.keys().copied().collect();
-
-            let target = self.target;
 
             for label in block_labels {
                 let block = self.func.blocks.get_mut(&label).unwrap();
@@ -92,7 +94,7 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
                     .unwrap_or_default();
 
                 //  3: 将正确的 live-out 集合传递给优化函数。
-                if Self::eliminate_redundant_moves(block, target, live_out) {
+                if Self::eliminate_redundant_moves(block, self.target, live_out) {
                     changed_in_iteration = true;
                 }
             }
@@ -114,7 +116,8 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
     fn eliminate_redundant_moves(
         block: &mut VirtRvBlock,
         target: &TargetInfo,
-        live_out: LiveSet,
+        // 修正 4: 使用 HashSet<LiveReg> 代替 LiveSet
+        live_out: HashSet<LiveReg>,
     ) -> bool {
         let original_inst_count = block.insts.len();
 
@@ -122,7 +125,7 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
         let mut live = live_out;
 
         // 2. 首先处理终结符，计算出在块中最后一条指令执行前的活跃集。
-        let (term_uses, term_defs) = get_term_use_def(&block.term, target);
+        let (term_uses, term_defs) = get_term_use_def(&block.term);
         live.retain(|r| !term_defs.contains(r));
         live.extend(term_uses);
 
@@ -134,26 +137,22 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
             let mut is_dead = false;
 
             // 检查指令是否是可消除的移动指令或死代码
-            // (此处的逻辑比函数名"eliminate_redundant_moves"所暗示的更通用，
-            // 它会消除任何定义了单个寄存器且该寄存器为死的指令)
-            if let Some(def_reg) = defs.iter().next() {
-                if defs.len() == 1 {
-                    // 检查身份移动
-                    if let VirtRvInst::Mv(d, s) = inst {
-                        if d == s {
-                            is_dead = true;
-                        }
-                    } else if let VirtRvInst::FmvD(d, s) = inst {
-                        if d == s {
-                            is_dead = true;
-                        }
-                    }
-
-                    // 检查死代码：定义的寄存器是否在指令执行后活跃。
-                    // 此时的 `live` 集合正是该指令的 live-out 集合。
-                    if !live.contains(def_reg) {
+            if defs.len() == 1 {
+                let def_reg = defs[0];
+                // 检查身份移动
+                if let VirtRvInst::Mv(d, s) = inst {
+                    if d == s {
                         is_dead = true;
                     }
+                } else if let VirtRvInst::FmvD(d, s) = inst {
+                    if d == s {
+                        is_dead = true;
+                    }
+                }
+
+                // 检查死代码：定义的寄存器是否在指令执行后活跃。
+                if !is_dead && !live.contains(&def_reg) {
+                    is_dead = true;
                 }
             }
 
@@ -165,8 +164,6 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
                 live.retain(|r| !defs.contains(r));
                 live.extend(uses);
             }
-            // 如果指令是死的，我们直接丢弃它，并且不更新 live 集合，
-            // 因为它的 `use` 对之前的代码不再重要。
         }
 
         // 6. 反转新指令列表（因为我们是向后构建的）并替换旧的。
