@@ -497,33 +497,9 @@ impl AstToSsa {
                         self.use_var(var, ty)
                     }
                 }
-                ast::ExprKind::Binary { op, lhs, rhs } => {
-                    let lhs_val = self.handle_expr(ctx, *lhs).0;
-                    let rhs_val = self.handle_expr(ctx, *rhs).0;
-
-                    let ssa_op = match op {
-                        ast::BinOp::Add => Op::IAdd,
-                        ast::BinOp::Sub => Op::ISub,
-                        ast::BinOp::Mul => Op::IMul,
-                        ast::BinOp::Div => Op::IDiv,
-                        ast::BinOp::Mod => Op::IMod,
-                        ast::BinOp::Lt => Op::Lt,
-                        ast::BinOp::Le => Op::Le,
-                        ast::BinOp::Gt => Op::Gt,
-                        ast::BinOp::Ge => Op::Ge,
-                        ast::BinOp::Eq => Op::Eq,
-                        ast::BinOp::Ne => Op::Ne,
-                        ast::BinOp::And => Op::And,
-                        ast::BinOp::Or => Op::Or,
-                    };
-
-                    let inst = self.add_inst(Instruction::Binary {
-                        op: ssa_op,
-                        lhs: lhs_val,
-                        rhs: rhs_val,
-                    });
-                    let results = self.builder.inst_results(inst, 1);
-                    (results[0], None)
+                ast::ExprKind::Binary { .. } => {
+                    // 使用迭代方法处理二元表达式，避免栈溢出
+                    self.handle_binary_expr_iterative(ctx, expr_ref)
                 }
                 ast::ExprKind::Unary { op, expr } => {
                     let val = self.handle_expr(ctx, *expr).0;
@@ -751,6 +727,9 @@ impl AstToSsa {
                 param_idx += 1;
             }
         }
+
+        // 不需要在函数开始时初始化全局变量的令牌
+        // 全局变量的令牌在使用时直接获取，在函数调用后会重新获取
 
         // 访问函数体
         if let Some(body) = func_decl.body {
@@ -1077,8 +1056,15 @@ impl AstToSsa {
                         // 需要找到数组变量并更新其令牌
                         if let Some(expr) = ctx.exprs.get(base_expr) {
                             if let ast::ExprKind::Ident(arr_name) = &expr.kind {
-                                let arr_var = self.get_or_create_var(arr_name);
-                                self.def_var(arr_var, (arr_ptr, Some(new_token)));
+                                // 检查是否是全局数组
+                                if let Some(&global_ref) = self.global_map.get(arr_name) {
+                                    // 对于全局数组，我们不追踪令牌变化
+                                    // 因为函数调用可能会修改它，而我们无法知道
+                                } else {
+                                    // 局部数组
+                                    let arr_var = self.get_or_create_var(arr_name);
+                                    self.def_var(arr_var, (arr_ptr, Some(new_token)));
+                                }
                             }
                         }
                     }
@@ -1128,7 +1114,13 @@ impl AstToSsa {
                 }
                 _ => {
                     // 单个值初始化整个数组 -- 不应该发生
-                    let val = self.handle_expr(ctx, init_expr).0;
+                    // 如果是全局变量，使用常量求值
+                    let val = if self.current_func.is_none() {
+                        self.eval_const_expr(ctx, init_expr)
+                            .expect("全局数组初始化必须是常量表达式")
+                    } else {
+                        self.handle_expr(ctx, init_expr).0
+                    };
                     values.push(val);
                 }
             }
@@ -1191,14 +1183,26 @@ impl AstToSsa {
                         } else {
                             // 最内层仍然是初始化列表，展开处理
                             for &sub_item in sub_items {
-                                let val = self.handle_expr(ctx, sub_item).0;
+                                // 如果是全局变量，使用常量求值
+                                let val = if self.current_func.is_none() {
+                                    self.eval_const_expr(ctx, sub_item)
+                                        .expect("全局数组初始化必须是常量表达式")
+                                } else {
+                                    self.handle_expr(ctx, sub_item).0
+                                };
                                 values.push(val);
                             }
                         }
                     }
                     _ => {
                         // 标量值
-                        let val = self.handle_expr(ctx, item).0;
+                        // 如果是全局变量，使用常量求值
+                        let val = if self.current_func.is_none() {
+                            self.eval_const_expr(ctx, item)
+                                .expect("全局数组初始化必须是常量表达式")
+                        } else {
+                            self.handle_expr(ctx, item).0
+                        };
                         values.push(val);
                     }
                 }
@@ -1295,5 +1299,103 @@ impl AstToSsa {
         } else {
             None
         }
+    }
+
+    /// 迭代处理二元表达式，避免深度递归导致栈溢出
+    fn handle_binary_expr_iterative(
+        &mut self,
+        ctx: &AstContext,
+        expr_ref: ast::ExprRef,
+    ) -> ValueToken {
+        // 用于存储待处理的操作数和操作符的栈
+        #[derive(Debug)]
+        enum StackItem {
+            Value(Value),
+            Expr(ast::ExprRef),
+            Op(Op),
+        }
+
+        let mut stack = Vec::new();
+        let mut current_expr = expr_ref;
+
+        // 第一阶段：将表达式树展平到栈中
+        loop {
+            if let Some(expr) = ctx.exprs.get(current_expr) {
+                match &expr.kind {
+                    ast::ExprKind::Binary { op, lhs, rhs } => {
+                        // 将右操作数和操作符推入栈
+                        stack.push(StackItem::Expr(*rhs));
+                        
+                        let ssa_op = match op {
+                            ast::BinOp::Add => Op::IAdd,
+                            ast::BinOp::Sub => Op::ISub,
+                            ast::BinOp::Mul => Op::IMul,
+                            ast::BinOp::Div => Op::IDiv,
+                            ast::BinOp::Mod => Op::IMod,
+                            ast::BinOp::Lt => Op::Lt,
+                            ast::BinOp::Le => Op::Le,
+                            ast::BinOp::Gt => Op::Gt,
+                            ast::BinOp::Ge => Op::Ge,
+                            ast::BinOp::Eq => Op::Eq,
+                            ast::BinOp::Ne => Op::Ne,
+                            ast::BinOp::And => Op::And,
+                            ast::BinOp::Or => Op::Or,
+                        };
+                        stack.push(StackItem::Op(ssa_op));
+
+                        // 继续处理左操作数
+                        current_expr = *lhs;
+                    }
+                    _ => {
+                        // 非二元表达式，直接求值
+                        let (val, _) = self.handle_expr(ctx, current_expr);
+                        stack.push(StackItem::Value(val));
+                        break;
+                    }
+                }
+            } else {
+                // 表达式不存在，返回默认值
+                let zero = Value::int32_val(self.builder.module.int32_t, 0);
+                return (zero, None);
+            }
+        }
+
+        // 第二阶段：从栈中构建结果
+        let mut result = None;
+        
+        while let Some(item) = stack.pop() {
+            match item {
+                StackItem::Value(val) => {
+                    result = Some(val);
+                }
+                StackItem::Op(op) => {
+                    if let Some(lhs_val) = result {
+                        if let Some(StackItem::Expr(rhs_expr)) = stack.pop() {
+                            // 计算右操作数
+                            let (rhs_val, _) = self.handle_expr(ctx, rhs_expr);
+                            
+                            // 执行二元运算
+                            let inst = self.add_inst(Instruction::Binary {
+                                op,
+                                lhs: lhs_val,
+                                rhs: rhs_val,
+                            });
+                            let results = self.builder.inst_results(inst, 1);
+                            result = Some(results[0]);
+                        }
+                    }
+                }
+                StackItem::Expr(_) => {
+                    // 不应该到达这里
+                    unreachable!("Unexpected Expr in stack");
+                }
+            }
+        }
+
+        let final_result = result.unwrap_or_else(|| {
+            Value::int32_val(self.builder.module.int32_t, 0)
+        });
+        
+        (final_result, None)
     }
 }
