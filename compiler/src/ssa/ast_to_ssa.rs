@@ -343,11 +343,7 @@ impl AstVisitor<()> for AstToSsa {
                     }
 
                     // 不要过早密封块，等到最后统一处理
-                    // self.builder.seal_block(then_block);
-                    // if let Some(else_blk) = else_block {
-                    //     self.builder.seal_block(else_blk);
-                    // }
-                    // self.builder.seal_block(merge_block);
+                    // 块的密封会在整个函数处理完成后通过 seal_all_blocks() 进行
                     self.set_current_block(merge_block);
                 }
                 ast::StmtKind::While { cond, body } => {
@@ -392,9 +388,7 @@ impl AstVisitor<()> for AstToSsa {
                     self.loop_stack.pop();
 
                     // 不要过早密封块，等到最后统一处理
-                    // self.builder.seal_block(cond_block);
-                    // self.builder.seal_block(body_block);
-                    // self.builder.seal_block(exit_block);
+                    // 块的密封会在整个函数处理完成后通过 seal_all_blocks() 进行
                     self.set_current_block(exit_block);
                 }
                 ast::StmtKind::Break => {

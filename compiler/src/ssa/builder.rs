@@ -182,6 +182,8 @@ impl SSABuilder {
             Sealed::Yes => return, // 已密封
         };
 
+        eprintln!("密封块 {}: 未定义变量 = {:?}", block, undef_vars);
+
         if undef_vars.is_empty() {
             return;
         }
@@ -199,14 +201,45 @@ impl SSABuilder {
         let mut param_idx = 0;
 
         // 处理每个未定义变量 - 按照它们被创建的顺序
+        eprintln!("  块参数: {:?}", block_params);
+        eprintln!("  前驱: {:?}", preds);
+
         for var in undef_vars {
-            // 从variables中获取已经存储的ValueToken
-            let val_token = self
-                .variables
-                .get(var)
-                .and_then(|var_blocks| var_blocks.get(block))
-                .and_then(|opt| opt.clone())
-                .expect("未定义变量应该已经在find_var中创建了块参数");
+            eprintln!("  处理变量 {:?}", var);
+            // 查找对应的块参数
+            // 如果变量被重新定义了，我们需要找到原始的块参数
+            let val_token = if param_idx < block_params.len() {
+                // 构造块参数的Value
+                let param_ty = block_params[param_idx];
+                let param_val = Value::BlockParam {
+                    ty: param_ty,
+                    block,
+                    idx: param_idx as u32,
+                };
+
+                // 检查是否有对应的token参数
+                let token = if param_idx + 1 < block_params.len()
+                    && self.module.get_ty(block_params[param_idx + 1]) == &TypeNode::MemToken
+                {
+                    let token_val = Value::BlockParam {
+                        ty: block_params[param_idx + 1],
+                        block,
+                        idx: (param_idx + 1) as u32,
+                    };
+                    Some(token_val)
+                } else {
+                    None
+                };
+
+                (param_val, token)
+            } else {
+                // 如果没有对应的块参数，从variables表中获取
+                self.variables
+                    .get(var)
+                    .and_then(|var_blocks| var_blocks.get(block))
+                    .and_then(|opt| opt.clone())
+                    .expect("未定义变量应该已经在find_var中创建了块参数")
+            };
 
             // 清空状态机栈
             debug_assert!(self.tasks.is_empty());
@@ -217,7 +250,9 @@ impl SSABuilder {
 
             // 运行状态机
             let ty = val_token.0.ty();
+            eprintln!("  开始状态机处理 val_token={:?}", val_token);
             self.run_state_machine(var, ty);
+            eprintln!("  状态机处理完成");
 
             // 跳过已处理的参数（包括内存令牌）
             param_idx += if val_token.1.is_some() { 2 } else { 1 };
@@ -352,6 +387,7 @@ impl SSABuilder {
         match &mut self.ssa_blocks[block].sealed {
             Sealed::Yes => self.begin_pred_lookup(val_token, block),
             Sealed::No { undef_vars } => {
+                eprintln!("  块 {} 未密封，添加变量 {:?} 到未定义列表", block, var);
                 undef_vars.push(var);
                 self.results.push(val_token);
             }
@@ -380,11 +416,18 @@ impl SSABuilder {
     fn finish_pred_lookup(&mut self, sentinel: ValueToken, dest_block: Block) -> ValueToken {
         let num_preds = self.block_preds(dest_block).len();
 
+        eprintln!(
+            "finish_pred_lookup: 块 {}, 前驱数 = {}, sentinel = {:?}",
+            dest_block, num_preds, sentinel
+        );
+
         // 从结果栈中取出所有前驱的值
         let pred_results: Vec<ValueToken> = self
             .results
             .drain(self.results.len() - num_preds..)
             .collect();
+
+        eprintln!("  前驱结果: {:?}", pred_results);
 
         // 解析别名并检查是否所有前驱都使用相同的值
         let resolved_vals: Vec<ValueToken> = pred_results
@@ -429,11 +472,34 @@ impl SSABuilder {
         };
 
         if let Some(pred_val) = pred_val {
-            // 可以安全地移除块参数并创建别名
-            self.remove_block_param_and_alias(sentinel, pred_val);
-            pred_val
+            // 检查块参数是否已经被使用
+            let (sent_val, sent_token) = sentinel;
+            if let Value::BlockParam { block, idx, .. } = sent_val {
+                // 检查块中是否有指令使用了这个块参数或其关联的令牌
+                let is_used = self.is_value_used_in_block(sent_val, block)
+                    || (sent_token.is_some()
+                        && self.is_value_used_in_block(sent_token.unwrap(), block));
+
+                if is_used {
+                    // 块参数已被使用，不能优化，必须保留并传递参数
+                    eprintln!("  块参数已被使用，保留并传递参数");
+                    self.add_pred_args(dest_block, &pred_results);
+                    sentinel
+                } else {
+                    // 可以安全地移除块参数并创建别名
+                    eprintln!("  可以优化：移除块参数");
+                    self.remove_block_param_and_alias(sentinel, pred_val);
+                    pred_val
+                }
+            } else {
+                // 不是块参数，可以优化
+                eprintln!("  可以优化：移除块参数");
+                self.remove_block_param_and_alias(sentinel, pred_val);
+                pred_val
+            }
         } else {
             // 必须保留块参数，为每个前驱添加参数
+            eprintln!("  需要块参数：调用add_pred_args");
             self.add_pred_args(dest_block, &pred_results);
             sentinel
         }
@@ -589,13 +655,21 @@ impl SSABuilder {
     }
 
     /// 为前驱添加跳转参数
-
     fn add_pred_args(&mut self, dest_block: Block, pred_vals: &[ValueToken]) {
         let preds = self.ssa_blocks[dest_block].preds.clone();
+
+        eprintln!(
+            "add_pred_args: 目标块 {}, 前驱数 = {}, 值 = {:?}",
+            dest_block,
+            preds.len(),
+            pred_vals
+        );
 
         for (idx, &val_token) in pred_vals.iter().enumerate() {
             let pred_inst = preds[idx];
             let (val, token) = val_token;
+
+            eprintln!("  处理前驱 {}: 指令 {}, 值 {:?}", idx, pred_inst, val_token);
 
             // 获取指令并修改其跳转参数
             match &mut self.module.pool.insts[pred_inst] {
@@ -899,5 +973,160 @@ impl SSABuilder {
             UnaryOp::FNeg => self.module.float32_ty(),
             UnaryOp::Not => self.module.bool_ty(),
         }
+    }
+
+    /// 检查某个值是否在块内被使用
+    fn is_value_used_in_block(&self, value: Value, block: Block) -> bool {
+        let block_data = &self.module.pool.blocks[block];
+
+        // 遍历块中的所有指令
+        for &inst_ref in &block_data.insts {
+            let inst = &self.module.pool.insts[inst_ref];
+
+            // 检查指令的所有操作数
+            match inst {
+                Instruction::Binary { lhs, rhs, .. } => {
+                    if *lhs == value || *rhs == value {
+                        return true;
+                    }
+                }
+                Instruction::Unary { val, .. } => {
+                    if *val == value {
+                        return true;
+                    }
+                }
+                Instruction::Cast { val, .. } => {
+                    if *val == value {
+                        return true;
+                    }
+                }
+                Instruction::ArrayAlloc { .. } => {
+                    // ArrayAlloc 不使用其他值作为操作数
+                }
+                Instruction::ArrayGet {
+                    ptr,
+                    indices,
+                    token,
+                } => {
+                    if *ptr == value || *token == value {
+                        return true;
+                    }
+                    // 检查索引中的值
+                    if let Some(indices_vec) = self.module.pool.value_vecs.get(*indices) {
+                        for idx_val in indices_vec {
+                            if *idx_val == value {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                Instruction::ArrayPut {
+                    ptr,
+                    indices,
+                    value: val,
+                    token,
+                } => {
+                    if *ptr == value || *val == value || *token == value {
+                        return true;
+                    }
+                    // 检查索引中的值
+                    if let Some(indices_vec) = self.module.pool.value_vecs.get(*indices) {
+                        for idx_val in indices_vec {
+                            if *idx_val == value {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                Instruction::ArraySlice { ptr, sdims } => {
+                    if *ptr == value {
+                        return true;
+                    }
+                    // 检查切片维度中的值
+                    if let Some(sdims_vec) = self.module.pool.value_vecs.get(*sdims) {
+                        for dim_val in sdims_vec {
+                            if *dim_val == value {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                Instruction::GlobalScalarGet { global, token } => {
+                    if *global == value || *token == value {
+                        return true;
+                    }
+                }
+                Instruction::GlobalScalarSet {
+                    global,
+                    value: val,
+                    token,
+                } => {
+                    if *global == value || *val == value || *token == value {
+                        return true;
+                    }
+                }
+                Instruction::Call { args, .. } => {
+                    // 检查函数调用参数
+                    if let Some(args_vec) = self.module.pool.value_vecs.get(*args) {
+                        for arg_val in args_vec {
+                            if *arg_val == value {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                Instruction::Jump { args, .. } => {
+                    // 检查跳转参数
+                    if let Some(args_vec) = self.module.pool.value_vecs.get(*args) {
+                        for arg_val in args_vec {
+                            if *arg_val == value {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                Instruction::Branch {
+                    cond,
+                    then_args,
+                    else_args,
+                    ..
+                } => {
+                    if *cond == value {
+                        return true;
+                    }
+                    // 检查 then 分支参数
+                    if let Some(args_vec) = self.module.pool.value_vecs.get(*then_args) {
+                        for arg_val in args_vec {
+                            if *arg_val == value {
+                                return true;
+                            }
+                        }
+                    }
+                    // 检查 else 分支参数
+                    if let Some(args_vec) = self.module.pool.value_vecs.get(*else_args) {
+                        for arg_val in args_vec {
+                            if *arg_val == value {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                Instruction::Return { returns } => {
+                    // 检查返回值
+                    if let Some(returns_vec) = self.module.pool.value_vecs.get(*returns) {
+                        for ret_val in returns_vec {
+                            if *ret_val == value {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                Instruction::Unreachable => {
+                    // Unreachable 不使用任何值
+                }
+            }
+        }
+
+        false
     }
 }
