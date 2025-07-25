@@ -10,7 +10,7 @@
 //!     - 内存令牌 MemoryToken: 内存令牌现在是一个 First-class Value (一等公民值), 具有TypeData::MemToken类型，能够在IR中传递，并与一个MemoryObject关联, 并拥有版本号 —— 代表该内存在某个程序点上的状态
 //!         注意: 内存令牌存在哪?: 虽然内存令牌是一个一等公民值, 但是并没有 Value::MemToken {...} 这样的类型，原因是内存令牌只可能由 函数参数, 全局变量, 内存分配, 内存赋值产生
 //!               这四个对应于: Value::FnParam, Value::GlobalSymbol, Value::Inst(InstructionRef, idx); 因此实际上内存令牌是通过 Analyzer 根据 get_token(Value) 推导/查询缓存产生的
-//!         对于全局变量/全局数组，其初始内存令牌都是 Value::GlobalSymbol { ty: Type::MemToken, sym: Global::new(symbol) }
+//!         对于全局变量/全局数组，其初始内存令牌都是 Value::GlobalSymbol { ty: Type::MemToken, sym: Global::new(symbol) }，而当在进行赋值后虽然地址不变，但却产生了新的token
 //!     - 显示依赖: 所有内存读写指令Get/Put 都必须显式地消费/产生内存令牌, 从而在SSA图中构建出清晰、无歧义的内存依赖链
 //! - 精细化的内存操作语义:
 //!     - ArrayAlloc: 创建一个新的 MemoryObject, 并返回两个值 —— Value::Inst(ty, InstRef, idx) (类型为ArrayPtr) 和 Value::Inst(ty, InstRef, idx) (类型为MemToken, 版本为0)
@@ -19,7 +19,7 @@
 //!     - ArraySlice: 是一个纯粹的指针计算操作，完全不涉及内存令牌, 接收一个 ArrayPtr类型的值，产生一个新的 Value::Inst(InstRef) (类型为ArrayPtr)
 //!     - Call: 是潜在的状态修改操作, 消费其ptr参数对应的所有 MemToken, 并(在保守情况下)为它们各自产生一个新的 MemToken 作为返回值
 //!         函数调用带有约定: 所有传入的指针必须紧随其后传入内存令牌，形成: ret_val, token1', token2', ..., tokenX' = Call @func(..., ptr1, token1, ptr2, token2, ...., ptrX, tokenX)
-//!         而且在细化的内存分析中, Call 可能还会返回全局变量的内存令牌
+//!         需要在转换ssa之前进行过程间分析，Call 除了返回局部数组修改产生的token, 还会返回全局标量/全局数组的token
 //! - 数组显式展平为一维内存条带: 所有数组仍然被看作一维内存条带模型，多维索引的地址计算在后端处理, 不会出现嵌套指针, ArrayPtr的类型dims携带维度信息
 //! - 封装低级内存操作: 无低级的 Load/Store/GetElemPtr, 仅使用高级的数组操作，提供 ArrayAlloc/ArrayGet/ArrayPut/ArraySlice 来处理数组元素
 //!     ArrayGet 被设计为加载索引值，只返回基本元素类型; 而数组切片则必须要使用 ArraySlice
@@ -452,7 +452,10 @@ pub struct GlobalNode {
 /// 基本块
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlockNode {
-    pub func: Func, // 所属函数
+    /// 块序号 -- 之所以不使用Block来当index是因为会出现作用域击穿的问题
+    pub index: u32,
+    /// 所属函数
+    pub func: Func,
     /// 块参数 -- 用于PhiNode语义
     pub params: Vec<Type>,
     /// 指令列表 -- 终结指令已经合并
@@ -463,7 +466,7 @@ pub struct BlockNode {
 
 /// 简化的函数定义 - RefMap已移至RefMapPool统一管理
 /// SSA构造信息已移至RefMapPool.ssa_construction_info_map管理
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FuncNode {
     /// 函数名
     pub name: String,
@@ -475,6 +478,14 @@ pub struct FuncNode {
     pub span: Option<Span>,
     /// 是否为外部函数（运行时库函数）
     pub is_external: bool,
+    /// 函数读取的全局变量集合（包括全局标量和全局数组）
+    pub reads: HashSet<Global>,
+    /// 函数写入的全局变量集合（包括全局标量和全局数组）
+    pub writes: HashSet<Global>,
+    /// 函数修改的数组参数索引集合
+    pub modified_params: HashSet<usize>,
+    /// 每个函数的下一个块索引
+    pub next_index: u32,
 }
 
 /// 函数签名
@@ -487,6 +498,7 @@ pub struct FunctionSignature {
     pub params: Vec<Type>,
     /// 返回值 -- 允许有多个返回值, 使用 Value::Inst{InstRef -> Call, ids: N } 来表示第N个返回值
     /// 返回值会出现内存令牌，代表 ret_val, token1', token2', ..., tokenX' 内存的使用
+    /// TODO: 不仅需要返回局部数组的token，还需要返回所修改的全局标量/全局数组的token
     pub returns: Vec<Type>,
 }
 

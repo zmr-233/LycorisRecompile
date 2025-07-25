@@ -3,6 +3,7 @@ pub mod builder;
 pub mod ir;
 pub mod ir_fmt;
 pub mod ir_impl;
+pub mod memory_analysis;
 pub mod runtime;
 
 use crate::prelude::*;

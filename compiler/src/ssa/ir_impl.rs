@@ -164,6 +164,10 @@ impl FuncNode {
             entry: Block::default(), // 没有入口块
             span: None,
             is_external: true,
+            reads: HashSet::new(),
+            writes: HashSet::new(),
+            modified_params: HashSet::new(),
+            next_index: 0,
         }
     }
 }

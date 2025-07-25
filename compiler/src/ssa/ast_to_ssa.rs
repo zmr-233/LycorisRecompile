@@ -7,7 +7,7 @@ use super::ir::*;
 use crate::parser::ast::{self, AstContext};
 use crate::parser::ast_impl::AstVisitor;
 use crate::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// AST 到 SSA 的转换器
 pub struct AstToSsa {
@@ -75,6 +75,63 @@ impl AstToSsa {
         // 第一遍：收集全局声明（函数、变量、常量）
         self.collect_globals(ctx, ast_root);
 
+        // 执行内存访问分析
+        let mut memory_analyzer = super::memory_analysis::MemoryAccessAnalyzer::new(ctx);
+        let (func_reads, func_writes, func_modified_params) = memory_analyzer.analyze(ast_root);
+
+        // 更新函数的读写信息和签名
+        for (func_name, read_names) in func_reads {
+            if let Some(&func_ref) = self.func_map.get(&func_name) {
+                if let Some(func_node) = self.builder.module.pool.functions.get_mut(func_ref) {
+                    // 将全局变量名称转换为 Global引用
+                    for name in read_names {
+                        if let Some(&global) = self.global_map.get(&name) {
+                            func_node.reads.insert(global);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 令牌类型
+        let token_ty = self.builder.module.token_ty();
+
+        for (func_name, write_names) in func_writes {
+            if let Some(&func_ref) = self.func_map.get(&func_name) {
+                // 将全局变量名称转换为 Global引用
+                let mut writes_set = HashSet::new();
+                for name in write_names {
+                    if let Some(&global) = self.global_map.get(&name) {
+                        writes_set.insert(global);
+                    }
+                }
+
+                // 更新函数节点
+                if let Some(func_node) = self.builder.module.pool.functions.get_mut(func_ref) {
+                    // 更新函数签名，为每个写入的全局变量添加令牌返回值
+                    for _ in &writes_set {
+                        func_node.signature.returns.push(token_ty);
+                    }
+
+                    func_node.writes = writes_set;
+                }
+            }
+        }
+
+        // 更新函数签名，为被修改的数组参数添加令牌返回值
+        for (func_name, modified_param_indices) in func_modified_params {
+            if let Some(&func_ref) = self.func_map.get(&func_name) {
+                if let Some(func_node) = self.builder.module.pool.functions.get_mut(func_ref) {
+                    // 为每个被修改的数组参数添加令牌返回值
+                    for _ in &modified_param_indices {
+                        func_node.signature.returns.push(token_ty);
+                    }
+                    // 记录哪些参数被修改了
+                    func_node.modified_params = modified_param_indices;
+                }
+            }
+        }
+
         // 第二遍：访问编译单元，构建SSA
         self.visit_comp_unit(ctx, ast_root);
 
@@ -137,6 +194,10 @@ impl AstToSsa {
                                 entry: Block::default(),
                                 span: None,
                                 is_external: func_decl.body.is_none(),
+                                reads: HashSet::new(),
+                                writes: HashSet::new(),
+                                modified_params: HashSet::new(),
+                                next_index: 0,
                             };
 
                             let func = self.builder.module.pool.functions.insert(func_node);
@@ -299,7 +360,8 @@ impl AstVisitor<()> for AstToSsa {
                     let merge_block = self.create_block();
 
                     // 条件分支
-                    let empty_args = self.builder.module.pool.value_vecs.intern(&vec![]);
+                    // 使用 insert 而不是 intern，确保每个指令有独立的参数向量
+                    let empty_args = self.builder.module.pool.value_vecs.insert(vec![]);
                     let branch = self.add_inst(Instruction::Branch {
                         cond: cond_val,
                         then_target: then_block,
@@ -316,11 +378,20 @@ impl AstVisitor<()> for AstToSsa {
                         self.builder.declare_block_pred(merge_block, branch);
                     }
 
+                    // then_block 只有一个前驱，可以立即密封
+                    self.builder.seal_block(then_block);
+
+                    // else_block（如果有）也只有一个前驱，可以立即密封
+                    if let Some(else_blk) = else_block {
+                        self.builder.seal_block(else_blk);
+                    }
+
                     // Then 分支
                     self.set_current_block(then_block);
                     self.visit_stmt(ctx, *then_stmt);
                     if !self.has_terminator() {
-                        let empty_args = self.builder.module.pool.value_vecs.intern(&vec![]);
+                        // 使用 insert 创建独立的参数向量
+                        let empty_args = self.builder.module.pool.value_vecs.insert(vec![]);
                         let jump = self.add_inst(Instruction::Jump {
                             target: merge_block,
                             args: empty_args,
@@ -333,7 +404,8 @@ impl AstVisitor<()> for AstToSsa {
                         self.set_current_block(else_blk);
                         self.visit_stmt(ctx, *else_stmt);
                         if !self.has_terminator() {
-                            let empty_args = self.builder.module.pool.value_vecs.intern(&vec![]);
+                            // 使用 insert 创建独立的参数向量
+                            let empty_args = self.builder.module.pool.value_vecs.insert(vec![]);
                             let jump = self.add_inst(Instruction::Jump {
                                 target: merge_block,
                                 args: empty_args,
@@ -342,8 +414,10 @@ impl AstVisitor<()> for AstToSsa {
                         }
                     }
 
-                    // 不要过早密封块，等到最后统一处理
-                    // 块的密封会在整个函数处理完成后通过 seal_all_blocks() 进行
+                    // 密封 merge 块，此时它的所有前驱都已知
+                    // 根据 Braun 算法，当一个块的所有前驱都已添加时，应立即密封
+                    self.builder.seal_block(merge_block);
+
                     self.set_current_block(merge_block);
                 }
                 ast::StmtKind::While { cond, body } => {
@@ -352,7 +426,8 @@ impl AstVisitor<()> for AstToSsa {
                     let exit_block = self.create_block();
 
                     // 跳转到条件块
-                    let empty_args = self.builder.module.pool.value_vecs.intern(&vec![]);
+                    // 使用 insert 创建独立的参数向量
+                    let empty_args = self.builder.module.pool.value_vecs.insert(vec![]);
                     let jump_cond = self.add_inst(Instruction::Jump {
                         target: cond_block,
                         args: empty_args,
@@ -362,7 +437,8 @@ impl AstVisitor<()> for AstToSsa {
                     // 条件块
                     self.set_current_block(cond_block);
                     let cond_val = self.handle_expr(ctx, *cond).0;
-                    let empty_args = self.builder.module.pool.value_vecs.intern(&vec![]);
+                    // 使用 insert 创建独立的参数向量
+                    let empty_args = self.builder.module.pool.value_vecs.insert(vec![]);
                     let branch = self.add_inst(Instruction::Branch {
                         cond: cond_val,
                         then_target: body_block,
@@ -373,12 +449,17 @@ impl AstVisitor<()> for AstToSsa {
                     self.builder.declare_block_pred(body_block, branch);
                     self.builder.declare_block_pred(exit_block, branch);
 
+                    // body_block 只有一个前驱，可以立即密封
+                    self.builder.seal_block(body_block);
+                    // exit_block 不能立即密封，因为可能有 break 语句
+
                     // 循环体
                     self.loop_stack.push((cond_block, exit_block));
                     self.set_current_block(body_block);
                     self.visit_stmt(ctx, *body);
                     if !self.has_terminator() {
-                        let empty_args = self.builder.module.pool.value_vecs.intern(&vec![]);
+                        // 使用 insert 创建独立的参数向量
+                        let empty_args = self.builder.module.pool.value_vecs.insert(vec![]);
                         let jump_back = self.add_inst(Instruction::Jump {
                             target: cond_block,
                             args: empty_args,
@@ -387,13 +468,18 @@ impl AstVisitor<()> for AstToSsa {
                     }
                     self.loop_stack.pop();
 
-                    // 不要过早密封块，等到最后统一处理
-                    // 块的密封会在整个函数处理完成后通过 seal_all_blocks() 进行
+                    // 现在所有到条件块的前驱都已添加，可以密封它
+                    self.builder.seal_block(cond_block);
+
+                    // exit_block 不能在这里密封，因为可能还有 break 语句
+                    // 它会在函数结束时被密封
+
                     self.set_current_block(exit_block);
                 }
                 ast::StmtKind::Break => {
                     let break_target = self.loop_stack.last().expect("在循环外使用 break").1;
-                    let empty_args = self.builder.module.pool.value_vecs.intern(&vec![]);
+                    // 使用 insert 创建独立的参数向量
+                    let empty_args = self.builder.module.pool.value_vecs.insert(vec![]);
                     let jump = self.add_inst(Instruction::Jump {
                         target: break_target,
                         args: empty_args,
@@ -402,7 +488,8 @@ impl AstVisitor<()> for AstToSsa {
                 }
                 ast::StmtKind::Continue => {
                     let continue_target = self.loop_stack.last().expect("在循环外使用 continue").0;
-                    let empty_args = self.builder.module.pool.value_vecs.intern(&vec![]);
+                    // 使用 insert 创建独立的参数向量
+                    let empty_args = self.builder.module.pool.value_vecs.insert(vec![]);
                     let jump = self.add_inst(Instruction::Jump {
                         target: continue_target,
                         args: empty_args,
@@ -410,12 +497,90 @@ impl AstVisitor<()> for AstToSsa {
                     self.builder.declare_block_pred(continue_target, jump);
                 }
                 ast::StmtKind::Return(expr_opt) => {
-                    let returns = if let Some(expr_ref) = expr_opt {
+                    let mut returns = if let Some(expr_ref) = expr_opt {
                         let ret_val = self.handle_expr(ctx, *expr_ref).0;
                         vec![ret_val]
                     } else {
                         vec![]
                     };
+
+                    // 添加被修改的数组参数的令牌
+                    if let Some(func) = self.current_func {
+                        // 获取函数定义以找到参数名称
+                        let func_name = self.builder.module.pool.functions[func].name.clone();
+
+                        // 查找 AST 中的函数定义以获取参数名称
+                        let mut param_names = Vec::new();
+                        for comp_unit_ref in ctx.comp_units.keys() {
+                            if let Some(comp_unit) = ctx.get_comp_unit(comp_unit_ref) {
+                                for &decl_ref in &comp_unit.items {
+                                    if let Some(decl) = ctx.get_decl(decl_ref) {
+                                        if let ast::DeclKind::Function(func_decl) = &decl.kind {
+                                            if func_decl.name == func_name {
+                                                for param in &func_decl.params {
+                                                    param_names.push(param.name.clone());
+                                                }
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 先收集需要的数据，避免借用冲突
+                        let modified_params_and_writes = {
+                            let func_data = &self.builder.module.pool.functions[func];
+                            let mut modified_params: Vec<_> =
+                                func_data.modified_params.iter().cloned().collect();
+                            modified_params.sort();
+
+                            let writes_list: Vec<_> = func_data
+                                .writes
+                                .iter()
+                                .map(|&global| {
+                                    let global_node = &self.builder.module.pool.globals[global];
+                                    global_node.name.clone()
+                                })
+                                .collect();
+
+                            (modified_params, writes_list)
+                        };
+
+                        let (modified_params, writes_list) = modified_params_and_writes;
+
+                        // 对于每个被修改的参数，获取其当前令牌值
+                        for param_idx in modified_params {
+                            if param_idx < param_names.len() {
+                                let param_name = &param_names[param_idx];
+                                let param_var = self.get_or_create_var(param_name);
+                                if let Some(&ty) = self.var_types.get(&param_var) {
+                                    if let TypeNode::ArrayPtr { .. } =
+                                        self.builder.module.get_ty(ty)
+                                    {
+                                        // 获取当前的令牌值
+                                        let (_, token) = self.use_var(param_var, ty);
+                                        if let Some(token_val) = token {
+                                            returns.push(token_val);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 添加被修改的全局变量的令牌
+
+                        let token_ty = self.builder.module.token_ty();
+                        for global_name in writes_list {
+                            let token_var_name = format!("{}_token", global_name);
+                            let token_var = self.get_or_create_var(&token_var_name);
+                            if self.var_types.contains_key(&token_var) {
+                                let token_val = self.use_var(token_var, token_ty).0;
+                                returns.push(token_val);
+                            }
+                        }
+                    }
+
                     let returns_ref = self.builder.module.pool.value_vecs.intern(&returns);
                     self.add_inst(Instruction::Return {
                         returns: returns_ref,
@@ -457,10 +622,20 @@ impl AstToSsa {
                         if dims_data.len() == 1 && dims_data[0] == Some(1) {
                             // 全局标量 - 使用 GlobalScalarGet
                             let ptr_ty = self.builder.module.arptr_ty(global.ty, global.dims);
-                            let token_val = Value::GlobalSymbol {
-                                ty: self.builder.module.token_ty(),
-                                sym: global_ref,
-                            };
+
+                            // 使用令牌变量
+                            let token_var_name = format!("{}_token", name);
+                            let token_var = self.get_or_create_var(&token_var_name);
+                            let token_ty = self.builder.module.token_ty();
+
+                            // 如果还没有记录类型，添加它
+                            if !self.var_types.contains_key(&token_var) {
+                                self.var_types.insert(token_var, token_ty);
+                            }
+
+                            // 总是通过 use_var 获取令牌值
+                            let token_val = self.use_var(token_var, token_ty).0;
+
                             let get_inst = self.add_inst(Instruction::GlobalScalarGet {
                                 global: Value::GlobalSymbol {
                                     ty: ptr_ty,
@@ -471,17 +646,27 @@ impl AstToSsa {
                             let results = self.builder.inst_results(get_inst, 1);
                             (results[0], None)
                         } else {
-                            // 全局数组 - 返回 GlobalSymbol 作为指针和令牌
+                            // 全局数组 - 返回 GlobalSymbol 作为指针
                             let ptr_ty = self.builder.module.arptr_ty(global.ty, global.dims);
                             let ptr_val = Value::GlobalSymbol {
                                 ty: ptr_ty,
                                 sym: global_ref,
                             };
+
+                            // 使用令牌变量
+                            let token_var_name = format!("{}_token", name);
+                            let token_var = self.get_or_create_var(&token_var_name);
                             let token_ty = self.builder.module.token_ty();
-                            let token_val = Value::GlobalSymbol {
-                                ty: token_ty,
-                                sym: global_ref,
-                            };
+
+                            // 如果还没有记录类型，添加它
+                            if !self.var_types.contains_key(&token_var) {
+                                self.var_types.insert(token_var, token_ty);
+                            }
+
+                            // 总是通过 use_var 获取令牌值
+                            // 这会让 Braun 算法正确处理未定义的情况
+                            let token_val = self.use_var(token_var, token_ty).0;
+
                             (ptr_val, Some(token_val))
                         }
                     } else {
@@ -520,13 +705,59 @@ impl AstToSsa {
                 ast::ExprKind::Call { func, args } => {
                     // 处理函数调用
                     if let Some(&func_ref) = self.func_map.get(func) {
-                        // 处理参数
+                        // 提前收集需要的信息，避免借用冲突
+                        let return_count;
+                        let writes_list: Vec<(Global, String)>;
+                        let reads_set;
+                        let modified_params_set;
+                        {
+                            let func_data = &self.builder.module.pool.functions[func_ref];
+                            return_count = func_data.signature.returns.len();
+                            writes_list = func_data
+                                .writes
+                                .iter()
+                                .map(|&global| {
+                                    let global_node = &self.builder.module.pool.globals[global];
+                                    (global, global_node.name.clone())
+                                })
+                                .collect();
+                            reads_set = func_data.reads.clone();
+                            modified_params_set = func_data.modified_params.clone();
+                        }
+
+                        // 收集调用前所有全局变量的当前令牌
+                        let token_ty = self.builder.module.token_ty();
+                        let global_names: Vec<(Global, String)> = reads_set
+                            .iter()
+                            .chain(writes_list.iter().map(|(g, _)| g))
+                            .map(|&global| {
+                                let global_node = &self.builder.module.pool.globals[global];
+                                (global, global_node.name.clone())
+                            })
+                            .collect();
+
+                        for (_global, global_name) in global_names {
+                            let var_name = self.get_or_create_var(&global_name);
+                            // 通过 use_var 确保读写依赖
+                            self.use_var(var_name, token_ty);
+                        }
+
+                        // 处理参数，记录数组参数的信息
                         let mut arg_vals = Vec::new();
-                        for arg in args {
+                        let mut array_param_info = Vec::new(); // (参数索引, 值的变量名)
+
+                        for (param_idx, arg) in args.iter().enumerate() {
                             let (val, token) = self.handle_expr(ctx, *arg);
                             arg_vals.push(val);
                             if let Some(tok) = token {
                                 arg_vals.push(tok); // 数组参数需要传递令牌
+
+                                // 记录数组参数信息，用于后续更新token
+                                if let ast::ExprKind::Ident(name) =
+                                    &ctx.exprs.get(*arg).unwrap().kind
+                                {
+                                    array_param_info.push((param_idx, name.clone()));
+                                }
                             }
                         }
 
@@ -536,12 +767,53 @@ impl AstToSsa {
                             args: args_ref,
                         });
 
-                        // 获取返回值
-                        let func_data = &self.builder.module.pool.functions[func_ref];
-                        let result_count = func_data.signature.returns.len();
-                        let results = self.builder.inst_results(call_inst, result_count);
+                        // 获取所有返回值
+                        let results = self.builder.inst_results(call_inst, return_count);
 
-                        if results.is_empty() {
+                        // 计算各部分返回值的位置
+                        let has_original_return =
+                            return_count > writes_list.len() + modified_params_set.len();
+                        let original_return_count = if has_original_return { 1 } else { 0 };
+                        let global_token_start = original_return_count + modified_params_set.len();
+
+                        // 更新被修改的数组参数的令牌
+                        let mut modified_params_sorted: Vec<_> =
+                            modified_params_set.iter().cloned().collect();
+                        modified_params_sorted.sort();
+
+                        for (i, param_idx) in modified_params_sorted.iter().enumerate() {
+                            let token_idx = original_return_count + i;
+                            if token_idx < results.len() {
+                                // 找到对应的参数信息
+                                if let Some((_, param_name)) =
+                                    array_param_info.iter().find(|(idx, _)| idx == param_idx)
+                                {
+                                    let var_name = self.get_or_create_var(param_name);
+                                    // 获取数组变量的当前值（指针），只更新令牌部分
+                                    if let Some(&ty) = self.var_types.get(&var_name) {
+                                        let (current_ptr, _) = self.use_var(var_name, ty);
+                                        self.def_var(
+                                            var_name,
+                                            (current_ptr, Some(results[token_idx])),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+
+                        // 更新所有被写入的全局变量的令牌
+                        for (i, (_global, global_name)) in writes_list.iter().enumerate() {
+                            let token_idx = global_token_start + i;
+                            if token_idx < results.len() {
+                                // 更新令牌变量，而不是全局变量本身
+                                let token_var_name = format!("{}_token", global_name);
+                                let token_var = self.get_or_create_var(&token_var_name);
+                                self.def_var(token_var, (results[token_idx], None));
+                            }
+                        }
+
+                        // 返回函数的主要返回值
+                        if original_return_count == 0 {
                             let zero = Value::int32_val(self.builder.module.int32_t, 0);
                             (zero, None)
                         } else {
@@ -581,14 +853,6 @@ impl AstToSsa {
                     if let Some(base) = base_array {
                         let (arr_ptr, arr_token) = self.handle_expr(ctx, base);
 
-                        // 如果没有令牌，说明可能是全局数组或者其他情况
-                        // 目前我们只处理有令牌的情况
-                        if arr_token.is_none() {
-                            // 临时返回一个默认值
-                            let zero = Value::int32_val(self.builder.module.int32_t, 0);
-                            return (zero, None);
-                        }
-
                         // 获取数组类型信息以判断是否完全索引
                         let arr_ty = arr_ptr.ty();
                         if let TypeNode::ArrayPtr { elem, dims } =
@@ -601,10 +865,14 @@ impl AstToSsa {
                                 // 完全索引访问，使用 ArrayGet
                                 let indices_ref =
                                     self.builder.module.pool.value_vecs.intern(&indices);
+
+                                // 如果没有令牌，说明可能是编译器错误
+                                let token = arr_token.expect("数组访问缺少内存令牌");
+
                                 let get_inst = self.add_inst(Instruction::ArrayGet {
                                     ptr: arr_ptr,
                                     indices: indices_ref,
-                                    token: arr_token.unwrap(),
+                                    token,
                                 });
 
                                 let results = self.builder.inst_results(get_inst, 1);
@@ -698,6 +966,9 @@ impl AstToSsa {
         self.builder.module.pool.functions[func].entry = entry_block;
         self.set_current_block(entry_block);
 
+        // 入口块没有前驱，可以立即密封
+        self.builder.seal_block(entry_block);
+
         // 添加参数
         let mut param_idx = 0;
         for (name, ty, is_array) in param_names {
@@ -728,8 +999,31 @@ impl AstToSsa {
             }
         }
 
-        // 不需要在函数开始时初始化全局变量的令牌
-        // 全局变量的令牌在使用时直接获取，在函数调用后会重新获取
+        // 在入口块中为全局变量的令牌提供初始值
+        // 这确保了 Braun 算法在后续块中能正确找到定义
+        let token_ty = self.builder.module.token_ty();
+        let globals: Vec<(String, Global)> = self
+            .global_map
+            .iter()
+            .map(|(name, &global)| (name.clone(), global))
+            .collect();
+
+        for (global_name, global_ref) in globals {
+            let token_var_name = format!("{}_token", global_name);
+            let token_var = self.get_or_create_var(&token_var_name);
+
+            // 记录类型
+            if !self.var_types.contains_key(&token_var) {
+                self.var_types.insert(token_var, token_ty);
+            }
+
+            // 在入口块定义初始令牌值
+            let initial_token = Value::GlobalSymbol {
+                ty: token_ty,
+                sym: global_ref,
+            };
+            self.def_var(token_var, (initial_token, None));
+        }
 
         // 访问函数体
         if let Some(body) = func_decl.body {
@@ -764,6 +1058,10 @@ impl AstToSsa {
         if let Some(block) = self.current_block {
             self.builder.finish_block(block);
         }
+
+        // 密封所有未密封的块
+        // 这会处理那些由于可能的 break/continue 而延迟密封的块
+        self.builder.seal_all_blocks();
 
         self.current_func = None;
         self.current_block = None;
@@ -972,27 +1270,47 @@ impl AstToSsa {
                 ast::ExprKind::Ident(name) => {
                     // 检查是否是全局变量
                     if let Some(&global_ref) = self.global_map.get(name) {
-                        let global = &self.builder.module.pool.globals[global_ref];
-                        let dims_data = &self.builder.module.pool.type_dims[global.dims];
+                        // 提取所需信息以避免借用冲突
+                        let (global_ty_val, global_dims, is_scalar) = {
+                            let global = &self.builder.module.pool.globals[global_ref];
+                            let dims_data = &self.builder.module.pool.type_dims[global.dims];
+                            let is_scalar = dims_data.len() == 1 && dims_data[0] == Some(1);
+                            (global.ty, global.dims, is_scalar)
+                        };
 
-                        if dims_data.len() == 1 && dims_data[0] == Some(1) {
+                        if is_scalar {
                             // 全局标量 - 使用 GlobalScalarSet
                             let (val, _) = rval;
                             let token_ty = self.builder.module.token_ty();
-                            let token_val = Value::GlobalSymbol {
-                                ty: token_ty,
-                                sym: global_ref,
-                            };
-                            let global_ty = self.builder.module.arptr_ty(global.ty, global.dims);
+
+                            // 使用令牌变量
+                            let token_var_name = format!("{}_token", name);
+                            let token_var = self.get_or_create_var(&token_var_name);
+
+                            // 如果还没有记录类型，添加它
+                            if !self.var_types.contains_key(&token_var) {
+                                self.var_types.insert(token_var, token_ty);
+                            }
+
+                            // 总是通过 use_var 获取令牌值
+                            let token_val = self.use_var(token_var, token_ty).0;
+
+                            let global_ty =
+                                self.builder.module.arptr_ty(global_ty_val, global_dims);
                             let global_val = Value::GlobalSymbol {
                                 ty: global_ty,
                                 sym: global_ref,
                             };
-                            self.add_inst(Instruction::GlobalScalarSet {
+                            let set_inst = self.add_inst(Instruction::GlobalScalarSet {
                                 global: global_val,
                                 value: val,
                                 token: token_val,
                             });
+
+                            // 获取新的令牌并更新令牌变量
+                            let results = self.builder.inst_results(set_inst, 1);
+                            let new_token = results[0];
+                            self.def_var(token_var, (new_token, None));
                         } else {
                             // 全局数组不能直接赋值
                             panic!("不能对全局数组进行整体赋值");
@@ -1032,12 +1350,8 @@ impl AstToSsa {
                         let (arr_ptr, arr_token) = self.handle_expr(ctx, base_expr);
                         let (rval_val, _) = rval;
 
-                        // 如果没有令牌，说明可能是全局数组或者其他情况
-                        // 目前我们只处理有令牌的情况
-                        if arr_token.is_none() {
-                            // 临时跳过赋值
-                            return;
-                        }
+                        // 获取令牌，如果没有说明是编译器错误
+                        let token = arr_token.expect("数组赋值缺少内存令牌");
 
                         // 执行数组写入
                         let indices_ref = self.builder.module.pool.value_vecs.intern(&indices);
@@ -1045,7 +1359,7 @@ impl AstToSsa {
                             ptr: arr_ptr,
                             indices: indices_ref,
                             value: rval_val,
-                            token: arr_token.unwrap(),
+                            token,
                         });
 
                         // 获取新的令牌
@@ -1058,8 +1372,10 @@ impl AstToSsa {
                             if let ast::ExprKind::Ident(arr_name) = &expr.kind {
                                 // 检查是否是全局数组
                                 if let Some(&global_ref) = self.global_map.get(arr_name) {
-                                    // 对于全局数组，我们不追踪令牌变化
-                                    // 因为函数调用可能会修改它，而我们无法知道
+                                    // 对于全局数组，创建令牌变量来跟踪令牌变化
+                                    let token_var_name = format!("{}_token", arr_name);
+                                    let token_var = self.get_or_create_var(&token_var_name);
+                                    self.def_var(token_var, (new_token, None));
                                 } else {
                                     // 局部数组
                                     let arr_var = self.get_or_create_var(arr_name);
@@ -1325,7 +1641,7 @@ impl AstToSsa {
                     ast::ExprKind::Binary { op, lhs, rhs } => {
                         // 将右操作数和操作符推入栈
                         stack.push(StackItem::Expr(*rhs));
-                        
+
                         let ssa_op = match op {
                             ast::BinOp::Add => Op::IAdd,
                             ast::BinOp::Sub => Op::ISub,
@@ -1362,7 +1678,7 @@ impl AstToSsa {
 
         // 第二阶段：从栈中构建结果
         let mut result = None;
-        
+
         while let Some(item) = stack.pop() {
             match item {
                 StackItem::Value(val) => {
@@ -1373,7 +1689,7 @@ impl AstToSsa {
                         if let Some(StackItem::Expr(rhs_expr)) = stack.pop() {
                             // 计算右操作数
                             let (rhs_val, _) = self.handle_expr(ctx, rhs_expr);
-                            
+
                             // 执行二元运算
                             let inst = self.add_inst(Instruction::Binary {
                                 op,
@@ -1392,10 +1708,9 @@ impl AstToSsa {
             }
         }
 
-        let final_result = result.unwrap_or_else(|| {
-            Value::int32_val(self.builder.module.int32_t, 0)
-        });
-        
+        let final_result =
+            result.unwrap_or_else(|| Value::int32_val(self.builder.module.int32_t, 0));
+
         (final_result, None)
     }
 }

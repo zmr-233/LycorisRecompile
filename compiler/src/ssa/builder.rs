@@ -30,6 +30,8 @@ pub struct SSABuilder {
     results: Vec<ValueToken>,
     /// 当前函数
     current_func: Option<Func>,
+    /// 每个函数的下一个块索引
+    next_index: RefSecMap<Func, u32>,
 }
 
 /// 状态机任务
@@ -80,6 +82,7 @@ impl SSABuilder {
             tasks: Vec::new(),
             results: Vec::new(),
             current_func: None,
+            next_index: RefSecMap::new(),
         }
     }
 
@@ -182,7 +185,7 @@ impl SSABuilder {
             Sealed::Yes => return, // 已密封
         };
 
-        eprintln!("密封块 {}: 未定义变量 = {:?}", block, undef_vars);
+        // eprintln!("密封块 {}: 未定义变量 = {:?}", block, undef_vars);
 
         if undef_vars.is_empty() {
             return;
@@ -201,11 +204,11 @@ impl SSABuilder {
         let mut param_idx = 0;
 
         // 处理每个未定义变量 - 按照它们被创建的顺序
-        eprintln!("  块参数: {:?}", block_params);
-        eprintln!("  前驱: {:?}", preds);
+        // eprintln!("  块参数: {:?}", block_params);
+        // eprintln!("  前驱: {:?}", preds);
 
         for var in undef_vars {
-            eprintln!("  处理变量 {:?}", var);
+            // eprintln!("  处理变量 {:?}", var);
             // 查找对应的块参数
             // 如果变量被重新定义了，我们需要找到原始的块参数
             let val_token = if param_idx < block_params.len() {
@@ -250,9 +253,9 @@ impl SSABuilder {
 
             // 运行状态机
             let ty = val_token.0.ty();
-            eprintln!("  开始状态机处理 val_token={:?}", val_token);
+            // eprintln!("  开始状态机处理 val_token={:?}", val_token);
             self.run_state_machine(var, ty);
-            eprintln!("  状态机处理完成");
+            // eprintln!("  状态机处理完成");
 
             // 跳过已处理的参数（包括内存令牌）
             param_idx += if val_token.1.is_some() { 2 } else { 1 };
@@ -387,7 +390,7 @@ impl SSABuilder {
         match &mut self.ssa_blocks[block].sealed {
             Sealed::Yes => self.begin_pred_lookup(val_token, block),
             Sealed::No { undef_vars } => {
-                eprintln!("  块 {} 未密封，添加变量 {:?} 到未定义列表", block, var);
+                // eprintln!("  块 {} 未密封，添加变量 {:?} 到未定义列表", block, var);
                 undef_vars.push(var);
                 self.results.push(val_token);
             }
@@ -416,10 +419,10 @@ impl SSABuilder {
     fn finish_pred_lookup(&mut self, sentinel: ValueToken, dest_block: Block) -> ValueToken {
         let num_preds = self.block_preds(dest_block).len();
 
-        eprintln!(
-            "finish_pred_lookup: 块 {}, 前驱数 = {}, sentinel = {:?}",
-            dest_block, num_preds, sentinel
-        );
+        // eprintln!(
+        //     "finish_pred_lookup: 块 {}, 前驱数 = {}, sentinel = {:?}",
+        //     dest_block, num_preds, sentinel
+        // );
 
         // 从结果栈中取出所有前驱的值
         let pred_results: Vec<ValueToken> = self
@@ -427,7 +430,7 @@ impl SSABuilder {
             .drain(self.results.len() - num_preds..)
             .collect();
 
-        eprintln!("  前驱结果: {:?}", pred_results);
+        // eprintln!("  前驱结果: {:?}", pred_results);
 
         // 解析别名并检查是否所有前驱都使用相同的值
         let resolved_vals: Vec<ValueToken> = pred_results
@@ -482,24 +485,24 @@ impl SSABuilder {
 
                 if is_used {
                     // 块参数已被使用，不能优化，必须保留并传递参数
-                    eprintln!("  块参数已被使用，保留并传递参数");
+                    // eprintln!("  块参数已被使用，保留并传递参数");
                     self.add_pred_args(dest_block, &pred_results);
                     sentinel
                 } else {
                     // 可以安全地移除块参数并创建别名
-                    eprintln!("  可以优化：移除块参数");
+                    // eprintln!("  可以优化：移除块参数");
                     self.remove_block_param_and_alias(sentinel, pred_val);
                     pred_val
                 }
             } else {
                 // 不是块参数，可以优化
-                eprintln!("  可以优化：移除块参数");
+                // eprintln!("  可以优化：移除块参数");
                 self.remove_block_param_and_alias(sentinel, pred_val);
                 pred_val
             }
         } else {
             // 必须保留块参数，为每个前驱添加参数
-            eprintln!("  需要块参数：调用add_pred_args");
+            // eprintln!("  需要块参数：调用add_pred_args");
             self.add_pred_args(dest_block, &pred_results);
             sentinel
         }
@@ -658,18 +661,18 @@ impl SSABuilder {
     fn add_pred_args(&mut self, dest_block: Block, pred_vals: &[ValueToken]) {
         let preds = self.ssa_blocks[dest_block].preds.clone();
 
-        eprintln!(
-            "add_pred_args: 目标块 {}, 前驱数 = {}, 值 = {:?}",
-            dest_block,
-            preds.len(),
-            pred_vals
-        );
+        // eprintln!(
+        //     "add_pred_args: 目标块 {}, 前驱数 = {}, 值 = {:?}",
+        //     dest_block,
+        //     preds.len(),
+        //     pred_vals
+        // );
 
         for (idx, &val_token) in pred_vals.iter().enumerate() {
             let pred_inst = preds[idx];
             let (val, token) = val_token;
 
-            eprintln!("  处理前驱 {}: 指令 {}, 值 {:?}", idx, pred_inst, val_token);
+            // eprintln!("  处理前驱 {}: 指令 {}, 值 {:?}", idx, pred_inst, val_token);
 
             // 获取指令并修改其跳转参数
             match &mut self.module.pool.insts[pred_inst] {
@@ -766,8 +769,13 @@ impl Drop for SSABuilder {
 impl SSABuilder {
     /// 创建并声明一个新的基本块
     pub fn create_block(&mut self, func: Func) -> Block {
+        // 获取并递增函数的块索引
+        let index = self.next_index.get(func).copied().unwrap_or(0);
+        self.next_index.insert(func, index + 1);
+
         let block = self.module.pool.blocks.insert(BlockNode {
             func,
+            index,
             params: Vec::new(),
             insts: Vec::new(),
             span: None,
