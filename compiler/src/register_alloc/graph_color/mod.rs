@@ -110,7 +110,7 @@ impl<'a> Allocator<'a> {
         compiler_log!(
             trace,
             stage,
-            "Starting IRC Allocator run for '{}'",
+            "Starting Optimistic IRC Allocator run for '{}'",
             self.func.name
         );
         // 主循环，交替执行简化、合并、冻结和溢出选择
@@ -119,27 +119,14 @@ impl<'a> Allocator<'a> {
             || !self.freeze_worklist.is_empty()
             || !self.spill_worklist.is_empty()
         {
-            compiler_log!(
-                trace,
-                stage,
-                "Worklists: simplify={}, moves={}, freeze={}, spill={}",
-                self.simplify_worklist.len(),
-                self.worklist_moves.len(),
-                self.freeze_worklist.len(),
-                self.spill_worklist.len()
-            );
-
             // 修正：移除 else-if，允许操作交错执行以避免活锁
             if !self.simplify_worklist.is_empty() {
                 self.simplify();
-            }
-            if !self.worklist_moves.is_empty() {
+            } else if !self.worklist_moves.is_empty() {
                 self.coalesce();
-            }
-            if !self.freeze_worklist.is_empty() {
+            } else if !self.freeze_worklist.is_empty() {
                 self.freeze();
-            }
-            if !self.spill_worklist.is_empty() {
+            } else if !self.spill_worklist.is_empty() {
                 self.select_spill();
             }
         }
@@ -259,14 +246,14 @@ impl<'a> Allocator<'a> {
     }
 
     /// 溢出选择阶段：处理 `spill_worklist` 中的节点。
+    /// 在乐观着色中，我们不立即决定溢出，而是选择一个节点推入简化栈。
     fn select_spill(&mut self) {
         let stage = crate::pipeline::CompilerStage::VirtualAsmOpt;
-        // 使用 `cost / degree` 作为启发式规则选择溢出节点
+        // 使用 `cost / degree` 作为启发式规则选择节点
         let &n = self
             .spill_worklist
             .iter()
             .min_by(|&&a, &&b| {
-                // 使用 max(1.0) 避免除以零
                 let cost_a =
                     self.graph.nodes[&a].spill_cost / (self.graph.nodes[&a].degree as f32).max(1.0);
                 let cost_b =
@@ -277,19 +264,21 @@ impl<'a> Allocator<'a> {
             })
             .unwrap();
 
-        // --- 增强日志：记录选择的 metric ---
         let node = &self.graph.nodes[&n];
         let spill_metric = node.spill_cost / (node.degree as f32).max(1.0);
         compiler_log!(
             trace,
             stage,
-            "Spill: Selecting {:?} from spill_worklist (cost/degree = {:.2})",
+            "SelectSpill (Optimistic): Selecting {:?} from spill_worklist (cost/degree = {:.2})",
             n,
             spill_metric
         );
 
+        // 这是核心变化：我们不把它移到 simplify_worklist，而是直接当做简化处理
         self.spill_worklist.remove(&n);
-        self.simplify_worklist.insert(n);
+        self.select_stack.push(n);
+
+        // 因为它被“简化”了，所以与它相关的移动指令也需要被冻结
         self.freeze_moves(n);
     }
 
