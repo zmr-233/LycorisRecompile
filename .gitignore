@@ -51,8 +51,15 @@ sync-with-main.sh
 *.log
 *.noop*
 *.nossa_ir
+*.ir
+*.old
+*.cpp
+*.c
 
 
 # perf
 *.perf
 *.perf.data*
+
+
+overflow.*
