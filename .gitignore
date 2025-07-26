@@ -55,6 +55,7 @@ sync-with-main.sh
 *.old
 *.cpp
 *.c
+*.h
 
 
 # perf

@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - master
-      - dev-luxQAQ-oldIR
+      - lux-dev-tu
 
 jobs:
   build:
