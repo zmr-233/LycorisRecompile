@@ -1,0 +1,28 @@
+=== Functions ===
+fn func(s32, s33, s34, f32) {
+.L0:
+    addw s35, s32, s33
+    fcvt.s.w f33, s35
+    fadd.s f34, f33, f32
+    fcvt.s.w f35, s34
+    fadd.s f36, f34, f35
+    ret f36
+}
+
+fn main() {
+.L1:
+    li s33, 2
+    li s34, 3
+    addw s32, s33, s34
+    call putint (s32)
+    call putint (s32)
+    call putint (s32)
+    li s35, 2
+    li s36, 1077936128
+    fmv.w.x f33, s36
+    li s37, 4
+    f32 = call func (s32, s35, s37, f33)
+    call putfloat (f32)
+    li s38, 0
+    ret s38
+}

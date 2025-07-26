@@ -2,14 +2,16 @@ use crate::{
     compiler_log,
     prelude::*,
     register_alloc::{
-        // 修正 1: 导入 LivenessAnalysis 结构体
-        liveness::{self, LiveReg, LivenessAnalysis, get_inst_use_def, get_term_use_def},
+        // 修正 1: 导入 LivenessAnalysis 和 LiveRegSet
+        liveness::{
+            self, LiveReg, LiveRegSet, LivenessAnalysis, get_inst_use_def, get_term_use_def,
+        },
         target_info::TargetInfo,
     },
     virtual_rv::ir::{VirtRvBlock, VirtRvFunc, VirtRvInst, VirtRvTerm},
 };
-// 修正 2: 导入 HashSet
-use std::collections::HashSet;
+// 修正 2: 不再需要 HashSet
+// use std::collections::HashSet;
 
 /// 对 Virtual RV IR 进行窥孔优化的 Pass。
 ///
@@ -77,7 +79,6 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
             let mut changed_in_iteration = false;
 
             //  1: 对整个函数进行一次完整的活跃性分析。
-            // 修正 3: 调用 LivenessAnalysis::compute
             let liveness_info = LivenessAnalysis::compute(self.func);
 
             // 需要收集块标签以避免在迭代时持有对 func 的可变借用。
@@ -116,8 +117,8 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
     fn eliminate_redundant_moves(
         block: &mut VirtRvBlock,
         target: &TargetInfo,
-        // 修正 4: 使用 HashSet<LiveReg> 代替 LiveSet
-        live_out: HashSet<LiveReg>,
+        // 修正 4: 使用 LiveRegSet
+        live_out: LiveRegSet,
     ) -> bool {
         let original_inst_count = block.insts.len();
 
@@ -126,8 +127,13 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
 
         // 2. 首先处理终结符，计算出在块中最后一条指令执行前的活跃集。
         let (term_uses, term_defs) = get_term_use_def(&block.term);
-        live.retain(|r| !term_defs.contains(r));
-        live.extend(term_uses);
+        // live = (live - defs) U uses
+        for def in term_defs {
+            live.remove(def);
+        }
+        for r_use in term_uses {
+            live.insert(r_use);
+        }
 
         let mut new_insts = Vec::with_capacity(block.insts.len());
 
@@ -144,7 +150,6 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
                     if d == s {
                         is_dead = true;
                     }
-                // 修复：使用 FmvS (Move Single) 而不是 FmvD (Move Double)
                 } else if let VirtRvInst::FmvS(d, s) = inst {
                     if d == s {
                         is_dead = true;
@@ -152,7 +157,8 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
                 }
 
                 // 检查死代码：定义的寄存器是否在指令执行后活跃。
-                if !is_dead && !live.contains(&def_reg) {
+                // 修正 5: 使用 LiveRegSet::contains，它接受值而不是引用。
+                if !is_dead && !live.contains(def_reg) {
                     is_dead = true;
                 }
             }
@@ -162,8 +168,13 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
                 new_insts.push(inst.clone());
 
                 // 5. 更新 live 集合，为前一条指令计算 live-out。
-                live.retain(|r| !defs.contains(r));
-                live.extend(uses);
+                // live = (live - defs) U uses
+                for def in defs {
+                    live.remove(def);
+                }
+                for r_use in uses {
+                    live.insert(r_use);
+                }
             }
         }
 

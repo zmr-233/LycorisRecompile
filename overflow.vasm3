@@ -1,0 +1,75 @@
+; Final IR with Physical Registers (post-cleanup):
+
+=== Functions ===
+fn main() {
+.L4:
+    addi sp, sp, -48
+    sd ra, 40(sp)
+    sd s0, 32(sp)
+    sd s8, 24(sp)
+    sd s10, 16(sp)
+    addi s0, sp, 48
+    li a0, 123
+    li a1, 234
+    li a2, 345
+    li a3, 456
+    li a4, 567
+    li a5, 678
+    li a6, 789
+    li a7, 890
+    li s8, 901
+    sd s8, 0(sp)
+    li s10, 123
+    sd s10, 8(sp)
+    a0 = call overflow_test (a0, a1, a2, a3, a4, a5, a6, a7)
+    ld s10, 16(sp)
+    ld s8, 24(sp)
+    ld s0, 32(sp)
+    ld ra, 40(sp)
+    addi sp, sp, 48
+    ret
+}
+
+fn overflow_test(s32, s33) {
+.L0:
+    addi sp, sp, -48
+    sd ra, 40(sp)
+    sd s0, 32(sp)
+    sd s1, 24(sp)
+    sd s2, 16(sp)
+    sd s6, 8(sp)
+    sd s8, 0(sp)
+    addi s0, sp, 48
+    ld s1, 0(s0)
+    li a5, 0
+    li a0, 0
+    li s2, 4
+    mv a3, s2
+    j .L1
+.L1:
+    li a7, 1000
+    slt s8, a5, a7
+    mv a2, a3
+    mv s2, a5
+    mv a6, a3
+    br s8, then: .L2, else: .L3
+.L2:
+    li t4, 1
+    addw a5, s2, t4
+    mulw s2, a2, a5
+    divw a7, a1, a0
+    addw s6, s2, a7
+    addw a3, s6, s1
+    mv a0, a3
+    j .L1
+.L3:
+    call putint (a0)
+    ld s8, 0(sp)
+    ld s6, 8(sp)
+    ld s2, 16(sp)
+    ld s1, 24(sp)
+    ld s0, 32(sp)
+    ld ra, 40(sp)
+    addi sp, sp, 48
+    ret
+}

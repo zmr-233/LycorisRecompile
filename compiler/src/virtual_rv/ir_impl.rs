@@ -252,13 +252,12 @@ impl fmt::Display for Slot {
 impl fmt::Display for FSlot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // 增强：同样处理浮点物理寄存器
-        if self.0 < 32 {
-            // 将 FSlot 索引转换回 PhysicalReg 的 u32 值
-            let preg_val = self.0 + (PhysicalReg::Ft0 as u32);
-            if let Ok(preg) = PhysicalReg::try_from(preg_val) {
+        if let Ok(preg) = PhysicalReg::try_from(self.0) {
+            if preg as u32 >= PhysicalReg::Ft0 as u32 {
                 return write!(f, "{}", preg);
             }
         }
+        // 如果不是一个有效的物理浮点寄存器，则打印为虚拟寄存器
         write!(f, "f{}", self.0)
     }
 }

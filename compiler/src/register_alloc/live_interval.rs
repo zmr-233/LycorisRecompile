@@ -7,7 +7,7 @@
 use crate::{
     prelude::*,
     register_alloc::{
-        liveness::{LiveReg, LivenessAnalysis, get_inst_use_def, get_term_use_def},
+        liveness::{LiveReg, LiveRegSet, LivenessAnalysis, get_inst_use_def, get_term_use_def},
         target_info::TargetInfo,
     },
     virtual_rv::ir::{FSlot, Slot, VirtRvBlockLabel, VirtRvFunc},
@@ -98,7 +98,9 @@ impl LiveInterval {
 /// 存储一个函数中所有虚拟寄存器的活跃区间。
 #[derive(Debug, Clone, Default)]
 pub struct LiveIntervals {
-    pub intervals: HashMap<LiveReg, LiveInterval>,
+    // 优化：将 HashMap 替换为两个 Vec，以实现 O(1) 访问。
+    pub int_intervals: Vec<LiveInterval>,
+    pub float_intervals: Vec<LiveInterval>,
     /// 用于调试：指令索引到其字符串表示的映射。
     pub inst_display_map: HashMap<InstIndex, String>,
     // 新增：存储指令编号结果，以便其他部分（如干扰图构建）可以重用。
@@ -118,13 +120,9 @@ impl LiveIntervals {
         result.rpo = rpo;
         result.block_boundaries = block_boundaries;
 
-        // 初始化所有虚拟寄存器的区间
-        let mut intervals: HashMap<LiveReg, LiveInterval> = (0..func.slot_count)
-            .map(|i| (LiveReg::Int(Slot(i)), LiveInterval::default()))
-            .chain(
-                (0..func.fslot_count).map(|i| (LiveReg::Float(FSlot(i)), LiveInterval::default())),
-            )
-            .collect();
+        // 优化：初始化为 Vec 而不是 HashMap。
+        let mut int_intervals = vec![LiveInterval::default(); func.slot_count as usize];
+        let mut float_intervals = vec![LiveInterval::default(); func.fslot_count as usize];
 
         // 2. 使用健壮的反向扫描算法构建区间
         for &label in &result.rpo {
@@ -142,16 +140,21 @@ impl LiveIntervals {
             let (term_uses, term_defs) = get_term_use_def(&block.term);
 
             // 任何当前活跃的寄存器，其活跃区间都覆盖了从终结符到块尾的范围
-            for &reg in &live {
-                intervals
-                    .get_mut(&reg)
-                    .unwrap()
-                    .add_range_internal(term_pos, pos);
+            for reg in live.iter() {
+                // 优化：直接索引访问
+                match reg {
+                    LiveReg::Int(s) => {
+                        int_intervals[s.0 as usize].add_range_internal(term_pos, pos)
+                    }
+                    LiveReg::Float(f) => {
+                        float_intervals[f.0 as usize].add_range_internal(term_pos, pos)
+                    }
+                }
             }
 
             // 根据终结符的 use/def 更新活跃集
             for &def in &term_defs {
-                live.remove(&def);
+                live.remove(def);
             }
             for &r_use in &term_uses {
                 live.insert(r_use);
@@ -163,32 +166,39 @@ impl LiveIntervals {
                 let inst_pos = pos - 2;
                 let (inst_uses, inst_defs) = get_inst_use_def(inst, &target);
 
-                // --- 关键修复：确保定义点创建了活跃区间 ---
                 // 对于此指令定义的每个寄存器，其活跃区间从这里开始。
-                // 无论它是否在 live-out 集合中，它的区间都必须包含 [inst_pos, pos)。
-                // 我们只需添加这个短区间，normalize() 稍后会处理合并。
                 for &def in &inst_defs {
-                    intervals
-                        .get_mut(&def)
-                        .unwrap()
-                        .add_range_internal(inst_pos, pos);
+                    // 优化：直接索引访问
+                    match def {
+                        LiveReg::Int(s) => {
+                            int_intervals[s.0 as usize].add_range_internal(inst_pos, pos)
+                        }
+                        LiveReg::Float(f) => {
+                            float_intervals[f.0 as usize].add_range_internal(inst_pos, pos)
+                        }
+                    }
                 }
 
                 // 根据指令的 use/def 更新活跃集
                 // live-in = (live-out - defs) U uses
                 for &def in &inst_defs {
-                    live.remove(&def);
+                    live.remove(def);
                 }
                 for &r_use in &inst_uses {
                     live.insert(r_use);
                 }
 
                 // 对于所有 live-in 的寄存器，它们的区间也必须覆盖此指令。
-                for &reg in &live {
-                    intervals
-                        .get_mut(&reg)
-                        .unwrap()
-                        .add_range_internal(inst_pos, pos);
+                for reg in live.iter() {
+                    // 优化：直接索引访问
+                    match reg {
+                        LiveReg::Int(s) => {
+                            int_intervals[s.0 as usize].add_range_internal(inst_pos, pos)
+                        }
+                        LiveReg::Float(f) => {
+                            float_intervals[f.0 as usize].add_range_internal(inst_pos, pos)
+                        }
+                    }
                 }
 
                 pos = inst_pos;
@@ -196,16 +206,16 @@ impl LiveIntervals {
         }
 
         // 3. 规范化所有区间，合并我们创建的许多小范围
-        for interval in intervals.values_mut() {
+        for interval in int_intervals.iter_mut().chain(float_intervals.iter_mut()) {
             interval.normalize();
         }
 
-        result.intervals = intervals;
+        result.int_intervals = int_intervals;
+        result.float_intervals = float_intervals;
         result
     }
 
     /// 辅助函数：为函数中的所有指令分配唯一的、线性的索引。
-    // 关键修复：将此函数设为 pub，以便其他模块可以访问
     pub fn number_instructions(
         func: &VirtRvFunc,
         inst_map: &mut HashMap<InstIndex, String>,
@@ -234,10 +244,10 @@ impl LiveIntervals {
 
 // 辅助函数：计算RPO，因为我们需要它来编号
 fn compute_rpo(func: &VirtRvFunc) -> Vec<VirtRvBlockLabel> {
-    // 这个函数在 liveness.rs 中也有，理想情况下应放在共享的 CFG 工具模块中。
-    // 为了简单起见，我们在这里复制一份。
+    // 修复 3: 将此函数的实现与 liveness.rs 中的版本同步，使用 SimpleBitSet。
+    use crate::register_alloc::liveness::SimpleBitSet;
     use crate::virtual_rv::ir::VirtRvTerm;
-    use std::collections::HashSet;
+
     fn get_successors(term: &VirtRvTerm) -> Vec<VirtRvBlockLabel> {
         match term {
             VirtRvTerm::J(target) => vec![*target],
@@ -253,19 +263,19 @@ fn compute_rpo(func: &VirtRvFunc) -> Vec<VirtRvBlockLabel> {
         }
     }
 
-    let mut visited = HashSet::new();
+    let mut visited = SimpleBitSet::default();
     let mut post_order = Vec::new();
 
     fn post_order_traverse(
         label: VirtRvBlockLabel,
         func: &VirtRvFunc,
-        visited: &mut HashSet<VirtRvBlockLabel>,
+        visited: &mut SimpleBitSet,
         post_order: &mut Vec<VirtRvBlockLabel>,
     ) {
-        visited.insert(label);
+        visited.insert(label.0 as usize);
         let block = &func.blocks[&label];
         for succ in get_successors(&block.term) {
-            if !visited.contains(&succ) {
+            if !visited.contains(succ.0 as usize) {
                 post_order_traverse(succ, func, visited, post_order);
             }
         }

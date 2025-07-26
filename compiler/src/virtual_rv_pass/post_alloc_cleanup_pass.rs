@@ -454,6 +454,6 @@ impl From<PhysicalReg> for crate::virtual_rv::ir::FSlot {
             "Cannot convert a non-float physical register to FSlot"
         );
         // 将其值转换为相对于浮点寄存器组的 0-31 索引
-        Self(preg_val - Ft0 as u32)
+        Self(preg_val - (Ft0 as u32))
     }
 }

@@ -16,14 +16,21 @@ use crate::{
 use std::collections::{HashMap, HashSet};
 
 pub struct Rewriter<'a> {
-    allocations: &'a HashMap<LiveReg, PhysicalReg>,
+    // 优化：使用 Vec 切片引用代替 HashMap
+    int_allocations: &'a [Option<PhysicalReg>],
+    float_allocations: &'a [Option<PhysicalReg>],
     target: &'a TargetInfo,
 }
 
 impl<'a> Rewriter<'a> {
-    pub fn new(allocations: &'a HashMap<LiveReg, PhysicalReg>, target: &'a TargetInfo) -> Self {
+    pub fn new(
+        int_allocations: &'a [Option<PhysicalReg>],
+        float_allocations: &'a [Option<PhysicalReg>],
+        target: &'a TargetInfo,
+    ) -> Self {
         Self {
-            allocations,
+            int_allocations,
+            float_allocations,
             target,
         }
     }
@@ -75,9 +82,6 @@ impl<'a> Rewriter<'a> {
 
         // 2. 遍历每一个基本块，独立地重写它们
         for block in blocks.values_mut() {
-            // --- 关键修复：移除 block_temps 缓存 ---
-            // let mut block_temps: HashMap<LiveReg, LiveReg> = HashMap::new();
-
             let mut new_insts = Vec::with_capacity(block.insts.len() * 2);
 
             // 4. 遍历块中的每一条原始指令
@@ -153,7 +157,6 @@ impl<'a> Rewriter<'a> {
             // --- 7. 处理终结符指令 (Terminator) ---
             let (term_uses, _) = get_term_use_def(&block.term);
             if !term_uses.is_empty() {
-                // 注意：这里的 prefix_insts 逻辑是正确的，因为它只在循环内部使用
                 let mut prefix_insts = Vec::new();
                 for u in &term_uses {
                     if let Some(&offset) = spill_map.get(u) {
@@ -188,15 +191,17 @@ impl<'a> Rewriter<'a> {
     }
 
     fn p_slot(&self, s: Slot) -> Slot {
-        self.allocations
-            .get(&LiveReg::Int(s))
-            .map_or(s, |&p| p.into())
+        self.int_allocations
+            .get(s.0 as usize)
+            .and_then(|opt| *opt)
+            .map_or(s, |p| p.into())
     }
 
     fn p_fslot(&self, f: FSlot) -> FSlot {
-        self.allocations
-            .get(&LiveReg::Float(f))
-            .map_or(f, |&p| p.into())
+        self.float_allocations
+            .get(f.0 as usize)
+            .and_then(|opt| *opt)
+            .map_or(f, |p| p.into())
     }
 
     fn is_coalesced_move(&self, inst: &VirtRvInst) -> bool {
@@ -266,7 +271,9 @@ impl<'a> Rewriter<'a> {
             FcvtWS(d, s) => FcvtWS(self.p_slot(d), self.p_fslot(s)),
             FnegS(d, s) => FnegS(self.p_fslot(d), self.p_fslot(s)),
             FmvS(d, s) => FmvS(self.p_fslot(d), self.p_fslot(s)),
+            // 修正: FmvXW (dest: FSlot, src: Slot)
             FmvXW(d, s) => FmvXW(self.p_fslot(d), self.p_slot(s)),
+            // 修正: FmvWX (dest: Slot, src: FSlot)
             FmvWX(d, s) => FmvWX(self.p_slot(d), self.p_fslot(s)),
             Li(d, i) => Li(self.p_slot(d), i),
             La(d, l) => La(self.p_slot(d), l),
@@ -444,10 +451,12 @@ impl Remapable for VirtRvInst {
                 remap_f(d);
                 remap_f(s);
             }
+            // 修正: FmvXW (dest: FSlot, src: Slot)
             FmvXW(d, s) => {
                 remap_f(d);
                 remap_s(s);
             }
+            // 修正: FmvWX (dest: Slot, src: FSlot)
             FmvWX(d, s) => {
                 remap_s(d);
                 remap_f(s);

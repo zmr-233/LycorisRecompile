@@ -8,7 +8,7 @@
 use crate::{
     register_alloc::{
         live_interval::LiveIntervals,
-        liveness::LiveReg,
+        liveness::{LiveReg, LiveRegSet},
         target_info::{PhysicalReg, TargetInfo},
     },
     virtual_rv::ir::{FSlot, Slot, VirtRvFunc, VirtRvInst},
@@ -26,7 +26,7 @@ pub struct Move {
 #[derive(Debug, Clone)]
 pub struct Node {
     /// 与此节点相邻（即互相干扰）的寄存器集合。
-    pub adjacent: HashSet<LiveReg>,
+    pub adjacent: LiveRegSet,
     /// 节点的度（邻居的数量）。
     pub degree: usize,
     /// 与此寄存器相关的移动指令集合。
@@ -42,9 +42,9 @@ pub struct Node {
 impl Node {
     /// 创建一个具有默认值的新节点。
     // 修正：将函数设为 pub(super) 以便父模块可以访问
-    pub(super) fn new() -> Self {
+    pub(super) fn new(total_int_regs: usize, total_float_regs: usize) -> Self {
         Self {
-            adjacent: HashSet::new(),
+            adjacent: LiveRegSet::new(total_int_regs, total_float_regs),
             degree: 0,
             move_list: HashSet::new(),
             alias: None,
@@ -57,8 +57,9 @@ impl Node {
 /// 表示单个函数的完整干扰图。
 #[derive(Debug, Clone, Default)]
 pub struct InterferenceGraph {
-    /// 将每个虚拟寄存器映射到其对应的节点数据。
-    pub nodes: HashMap<LiveReg, Node>,
+    // 优化：用 Vec 替换 HashMap 以实现 O(1) 访问。
+    pub int_nodes: Vec<Node>,
+    pub float_nodes: Vec<Node>,
     /// 函数中所有需要分配的虚拟寄存器的列表。
     pub registers: Vec<LiveReg>,
 }
@@ -67,12 +68,20 @@ impl InterferenceGraph {
     /// 从活跃区间和函数IR构建干扰图。
     pub fn build(func: &VirtRvFunc, intervals: &LiveIntervals, target: &TargetInfo) -> Self {
         let mut graph = Self::default();
+        let total_int_regs = func.slot_count as usize;
+        let total_float_regs = func.fslot_count as usize;
 
         // 1. 为所有虚拟寄存器初始化节点。
-        graph.registers = intervals.intervals.keys().copied().collect();
-        for &reg in &graph.registers {
-            graph.nodes.insert(reg, Node::new());
-        }
+        graph.int_nodes = (0..total_int_regs)
+            .map(|_| Node::new(total_int_regs, total_float_regs))
+            .collect();
+        graph.float_nodes = (0..total_float_regs)
+            .map(|_| Node::new(total_int_regs, total_float_regs))
+            .collect();
+        graph.registers = (0..total_int_regs)
+            .map(|i| LiveReg::Int(Slot(i as u32)))
+            .chain((0..total_float_regs).map(|i| LiveReg::Float(FSlot(i as u32))))
+            .collect();
 
         // 2. 构建干扰边。
         // 遍历所有寄存器对，如果它们的活跃区间相交，则添加一条边。
@@ -91,8 +100,14 @@ impl InterferenceGraph {
                 );
 
                 if same_kind {
-                    let li1 = &intervals.intervals[&reg1];
-                    let li2 = &intervals.intervals[&reg2];
+                    let li1 = match reg1 {
+                        LiveReg::Int(s) => &intervals.int_intervals[s.0 as usize],
+                        LiveReg::Float(f) => &intervals.float_intervals[f.0 as usize],
+                    };
+                    let li2 = match reg2 {
+                        LiveReg::Int(s) => &intervals.int_intervals[s.0 as usize],
+                        LiveReg::Float(f) => &intervals.float_intervals[f.0 as usize],
+                    };
                     if li1.intersects(li2) {
                         graph.add_edge(reg1, reg2);
                     }
@@ -109,7 +124,11 @@ impl InterferenceGraph {
         let caller_saved_float_pregs: Vec<_> = target
             .caller_saved_float
             .iter()
-            .map(|&p| LiveReg::Float(FSlot::from(p)))
+            .map(|&p| {
+                // 物理寄存器编号 (e.g., Ft0=32) 减去浮点寄存器起始编号，得到相对索引 (0-31)。
+                // 这是 interference_graph 所期望的。
+                LiveReg::Float(p.into())
+            })
             .collect();
 
         for &label in &intervals.rpo {
@@ -125,20 +144,26 @@ impl InterferenceGraph {
                     inst,
                     VirtRvInst::Call { .. } | VirtRvInst::CallIndirect { .. }
                 ) {
-                    for (&reg, interval) in &intervals.intervals {
-                        // 如果一个寄存器的活跃区间跨越了调用指令，它就与调用者保存寄存器冲突。
-                        // 我们检查区间是否包含调用指令的整个范围 [inst_index, inst_index + 2)。
+                    // 优化：分别迭代整数和浮点区间
+                    for (i, interval) in intervals.int_intervals.iter().enumerate() {
                         if interval
                             .ranges
                             .iter()
                             .any(|r| r.start <= inst_index && inst_index + 2 <= r.end)
                         {
-                            let clobber_set = match reg {
-                                LiveReg::Int(_) => &caller_saved_general_pregs,
-                                LiveReg::Float(_) => &caller_saved_float_pregs,
-                            };
-                            for &preg in clobber_set {
-                                graph.add_edge(reg, preg);
+                            for &preg in &caller_saved_general_pregs {
+                                graph.add_edge(LiveReg::Int(Slot(i as u32)), preg);
+                            }
+                        }
+                    }
+                    for (i, interval) in intervals.float_intervals.iter().enumerate() {
+                        if interval
+                            .ranges
+                            .iter()
+                            .any(|r| r.start <= inst_index && inst_index + 2 <= r.end)
+                        {
+                            for &preg in &caller_saved_float_pregs {
+                                graph.add_edge(LiveReg::Float(FSlot(i as u32)), preg);
                             }
                         }
                     }
@@ -157,12 +182,8 @@ impl InterferenceGraph {
                         dest: dest_reg,
                         src: src_reg,
                     };
-                    if let Some(node) = graph.nodes.get_mut(&dest_reg) {
-                        node.move_list.insert(mv);
-                    }
-                    if let Some(node) = graph.nodes.get_mut(&src_reg) {
-                        node.move_list.insert(mv);
-                    }
+                    graph.get_node_mut(dest_reg).move_list.insert(mv);
+                    graph.get_node_mut(src_reg).move_list.insert(mv);
                 } else if let VirtRvInst::FmvS(dest, src) = inst {
                     let dest_reg = LiveReg::from(*dest);
                     let src_reg = LiveReg::from(*src);
@@ -170,20 +191,19 @@ impl InterferenceGraph {
                         dest: dest_reg,
                         src: src_reg,
                     };
-                    if let Some(node) = graph.nodes.get_mut(&dest_reg) {
-                        node.move_list.insert(mv);
-                    }
-                    if let Some(node) = graph.nodes.get_mut(&src_reg) {
-                        node.move_list.insert(mv);
-                    }
+                    graph.get_node_mut(dest_reg).move_list.insert(mv);
+                    graph.get_node_mut(src_reg).move_list.insert(mv);
                 }
             }
         }
 
         // 4. 填充溢出成本。
         // 这些成本由之前的 SpillCostAnalysisPass 计算并存储在 VirtRvFunc 中。
-        for (reg, node) in &mut graph.nodes {
-            node.spill_cost = func.spill_costs.get_cost(*reg) as f32;
+        for (i, node) in &mut graph.int_nodes.iter_mut().enumerate() {
+            node.spill_cost = func.spill_costs.get_cost(LiveReg::Int(Slot(i as u32))) as f32;
+        }
+        for (i, node) in &mut graph.float_nodes.iter_mut().enumerate() {
+            node.spill_cost = func.spill_costs.get_cost(LiveReg::Float(FSlot(i as u32))) as f32;
         }
 
         graph
@@ -192,22 +212,37 @@ impl InterferenceGraph {
     /// 在图中添加一条无向干扰边。
     pub fn add_edge(&mut self, u: LiveReg, v: LiveReg) {
         // 确保不是自环，并且边不存在。
-        if u != v && !self.nodes[&u].adjacent.contains(&v) {
+        if u != v && !self.get_node(u).adjacent.contains(v) {
             // --- 修复开始 ---
             // 在增加度数之前，检查节点是否是预着色的。
             // 预着色节点的度被设置为 usize::MAX，不应再增加。
-            let node_u = self.nodes.get_mut(&u).unwrap();
+            let node_u = self.get_node_mut(u);
             if node_u.degree < usize::MAX {
                 node_u.degree += 1;
             }
             node_u.adjacent.insert(v);
 
-            let node_v = self.nodes.get_mut(&v).unwrap();
+            let node_v = self.get_node_mut(v);
             if node_v.degree < usize::MAX {
                 node_v.degree += 1;
             }
             node_v.adjacent.insert(u);
             // --- 修复结束 ---
+        }
+    }
+
+    // 新增：用于访问节点的辅助函数
+    pub fn get_node(&self, reg: LiveReg) -> &Node {
+        match reg {
+            LiveReg::Int(s) => &self.int_nodes[s.0 as usize],
+            LiveReg::Float(f) => &self.float_nodes[f.0 as usize],
+        }
+    }
+
+    pub fn get_node_mut(&mut self, reg: LiveReg) -> &mut Node {
+        match reg {
+            LiveReg::Int(s) => &mut self.int_nodes[s.0 as usize],
+            LiveReg::Float(f) => &mut self.float_nodes[f.0 as usize],
         }
     }
 }

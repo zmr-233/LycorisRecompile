@@ -52,9 +52,9 @@ impl<'a> Lowerer<'a> {
 
     /// 将 `FSlot` (其值现在代表一个物理寄存器) 转换为 `PhysicalReg`。
     fn fslot_to_preg(fs: vr::FSlot) -> CEResult<PhysicalReg> {
-        // 修复：FSlot 的值在分配后已经是完整的物理寄存器 u32 值。
-        // 之前的 `+ PhysicalReg::Ft0` 是错误的。
-        PhysicalReg::try_from(fs.0)
+        // 在分配后，FSlot 保存的是物理寄存器的相对索引 (0-31)。
+        // 我们必须加上浮点寄存器的基址来获得绝对的 PhysicalReg 值。
+        PhysicalReg::try_from(fs.0 + PhysicalReg::Ft0 as u32)
             .map_err(|_| CompilerError::lower_error(format!("无效的浮点物理寄存器索引: {}", fs.0)))
     }
 
