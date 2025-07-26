@@ -11,7 +11,7 @@ rm -f ./overflow.s
 rm -f ./t2.out
 
 # 执行 perf 命令记录性能
-perf record -g -- ./target/debug/compiler --stage asm -o overflow.s --rust-log error -- ./overflow.c > compiler.log 2>&1
+perf record -g -- ./target/debug/compiler --stage asm -o overflow.s --rust-log info -- ./overflow.c > compiler.log 2>&1
 
 # 使用 riscv64-linux-gnu-gcc 编译 overflow.s
 riscv64-linux-gnu-gcc overflow.s -L./thirdparty -lstd2 -o t2.out

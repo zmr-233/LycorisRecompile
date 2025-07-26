@@ -2,7 +2,6 @@ use crate::{
     compiler_log,
     prelude::*,
     register_alloc::{
-        // 修正 1: 导入 LivenessAnalysis 和 LiveRegSet
         liveness::{
             self, LiveReg, LiveRegSet, LivenessAnalysis, get_inst_use_def, get_term_use_def,
         },
@@ -10,8 +9,6 @@ use crate::{
     },
     virtual_rv::ir::{VirtRvBlock, VirtRvFunc, VirtRvInst, VirtRvTerm},
 };
-// 修正 2: 不再需要 HashSet
-// use std::collections::HashSet;
 
 /// 对 Virtual RV IR 进行窥孔优化的 Pass。
 ///
@@ -37,7 +34,6 @@ impl CompilerPass for PeepholePass {
             CompilerError::pipeline_error("Virtual RV program not found for Peephole pass.")
         })?;
 
-        // 初始化目标架构信息，用于获取指令的 use/def
         let target = TargetInfo::new();
 
         for func in vr_prog.funcs.values_mut() {
@@ -57,7 +53,6 @@ impl CompilerPass for PeepholePass {
         _ctx: &CompilerContext,
         _writer: &mut dyn std::io::Write,
     ) -> CEResult<()> {
-        // 此 Pass 就地修改 IR，其结果将在下一个 Pass 的输出中可见。
         Ok(())
     }
 }
@@ -78,23 +73,20 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
         loop {
             let mut changed_in_iteration = false;
 
-            //  1: 对整个函数进行一次完整的活跃性分析。
             let liveness_info = LivenessAnalysis::compute(self.func);
 
-            // 需要收集块标签以避免在迭代时持有对 func 的可变借用。
             let block_labels: Vec<_> = self.func.blocks.keys().copied().collect();
 
             for label in block_labels {
                 let block = self.func.blocks.get_mut(&label).unwrap();
 
-                //  2: 获取该块正确的 live-out 集合，如果不存在则为空集。
                 let live_out = liveness_info
                     .live_out
                     .get(&label)
                     .cloned()
                     .unwrap_or_default();
 
-                //  3: 将正确的 live-out 集合传递给优化函数。
+                // --- 关键修复 2：将此调用改为静态方法调用，以解决借用冲突 ---
                 if Self::eliminate_redundant_moves(block, self.target, live_out) {
                     changed_in_iteration = true;
                 }
@@ -106,28 +98,39 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
         }
     }
 
+    /// --- 关键修复 1：完善副作用检查 ---
+    /// 具有副作用的指令（如函数调用、内存存储）不能被当作死代码消除。
+    /// 注意：`TailCall` 和 `TailCallIndirect` 是块终结符 (`VirtRvTerm`)，
+    /// 而不是普通指令 (`VirtRvInst`)。此优化函数只处理 `block.insts`，
+    /// 不会移除终结符，因此它们不需要在这里检查。
+    fn inst_has_side_effects(inst: &VirtRvInst) -> bool {
+        matches!(
+            inst,
+            // 所有函数调用都有副作用
+            VirtRvInst::Call { .. } | VirtRvInst::CallIndirect { .. }
+            // 所有内存存储都有副作用
+            | VirtRvInst::Sw(..)
+            | VirtRvInst::Sd(..)
+            | VirtRvInst::Fsw(..)
+            // 为安全起见，不移除栈分配伪指令，它对后续栈帧布局至关重要
+            | VirtRvInst::StackAlloc { .. }
+        )
+    }
+
     /// 在一个基本块内执行冗余移动指令消除。
     ///
-    /// 此函数通过一次向后遍历来完成两件事：
-    /// 1.  **消除身份移动**: 移除 `mv r, r` 这样的无用指令。
-    /// 2.  **消除死移动**: 移除 `mv d, s`，如果 `d` 在被移除前从未被使用。
-    ///
     /// 返回 `true` 如果代码被修改，否则返回 `false`。
-    //  4: 修改函数签名以接收正确的 live-out 集合。
+    // --- 关键修复 2：将此方法改回静态方法（不带 &self）---
     fn eliminate_redundant_moves(
         block: &mut VirtRvBlock,
         target: &TargetInfo,
-        // 修正 4: 使用 LiveRegSet
         live_out: LiveRegSet,
     ) -> bool {
         let original_inst_count = block.insts.len();
 
-        // 1. 从正确的块出口活跃集开始反向数据流分析。
         let mut live = live_out;
 
-        // 2. 首先处理终结符，计算出在块中最后一条指令执行前的活跃集。
         let (term_uses, term_defs) = get_term_use_def(&block.term);
-        // live = (live - defs) U uses
         for def in term_defs {
             live.remove(def);
         }
@@ -137,15 +140,12 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
 
         let mut new_insts = Vec::with_capacity(block.insts.len());
 
-        // 3. 从后向前遍历指令。
         for inst in block.insts.iter().rev() {
             let (uses, defs) = get_inst_use_def(inst, target);
             let mut is_dead = false;
 
-            // 检查指令是否是可消除的移动指令或死代码
             if defs.len() == 1 {
                 let def_reg = defs[0];
-                // 检查身份移动
                 if let VirtRvInst::Mv(d, s) = inst {
                     if d == s {
                         is_dead = true;
@@ -156,19 +156,17 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
                     }
                 }
 
-                // 检查死代码：定义的寄存器是否在指令执行后活跃。
-                // 修正 5: 使用 LiveRegSet::contains，它接受值而不是引用。
                 if !is_dead && !live.contains(def_reg) {
-                    is_dead = true;
+                    // 只有当指令没有副作用时，才能将其视为死代码。
+                    if !Self::inst_has_side_effects(inst) {
+                        is_dead = true;
+                    }
                 }
             }
 
             if !is_dead {
-                // 4. 如果指令不是死的，保留它。
                 new_insts.push(inst.clone());
 
-                // 5. 更新 live 集合，为前一条指令计算 live-out。
-                // live = (live - defs) U uses
                 for def in defs {
                     live.remove(def);
                 }
@@ -178,11 +176,9 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
             }
         }
 
-        // 6. 反转新指令列表（因为我们是向后构建的）并替换旧的。
         new_insts.reverse();
         block.insts = new_insts;
 
-        // 7. 比较指令数量以确定是否发生了改变。
         block.insts.len() < original_inst_count
     }
 }
