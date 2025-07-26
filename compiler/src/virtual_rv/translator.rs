@@ -176,12 +176,24 @@ impl<'a> FunctionTranslator<'a> {
                 .inst
                 .clone();
 
-            let vr_label = self.block_map[&block_ref];
-            let mut insts = Vec::new();
+            // --- 修复借用检查器错误 ---
+            // 1. 创建一个临时的 Vec 来收集新生成的指令。
+            let mut new_insts = Vec::new();
             for inst_ref in inst_list {
-                self.translate_instruction(inst_ref, &mut insts)?;
+                // 2. 将指令翻译到这个临时 Vec 中。
+                //    `translate_instruction` 现在可以自由地可变借用 `self`。
+                self.translate_instruction(inst_ref, &mut new_insts)?;
             }
-            self.vr_func.blocks.get_mut(&vr_label).unwrap().insts = insts;
+
+            // 3. 循环结束后，获取对块中真实指令列表的可变引用，
+            //    并将新指令追加进去。
+            let vr_label = self.block_map[&block_ref];
+            self.vr_func
+                .blocks
+                .get_mut(&vr_label)
+                .unwrap()
+                .insts
+                .append(&mut new_insts);
         }
 
         // --- Phase 2: Terminator Translation & Phi Node Elimination ---
@@ -210,7 +222,6 @@ impl<'a> FunctionTranslator<'a> {
     fn init_blocks_and_params(&mut self) -> CEResult<()> {
         // Pre-create all virtual blocks
         for (block_ref, _) in &self.ssa_func.blocks {
-            // 8. *** 关键：使用并递增全局计数器 ***
             let vr_label = vr::VirtRvBlockLabel(*self.next_block_label_id);
             *self.next_block_label_id += 1;
 
@@ -229,31 +240,70 @@ impl<'a> FunctionTranslator<'a> {
         // Allocate virtual registers for function parameters
         let func_ty_data = &self.ssa_ctx.types[self.ssa_func.ty];
         if let TypeData::Function { params, .. } = func_ty_data {
+            let mut entry_insts = Vec::new();
+            let fp_slot = vr::Slot(crate::register_alloc::target_info::PhysicalReg::S0 as u32);
+            let mut int_arg_count = 0;
+            let mut float_arg_count = 0;
+
             for (i, &param_ty) in params.iter().enumerate() {
                 let ssa_val = Value::FnParam(self.ssa_func.id, i);
+
                 if self.ssa_ctx.types[param_ty].is_float() {
-                    let fslot = self.new_fslot();
-                    self.fvalue_map.insert(ssa_val, fslot);
-                    self.vr_func.fargs.push(fslot);
+                    // 这个虚拟寄存器将用于在函数内部持有参数的值。它没有预着色限制。
+                    let value_fslot = self.new_fslot();
+                    self.fvalue_map.insert(ssa_val, value_fslot);
+
+                    if float_arg_count < 8 {
+                        // 这个虚拟寄存器代表物理参数寄存器(如 fa0)，它将被预着色，生命周期极短。
+                        let abi_arg_fslot = self.new_fslot();
+                        self.vr_func.fargs.push(abi_arg_fslot);
+                        // 立即将值从ABI寄存器移动到我们长生命周期的虚拟寄存器中。
+                        entry_insts.push(vr::VirtRvInst::FmvS(value_fslot, abi_arg_fslot));
+                    } else {
+                        // 从栈加载超过8个的参数
+                        let stack_offset = ((float_arg_count - 8) * 8) as i32;
+                        entry_insts.push(vr::VirtRvInst::Flw(value_fslot, fp_slot, stack_offset));
+                    }
+                    float_arg_count += 1;
                 } else {
-                    let slot = self.new_slot();
-                    self.value_map.insert(ssa_val, slot);
-                    self.vr_func.args.push(slot);
+                    // Integer/Pointer
+                    // 这个虚拟寄存器将用于在函数内部持有参数的值。
+                    let value_slot = self.new_slot();
+                    self.value_map.insert(ssa_val, value_slot);
+
+                    if int_arg_count < 8 {
+                        // 这个虚拟寄存器代表物理参数寄存器(如 a0)。
+                        let abi_arg_slot = self.new_slot();
+                        self.vr_func.args.push(abi_arg_slot);
+                        // 立即将值从ABI寄存器移动到我们长生命周期的虚拟寄存器中。
+                        entry_insts.push(vr::VirtRvInst::Mv(value_slot, abi_arg_slot));
+                    } else {
+                        // 从栈加载超过8个的参数
+                        let stack_offset = ((int_arg_count - 8) * 8) as i32;
+                        entry_insts.push(vr::VirtRvInst::Ld(value_slot, fp_slot, stack_offset));
+                    }
+                    int_arg_count += 1;
                 }
             }
+            // 将所有入口移动指令插入到入口块的开头。
+            let entry_label = self.vr_func.entry_block;
+            self.vr_func
+                .blocks
+                .get_mut(&entry_label)
+                .unwrap()
+                .insts
+                .splice(0..0, entry_insts);
         }
 
-        // Allocate virtual registers for all block parameters (Phi nodes)
+        // 为所有块参数(Phi节点)分配虚拟寄存器
         for (block_ref, block) in &self.ssa_func.blocks {
             if let Some(bb) = block.as_basic() {
                 for (i, &param_ty) in bb.params.iter().enumerate() {
                     let ssa_val = Value::BlockParam(block_ref, i);
                     if self.ssa_ctx.types[param_ty].is_float() {
-                        // ：先调用，再插入，避免双重可变借用
                         let fslot = self.new_fslot();
                         self.fvalue_map.insert(ssa_val, fslot);
                     } else {
-                        // ：同样整数槽的分配
                         let slot = self.new_slot();
                         self.value_map.insert(ssa_val, slot);
                     }
@@ -294,7 +344,7 @@ impl<'a> FunctionTranslator<'a> {
                 let dest = self.get_slot_for_inst_result(inst_ref, *ty)?;
                 let ptr_slot = self.materialize_int_operand(ptr, insts)?;
                 if self.ssa_ctx.types[*ty].is_float() {
-                    insts.push(vr::VirtRvInst::Fld(dest.as_fslot(), ptr_slot, 0));
+                    insts.push(vr::VirtRvInst::Flw(dest.as_fslot(), ptr_slot, 0));
                 } else {
                     // 关键：根据类型大小选择 Lw 或 Ld
                     let size = self.ssa_ctx.get_type_size(*ty);
@@ -310,7 +360,7 @@ impl<'a> FunctionTranslator<'a> {
                 let val_ty = self.get_value_type(val)?;
                 if self.ssa_ctx.types[val_ty].is_float() {
                     let val_fslot = self.materialize_float_operand(val, insts)?;
-                    insts.push(vr::VirtRvInst::Fsd(val_fslot, ptr_slot, 0));
+                    insts.push(vr::VirtRvInst::Fsw(val_fslot, ptr_slot, 0));
                 } else {
                     let val_slot = self.materialize_int_operand(val, insts)?;
                     // 关键：根据类型大小选择 Sw 或 Sd
@@ -324,33 +374,8 @@ impl<'a> FunctionTranslator<'a> {
             }
             Instruction::CallDirect { ty, func, args } => {
                 let func_name = &self.ssa_ctx.functions[*func].name;
-                let dest = self.get_call_dest(inst_ref, *ty)?;
-                let (arg_slots, farg_slots) = self.translate_args(&args.0, insts)?;
-                insts.push(vr::VirtRvInst::Call {
-                    dest,
-                    func: vr::VirtRvFuncLabel(func_name.clone()),
-                    args: arg_slots,
-                    fargs: farg_slots,
-                });
-
-                // --- 关键：仅对外部函数进行转换 ---
-                if *ty == self.ssa_ctx.f32_ty {
-                    // 检查被调用的函数是否为外部函数（即没有函数体/基本块）
-                    let called_func = &self.ssa_ctx.functions[*func];
-                    if called_func.blocks.is_empty() {
-                        // 只有当它是外部函数时，才需要将返回的 float 转换为 double
-                        if let vr::CallDest::Float(original_dest_fslot) = dest {
-                            let double_val_fslot = self.new_fslot();
-                            insts.push(vr::VirtRvInst::FcvtDS(
-                                double_val_fslot,
-                                original_dest_fslot,
-                            ));
-                            let ssa_val = Value::InstValue(inst_ref);
-                            self.fvalue_map.insert(ssa_val, double_val_fslot);
-                        }
-                    }
-                    // 如果是内部函数，我们假定它已经返回了一个 double，所以什么都不做。
-                }
+                let func_label = vr::VirtRvFuncLabel(func_name.clone());
+                self.translate_call(inst_ref, *ty, func_label, &args.0, insts)?;
             }
             Instruction::LoadSymbol { ty, symbol } => {
                 let dest_slot = self.get_slot_for_inst_result(inst_ref, *ty)?.as_slot();
@@ -436,27 +461,27 @@ impl<'a> FunctionTranslator<'a> {
             Op::AddF => {
                 let s1 = self.materialize_float_operand(&vals[0], insts)?;
                 let s2 = self.materialize_float_operand(&vals[1], insts)?;
-                insts.push(vr::VirtRvInst::FaddD(dest.as_fslot(), s1, s2));
+                insts.push(vr::VirtRvInst::FaddS(dest.as_fslot(), s1, s2));
             }
             Op::SubF => {
                 let s1 = self.materialize_float_operand(&vals[0], insts)?;
                 let s2 = self.materialize_float_operand(&vals[1], insts)?;
-                insts.push(vr::VirtRvInst::FsubD(dest.as_fslot(), s1, s2));
+                insts.push(vr::VirtRvInst::FsubS(dest.as_fslot(), s1, s2));
             }
             Op::MulF => {
                 let s1 = self.materialize_float_operand(&vals[0], insts)?;
                 let s2 = self.materialize_float_operand(&vals[1], insts)?;
-                insts.push(vr::VirtRvInst::FmulD(dest.as_fslot(), s1, s2));
+                insts.push(vr::VirtRvInst::FmulS(dest.as_fslot(), s1, s2));
             }
             Op::DivF => {
                 let s1 = self.materialize_float_operand(&vals[0], insts)?;
                 let s2 = self.materialize_float_operand(&vals[1], insts)?;
-                insts.push(vr::VirtRvInst::FdivD(dest.as_fslot(), s1, s2));
+                insts.push(vr::VirtRvInst::FdivS(dest.as_fslot(), s1, s2));
             }
             Op::Neg => {
                 if self.ssa_ctx.types[ty].is_float() {
                     let s = self.materialize_float_operand(&vals[0], insts)?;
-                    insts.push(vr::VirtRvInst::FnegD(dest.as_fslot(), s));
+                    insts.push(vr::VirtRvInst::FnegS(dest.as_fslot(), s));
                 } else {
                     let s = self.materialize_int_operand(&vals[0], insts)?;
                     insts.push(vr::VirtRvInst::Neg(dest.as_slot(), s));
@@ -494,16 +519,16 @@ impl<'a> FunctionTranslator<'a> {
                 let s2 = self.materialize_float_operand(&vals[1], insts)?;
                 let final_dest = dest.as_slot();
                 match op {
-                    Op::EqF => insts.push(vr::VirtRvInst::FeqD(final_dest, s1, s2)),
-                    Op::LtF => insts.push(vr::VirtRvInst::FltD(final_dest, s1, s2)),
-                    Op::LeF => insts.push(vr::VirtRvInst::FleD(final_dest, s1, s2)),
+                    Op::EqF => insts.push(vr::VirtRvInst::FeqS(final_dest, s1, s2)),
+                    Op::LtF => insts.push(vr::VirtRvInst::FltS(final_dest, s1, s2)),
+                    Op::LeF => insts.push(vr::VirtRvInst::FleS(final_dest, s1, s2)),
                     Op::NeF => {
                         let tmp = self.new_slot();
-                        insts.push(vr::VirtRvInst::FeqD(tmp, s1, s2));
+                        insts.push(vr::VirtRvInst::FeqS(tmp, s1, s2));
                         insts.push(vr::VirtRvInst::Seqz(final_dest, tmp));
                     }
-                    Op::GtF => insts.push(vr::VirtRvInst::FltD(final_dest, s2, s1)),
-                    Op::GeF => insts.push(vr::VirtRvInst::FleD(final_dest, s2, s1)),
+                    Op::GtF => insts.push(vr::VirtRvInst::FltS(final_dest, s2, s1)),
+                    Op::GeF => insts.push(vr::VirtRvInst::FleS(final_dest, s2, s1)),
                     _ => unreachable!(),
                 }
             }
@@ -523,11 +548,11 @@ impl<'a> FunctionTranslator<'a> {
             }
             Op::I2D => {
                 let s = self.materialize_int_operand(&vals[0], insts)?;
-                insts.push(vr::VirtRvInst::FcvtDW(dest.as_fslot(), s));
+                insts.push(vr::VirtRvInst::FcvtSW(dest.as_fslot(), s));
             }
             Op::D2I(_) => {
                 let s = self.materialize_float_operand(&vals[0], insts)?;
-                insts.push(vr::VirtRvInst::FcvtWD(dest.as_slot(), s));
+                insts.push(vr::VirtRvInst::FcvtWS(dest.as_slot(), s));
             }
             _ => {
                 return Err(CompilerError::lower_error(format!(
@@ -575,6 +600,51 @@ impl<'a> FunctionTranslator<'a> {
         }
         let dest_slot = self.get_slot_for_inst_result(dest_inst, ty)?.as_slot();
         insts.push(vr::VirtRvInst::Mv(dest_slot, current_addr));
+        Ok(())
+    }
+
+    fn translate_call(
+        &mut self,
+        inst_ref: InstRef,
+        ty: TypeRef,
+        func: vr::VirtRvFuncLabel,
+        args: &[Value],
+        insts: &mut Vec<vr::VirtRvInst>,
+    ) -> CEResult<()> {
+        // 1. 准备参数：将 SSA 参数值物化，并为调用接口创建临时寄存器。
+        let (arg_slots, farg_slots) = self.prepare_call_args(args, insts)?;
+
+        // 2. 准备返回值目标：为调用创建一个临时的返回寄存器。
+        let temp_dest = if self.ssa_ctx.types[ty].is_unit() {
+            vr::CallDest::None
+        } else if self.ssa_ctx.types[ty].is_float() {
+            vr::CallDest::Float(self.new_fslot())
+        } else {
+            vr::CallDest::Int(self.new_slot())
+        };
+
+        // 3. 生成 Call 指令，它使用我们准备好的临时寄存器。
+        insts.push(vr::VirtRvInst::Call {
+            dest: temp_dest,
+            func,
+            args: arg_slots,
+            fargs: farg_slots,
+        });
+
+        // 4. 处理返回值：将结果从临时返回寄存器移动到最终的目标寄存器。
+        if !self.ssa_ctx.types[ty].is_unit() {
+            let final_dest_reg = self.get_slot_for_inst_result(inst_ref, ty)?;
+            match temp_dest {
+                vr::CallDest::Int(temp_slot) => {
+                    insts.push(vr::VirtRvInst::Mv(final_dest_reg.as_slot(), temp_slot));
+                }
+                vr::CallDest::Float(temp_fslot) => {
+                    // 我们现在直接将返回的单精度浮点值移动到最终目标寄存器。
+                    insts.push(vr::VirtRvInst::FmvS(final_dest_reg.as_fslot(), temp_fslot));
+                }
+                vr::CallDest::None => {}
+            }
+        }
         Ok(())
     }
 
@@ -662,7 +732,7 @@ impl<'a> FunctionTranslator<'a> {
         Ok(())
     }
 
-        fn handle_phi_nodes(
+    fn handle_phi_nodes(
         &mut self,
         predecessor_ref: BlockRef,
         successor_ref: BlockRef,
@@ -675,7 +745,7 @@ impl<'a> FunctionTranslator<'a> {
 
         let successor_block_data = self.ssa_func.blocks[successor_ref].as_basic().unwrap();
         let predecessor_vr_label = self.block_map[&predecessor_ref];
-        
+
         // 创建一个临时的指令列表，以避免在循环中可变地借用 self。
         let mut insts_to_insert = Vec::new();
 
@@ -688,19 +758,26 @@ impl<'a> FunctionTranslator<'a> {
             if self.ssa_ctx.types[param_ty].is_float() {
                 // 处理浮点值
                 let dest_fslot = self.fvalue_map.get(&ssa_phi_dest).copied().ok_or_else(|| {
-                    CompilerError::lower_error(format!("Destination fslot not found for phi {:?}", ssa_phi_dest))
+                    CompilerError::lower_error(format!(
+                        "Destination fslot not found for phi {:?}",
+                        ssa_phi_dest
+                    ))
                 })?;
                 // 将源 SSA 值物化为一个虚拟寄存器
-                let src_fslot = self.materialize_float_operand(ssa_phi_src, &mut insts_to_insert)?;
-                
-                // 生成一个 `fmv.d` 指令，除非源和目标是同一个寄存器。
+                let src_fslot =
+                    self.materialize_float_operand(ssa_phi_src, &mut insts_to_insert)?;
+
+                // 生成一个 `fmv.s` 指令，除非源和目标是同一个寄存器。
                 if dest_fslot != src_fslot {
-                    insts_to_insert.push(vr::VirtRvInst::FmvD(dest_fslot, src_fslot));
+                    insts_to_insert.push(vr::VirtRvInst::FmvS(dest_fslot, src_fslot));
                 }
             } else {
                 // 处理整数/指针值
                 let dest_slot = self.value_map.get(&ssa_phi_dest).copied().ok_or_else(|| {
-                     CompilerError::lower_error(format!("Destination slot not found for phi {:?}", ssa_phi_dest))
+                    CompilerError::lower_error(format!(
+                        "Destination slot not found for phi {:?}",
+                        ssa_phi_dest
+                    ))
                 })?;
                 // 将源 SSA 值物化为一个虚拟寄存器
                 let src_slot = self.materialize_int_operand(ssa_phi_src, &mut insts_to_insert)?;
@@ -719,7 +796,7 @@ impl<'a> FunctionTranslator<'a> {
             .unwrap()
             .insts
             .append(&mut insts_to_insert);
-            
+
         Ok(())
     }
 
@@ -785,15 +862,12 @@ impl<'a> FunctionTranslator<'a> {
                 let temp_slot = self.new_slot();
                 insts.push(vr::VirtRvInst::Li(temp_slot, f.to_bits() as i64));
 
-                // 2. 将这些位从整数寄存器移动到一个临时的浮点寄存器。
-                //    这个寄存器现在持有一个单精度值。
-                let temp_fslot = self.new_fslot();
-                insts.push(vr::VirtRvInst::FmvXW(temp_fslot, temp_slot));
-
-                // 3. (关键) 将单精度值转换为双精度值。
+                // 2. 将这些位从整数寄存器移动到一个浮点寄存器。
+                //    这个寄存器现在持有单精度浮点值的位模式。
                 let final_fslot = self.new_fslot();
-                insts.push(vr::VirtRvInst::FcvtDS(final_fslot, temp_fslot));
+                insts.push(vr::VirtRvInst::FmvXW(final_fslot, temp_slot));
 
+                // 3. 移除到双精度的转换，直接使用单精度值。
                 Ok(final_fslot)
             }
             _ => self.get_fslot_for_val(val),
@@ -844,6 +918,90 @@ impl<'a> FunctionTranslator<'a> {
             }
         }
         Ok((arg_slots, farg_slots))
+    }
+    /// 新增：为函数调用准备参数，返回用于 Call 指令的临时寄存器列表。
+    /// 这个函数会生成必要的 `mv` 和 `sd`/`fsd` 指令。
+    fn prepare_call_args(
+        &mut self,
+        args: &[Value],
+        insts: &mut Vec<vr::VirtRvInst>,
+    ) -> CEResult<(Vec<vr::Slot>, Vec<vr::FSlot>)> {
+        let mut call_reg_args = Vec::new();
+        let mut call_freg_args = Vec::new();
+        let mut int_arg_count = 0;
+        let mut float_arg_count = 0;
+        let sp_slot = vr::Slot(crate::register_alloc::target_info::PhysicalReg::Sp as u32);
+
+        for arg in args {
+            let ty = self.get_value_type(arg)?;
+            if self.ssa_ctx.types[ty].is_float() {
+                let src_fslot = self.materialize_float_operand(arg, insts)?;
+                if float_arg_count < 8 {
+                    // 参数通过寄存器传递
+                    let temp_fslot = self.new_fslot();
+                    insts.push(vr::VirtRvInst::FmvS(temp_fslot, src_fslot));
+                    call_freg_args.push(temp_fslot);
+                } else {
+                    // 参数通过栈传递
+                    let stack_offset = ((float_arg_count - 8) * 8) as i32;
+                    insts.push(vr::VirtRvInst::Fsw(src_fslot, sp_slot, stack_offset));
+                }
+                float_arg_count += 1;
+            } else {
+                let src_slot = self.materialize_int_operand(arg, insts)?;
+                if int_arg_count < 8 {
+                    // 参数通过寄存器传递
+                    let temp_slot = self.new_slot();
+                    insts.push(vr::VirtRvInst::Mv(temp_slot, src_slot));
+                    call_reg_args.push(temp_slot);
+                } else {
+                    // 参数通过栈传递
+                    let stack_offset = ((int_arg_count - 8) * 8) as i32;
+                    insts.push(vr::VirtRvInst::Sd(src_slot, sp_slot, stack_offset));
+                }
+                int_arg_count += 1;
+            }
+        }
+        Ok((call_reg_args, call_freg_args))
+    }
+    fn translate_args_with_stack_passing(
+        &mut self,
+        args: &[Value],
+        insts: &mut Vec<vr::VirtRvInst>,
+    ) -> CEResult<(Vec<vr::Slot>, Vec<vr::FSlot>)> {
+        let mut register_args = Vec::new();
+        let mut fregister_args = Vec::new();
+        let mut int_arg_count = 0;
+        let mut float_arg_count = 0;
+        let sp_slot = vr::Slot(crate::register_alloc::target_info::PhysicalReg::Sp as u32);
+
+        for arg in args {
+            let ty = self.get_value_type(arg)?;
+            if self.ssa_ctx.types[ty].is_float() {
+                let farg_slot = self.materialize_float_operand(arg, insts)?;
+                if float_arg_count < 8 {
+                    fregister_args.push(farg_slot);
+                } else {
+                    // 第9个及以后的浮点参数，存入栈中
+                    // 注意：偏移量是相对于当前 sp 的
+                    let stack_offset = ((float_arg_count - 8) * 8) as i32;
+                    // 修复：使用 Fsw (Store Word) 而不是 Fsd (Store Double)
+                    insts.push(vr::VirtRvInst::Fsw(farg_slot, sp_slot, stack_offset));
+                }
+                float_arg_count += 1;
+            } else {
+                let arg_slot = self.materialize_int_operand(arg, insts)?;
+                if int_arg_count < 8 {
+                    register_args.push(arg_slot);
+                } else {
+                    // 第9个及以后的整数/指针参数，存入栈中
+                    let stack_offset = ((int_arg_count - 8) * 8) as i32;
+                    insts.push(vr::VirtRvInst::Sd(arg_slot, sp_slot, stack_offset));
+                }
+                int_arg_count += 1;
+            }
+        }
+        Ok((register_args, fregister_args))
     }
 
     fn get_call_dest(&mut self, inst_ref: InstRef, ty: TypeRef) -> CEResult<vr::CallDest> {

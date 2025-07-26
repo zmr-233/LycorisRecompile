@@ -87,23 +87,21 @@ pub enum AsmInst {
     Bltu(PhysicalReg, PhysicalReg, String),
     Bgeu(PhysicalReg, PhysicalReg, String),
 
-    // --- 浮点操作 (双精度) ---
-    FaddD(PhysicalReg, PhysicalReg, PhysicalReg),
-    FsubD(PhysicalReg, PhysicalReg, PhysicalReg),
-    FmulD(PhysicalReg, PhysicalReg, PhysicalReg),
-    FdivD(PhysicalReg, PhysicalReg, PhysicalReg),
-    FeqD(PhysicalReg, PhysicalReg, PhysicalReg),
-    FltD(PhysicalReg, PhysicalReg, PhysicalReg),
-    FleD(PhysicalReg, PhysicalReg, PhysicalReg),
-    Fld(PhysicalReg, PhysicalReg, i32), // 加载双精度
-    Fsd(PhysicalReg, PhysicalReg, i32), // 存储双精度
-    FnegD(PhysicalReg, PhysicalReg),
+    // --- 浮点操作 (单精度) ---
+    FaddS(PhysicalReg, PhysicalReg, PhysicalReg),
+    FsubS(PhysicalReg, PhysicalReg, PhysicalReg),
+    FmulS(PhysicalReg, PhysicalReg, PhysicalReg),
+    FdivS(PhysicalReg, PhysicalReg, PhysicalReg),
+    FeqS(PhysicalReg, PhysicalReg, PhysicalReg),
+    FltS(PhysicalReg, PhysicalReg, PhysicalReg),
+    FleS(PhysicalReg, PhysicalReg, PhysicalReg),
+    Flw(PhysicalReg, PhysicalReg, i32), // 加载单精度
+    Fsw(PhysicalReg, PhysicalReg, i32), // 存储单精度
+    FnegS(PhysicalReg, PhysicalReg),
 
     // --- 类型转换 ---
-    FcvtDS(PhysicalReg, PhysicalReg), // single to double
-    FcvtSD(PhysicalReg, PhysicalReg), // 新增: double to single
-    FcvtDW(PhysicalReg, PhysicalReg), // f-dest, i-src
-    FcvtWD(PhysicalReg, PhysicalReg), // i-dest, f-src
+    FcvtSW(PhysicalReg, PhysicalReg), // f-dest, i-src
+    FcvtWS(PhysicalReg, PhysicalReg), // i-dest, f-src
     FmvXW(PhysicalReg, PhysicalReg),
     FmvWX(PhysicalReg, PhysicalReg),
 
@@ -114,8 +112,8 @@ pub enum AsmInst {
     La(PhysicalReg, String),
     /// 移动: `mv rd, rs`
     Mv(PhysicalReg, PhysicalReg),
-    /// 浮点移动: `fmv.d rd, rs`
-    FmvD(PhysicalReg, PhysicalReg),
+    /// 浮点移动: `fmv.s rd, rs`
+    FmvS(PhysicalReg, PhysicalReg),
     /// 跳转: `j label`
     J(String),
     /// 调用: `call symbol`
@@ -296,28 +294,26 @@ impl fmt::Display for AsmInst {
             Bltu(s1, s2, l) => format_b!("bltu", s1, s2, l),
             Bgeu(s1, s2, l) => format_b!("bgeu", s1, s2, l),
 
-            FaddD(d, s1, s2) => format_r!("fadd.d", d, s1, s2),
-            FsubD(d, s1, s2) => format_r!("fsub.d", d, s1, s2),
-            FmulD(d, s1, s2) => format_r!("fmul.d", d, s1, s2),
-            FdivD(d, s1, s2) => format_r!("fdiv.d", d, s1, s2),
-            FeqD(d, s1, s2) => format_r!("feq.d", d, s1, s2),
-            FltD(d, s1, s2) => format_r!("flt.d", d, s1, s2),
-            FleD(d, s1, s2) => format_r!("fle.d", d, s1, s2),
-            Fld(d, base, off) => format_mem!("fld", d, base, off),
-            Fsd(s, base, off) => format_mem!("fsd", s, base, off),
-            FnegD(d, s) => format_u!("fneg.d", d, s),
+            FaddS(d, s1, s2) => format_r!("fadd.s", d, s1, s2),
+            FsubS(d, s1, s2) => format_r!("fsub.s", d, s1, s2),
+            FmulS(d, s1, s2) => format_r!("fmul.s", d, s1, s2),
+            FdivS(d, s1, s2) => format_r!("fdiv.s", d, s1, s2),
+            FeqS(d, s1, s2) => format_r!("feq.s", d, s1, s2),
+            FltS(d, s1, s2) => format_r!("flt.s", d, s1, s2),
+            FleS(d, s1, s2) => format_r!("fle.s", d, s1, s2),
+            Flw(d, base, off) => format_mem!("flw", d, base, off),
+            Fsw(s, base, off) => format_mem!("fsw", s, base, off),
+            FnegS(d, s) => format_u!("fneg.s", d, s),
 
-            FcvtDS(d, s) => format_u!("fcvt.d.s", d, s),
-            FcvtSD(d, s) => format_u!("fcvt.s.d", d, s),
-            FcvtDW(d, s) => format_u!("fcvt.d.w", d, s),
-            FcvtWD(d, s) => format_u!("fcvt.w.d", d, s),
+            FcvtSW(d, s) => format_u!("fcvt.s.w", d, s),
+            FcvtWS(d, s) => format_u!("fcvt.w.s", d, s),
             FmvXW(d, s) => format_u!("fmv.x.w", d, s),
             FmvWX(d, s) => format_u!("fmv.w.x", d, s),
 
             Li(d, i) => write!(f, "    li {}, {}", d, i),
             La(d, l) => write!(f, "    la {}, {}", d, l),
             Mv(d, s) => format_u!("mv", d, s),
-            FmvD(d, s) => format_u!("fmv.d", d, s),
+            FmvS(d, s) => format_u!("fmv.s", d, s),
             J(l) => write!(f, "    j {}", l),
             Call(l) => write!(f, "    call {}", l),
             Ret => write!(f, "    ret"),

@@ -51,12 +51,12 @@ impl SSAOptimizerPass {
                 // 这为后续 Pass 提供了更干净的 IR，提高了效率。
                Box::new(DcePass::new()),
                 // 阶段 3: 构建内存依赖图，为内存优化做准备。
-             // Box::new(MemorySSAAnalysis::new()),
+              Box::new(MemorySSAAnalysis::new()),
                 // 阶段 4: 利用内存依赖图进行优化（如 RLE, DSE）。
-               //Box::new(MemorySSAOptimizer::new()),
+               Box::new(MemorySSAOptimizer::new()),
                 // 阶段 5: 再次运行 DCE，清理内存优化可能产生的死代码。
                 // 这是确保最终 IR 干净的关键一步。
-               // Box::new(DcePass::new()),
+                Box::new(DcePass::new()),
                 // 新增阶段 6: 在所有优化之后，为寄存器分配准备溢出成本信息。
             Box::new(SpillCostAnalysisPass::new()),
             ],

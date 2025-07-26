@@ -169,33 +169,33 @@ impl VirtRvInst {
                 *src = expect_int!(ops[0]);
                 *base = expect_int!(ops[1]);
             }
-            Fld(d, base, _) => {
+            Flw(d, base, _) => {
                 *d = expect_float!(ops[0]);
                 *base = expect_int!(ops[1]);
             }
-            Fsd(src, base, _) => {
+            Fsw(src, base, _) => {
                 *src = expect_float!(ops[0]);
                 *base = expect_int!(ops[1]);
             }
-            FaddD(d, s1, s2) | FsubD(d, s1, s2) | FmulD(d, s1, s2) | FdivD(d, s1, s2) => {
+            FaddS(d, s1, s2) | FsubS(d, s1, s2) | FmulS(d, s1, s2) | FdivS(d, s1, s2) => {
                 *d = expect_float!(ops[0]);
                 *s1 = expect_float!(ops[1]);
                 *s2 = expect_float!(ops[2]);
             }
-            FeqD(d, s1, s2) | FltD(d, s1, s2) | FleD(d, s1, s2) => {
+            FeqS(d, s1, s2) | FltS(d, s1, s2) | FleS(d, s1, s2) => {
                 *d = expect_int!(ops[0]);
                 *s1 = expect_float!(ops[1]);
                 *s2 = expect_float!(ops[2]);
             }
-            FcvtDS(d, s) | FnegD(d, s) | FmvD(d, s) => {
+            FnegS(d, s) | FmvS(d, s) => {
                 *d = expect_float!(ops[0]);
                 *s = expect_float!(ops[1]);
             }
-            FcvtDW(d, s) => {
+            FcvtSW(d, s) => {
                 *d = expect_float!(ops[0]);
                 *s = expect_int!(ops[1]);
             }
-            FcvtWD(d, s) => {
+            FcvtWS(d, s) => {
                 *d = expect_int!(ops[0]);
                 *s = expect_float!(ops[1]);
             }
@@ -292,7 +292,6 @@ impl fmt::Display for CallDest {
 }
 
 impl fmt::Display for VirtRvFunc {
-    
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // 格式化函数签名
         let args: Vec<String> = self.args.iter().map(|s| s.to_string()).collect();
@@ -384,25 +383,24 @@ impl fmt::Display for VirtRvInst {
             Sw(s, base, off) => format_mem!("sw", s, off, base),
             Ld(d, base, off) => format_mem!("ld", d, off, base), // 新增
             Sd(s, base, off) => format_mem!("sd", s, off, base), // 新增
-            Fld(d, base, off) => format_mem!("fld", d, off, base),
-            Fsd(s, base, off) => format_mem!("fsd", s, off, base),
-            FaddD(d, s1, s2) => format_r!("fadd.d", d, s1, s2),
-            FsubD(d, s1, s2) => format_r!("fsub.d", d, s1, s2),
-            FmulD(d, s1, s2) => format_r!("fmul.d", d, s1, s2),
-            FdivD(d, s1, s2) => format_r!("fdiv.d", d, s1, s2),
-            FeqD(d, s1, s2) => format_r!("feq.d", d, s1, s2),
-            FltD(d, s1, s2) => format_r!("flt.d", d, s1, s2),
-            FleD(d, s1, s2) => format_r!("fle.d", d, s1, s2),
-            FcvtDS(d, s) => format_u!("fcvt.d.s", d, s), // 新增
-            FcvtDW(d, s) => format_u!("fcvt.d.w", d, s),
-            FcvtWD(d, s) => format_u!("fcvt.w.d", d, s),
+            Flw(d, base, off) => format_mem!("flw", d, off, base),
+            Fsw(s, base, off) => format_mem!("fsw", s, off, base),
+            FaddS(d, s1, s2) => format_r!("fadd.s", d, s1, s2),
+            FsubS(d, s1, s2) => format_r!("fsub.s", d, s1, s2),
+            FmulS(d, s1, s2) => format_r!("fmul.s", d, s1, s2),
+            FdivS(d, s1, s2) => format_r!("fdiv.s", d, s1, s2),
+            FeqS(d, s1, s2) => format_r!("feq.s", d, s1, s2),
+            FltS(d, s1, s2) => format_r!("flt.s", d, s1, s2),
+            FleS(d, s1, s2) => format_r!("fle.s", d, s1, s2),
             SextW(d, s) => format_u!("sext.w", d, s),
             Neg(d, s) => format_u!("neg", d, s),
-            FnegD(d, s) => format_u!("fneg.d", d, s),
+            FnegS(d, s) => format_u!("fneg.s", d, s),
             Mv(d, s) => format_u!("mv", d, s),
-            FmvD(d, s) => format_u!("fmv.d", d, s),
+            FmvS(d, s) => format_u!("fmv.s", d, s),
             FmvXW(d, s) => format_u!("fmv.w.x", d, s),
             FmvWX(d, s) => format_u!("fmv.x.w", d, s),
+            FcvtSW(d, s) => format_u!("fcvt.s.w", d, s),
+            FcvtWS(d, s) => format_u!("fcvt.w.s", d, s),
             Li(d, i) => write!(f, "li {}, {}", d, i),
             La(d, l) => write!(f, "la {}, {}", d, l),
             Lga(d, l) => write!(f, "la {}, {}", d, l),

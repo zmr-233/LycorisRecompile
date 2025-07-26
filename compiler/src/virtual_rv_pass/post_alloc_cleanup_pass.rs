@@ -185,7 +185,8 @@ impl PostAllocCleanupPass {
         offset: i32,
     ) {
         if offset >= -2048 && offset <= 2047 {
-            instructions.push(VirtRvInst::Fsd(reg.into(), base.into(), offset));
+            // 修复：使用 Fsw
+            instructions.push(VirtRvInst::Fsw(reg.into(), base.into(), offset));
         } else {
             let temp_reg = PhysicalReg::T6;
             instructions.push(VirtRvInst::Li(temp_reg.into(), offset as i64));
@@ -194,7 +195,8 @@ impl PostAllocCleanupPass {
                 base.into(),
                 temp_reg.into(),
             ));
-            instructions.push(VirtRvInst::Fsd(reg.into(), temp_reg.into(), 0));
+            // 修复：使用 Fsw
+            instructions.push(VirtRvInst::Fsw(reg.into(), temp_reg.into(), 0));
         }
     }
 
@@ -206,7 +208,8 @@ impl PostAllocCleanupPass {
         offset: i32,
     ) {
         if offset >= -2048 && offset <= 2047 {
-            instructions.push(VirtRvInst::Fld(reg.into(), base.into(), offset));
+            // 修复：使用 Flw
+            instructions.push(VirtRvInst::Flw(reg.into(), base.into(), offset));
         } else {
             let temp_reg = PhysicalReg::T6;
             instructions.push(VirtRvInst::Li(temp_reg.into(), offset as i64));
@@ -215,21 +218,35 @@ impl PostAllocCleanupPass {
                 base.into(),
                 temp_reg.into(),
             ));
-            instructions.push(VirtRvInst::Fld(reg.into(), temp_reg.into(), 0));
+            // 修复：使用 Flw
+            instructions.push(VirtRvInst::Flw(reg.into(), temp_reg.into(), 0));
         }
     }
 
     /// 为函数生成序言和尾声。
     fn generate_prologue_epilogue(func: &mut VirtRvFunc, target: &TargetInfo) {
-        // --- 1. 收集需要保存的寄存器 ---
+        // --- 1. 收集需要保存的寄存器 和 新增：计算传出参数所需的最大栈空间 ---
         let mut used_int_callee_saved = HashSet::new();
         let mut used_float_callee_saved = HashSet::new();
         let mut has_call = false;
+        let mut max_outgoing_arg_stack_size = 0u32;
 
         for block in func.blocks.values() {
+            let mut current_outgoing_size = 0;
             for inst in &block.insts {
+                // 在遇到 call 指令时，重置当前调用所需的栈空间
                 if let VirtRvInst::Call { .. } | VirtRvInst::CallIndirect { .. } = inst {
                     has_call = true;
+                    max_outgoing_arg_stack_size =
+                        max_outgoing_arg_stack_size.max(current_outgoing_size);
+                    current_outgoing_size = 0; // Reset for next call
+                }
+                // 累加 sd/fsw 到 sp 的指令，计算传出参数大小
+                // 修复：使用 Fsw
+                if let VirtRvInst::Sd(_, base, _) | VirtRvInst::Fsw(_, base, _) = inst {
+                    if base.0 == target.stack_pointer_reg as u32 {
+                        current_outgoing_size += 8;
+                    }
                 }
                 let (uses, defs) = crate::register_alloc::liveness::get_inst_use_def(inst, target);
                 for reg in uses.into_iter().chain(defs) {
@@ -255,7 +272,8 @@ impl PostAllocCleanupPass {
         let needs_stack_frame = !used_int_callee_saved.is_empty()
             || !used_float_callee_saved.is_empty()
             || locals_size > 0
-            || spill_size > 0;
+            || spill_size > 0
+            || max_outgoing_arg_stack_size > 0; // 新增条件
 
         if !needs_stack_frame {
             return;
@@ -272,8 +290,11 @@ impl PostAllocCleanupPass {
         let saved_float_regs_size = (float_regs_to_save.len() * 8) as u32;
         let saved_regs_total_size = saved_int_regs_size + saved_float_regs_size;
 
-        // 最终栈大小 = 保存寄存器区 + 局部变量区 + 溢出区，然后16字节对齐
-        let total_stack_size = (saved_regs_total_size + locals_size + spill_size + 15) & !15;
+        // --- 修改开始: 在总栈大小中包含传出参数空间 ---
+        let total_stack_size =
+            (saved_regs_total_size + locals_size + spill_size + max_outgoing_arg_stack_size + 15)
+                & !15;
+        // --- 修改结束 ---
         func.layout.stack_size = total_stack_size;
 
         // --- 3. 修正局部变量和溢出槽的偏移量 ---
@@ -325,7 +346,8 @@ impl PostAllocCleanupPass {
                 if let Some(val_fslot) = *float_val {
                     let ret_preg = target.float_return_val_reg;
                     if val_fslot.to_physical_reg().map_or(false, |p| p != ret_preg) {
-                        epilogue_insts.push(VirtRvInst::FmvD(ret_preg.into(), val_fslot.into()));
+                        // 修复：使用 FmvS
+                        epilogue_insts.push(VirtRvInst::FmvS(ret_preg.into(), val_fslot.into()));
                     }
                 }
 
@@ -355,26 +377,37 @@ impl PostAllocCleanupPass {
         for block in func.blocks.values_mut() {
             for inst in &mut block.insts {
                 match inst {
-                    // 局部变量的 addi 指令
-                    VirtRvInst::Addi(d, s, off) if *s == fp_slot => {
+                    // 局部变量的 addi 指令 (偏移量为负)
+                    VirtRvInst::Addi(d, s, off) if *s == fp_slot && *off < 0 => {
                         *off -= adjustment;
                     }
-                    // 溢出槽的 ld/sd 指令
-                    VirtRvInst::Ld(_, base, off) if *base == fp_slot => *off -= adjustment,
-                    VirtRvInst::Sd(_, base, off) if *base == fp_slot => *off -= adjustment,
-                    VirtRvInst::Fld(_, base, off) if *base == fp_slot => *off -= adjustment,
-                    VirtRvInst::Fsd(_, base, off) if *base == fp_slot => *off -= adjustment,
+                    // 溢出槽或局部变量的 ld/sd 指令 (偏移量为负)
+                    VirtRvInst::Ld(_, base, off) if *base == fp_slot && *off < 0 => {
+                        *off -= adjustment
+                    }
+                    VirtRvInst::Sd(_, base, off) if *base == fp_slot && *off < 0 => {
+                        *off -= adjustment
+                    }
+                    // 修复：使用 Flw 和 Fsw
+                    VirtRvInst::Flw(_, base, off) if *base == fp_slot && *off < 0 => {
+                        *off -= adjustment
+                    }
+                    VirtRvInst::Fsw(_, base, off) if *base == fp_slot && *off < 0 => {
+                        *off -= adjustment
+                    }
+                    // 其他指令，或偏移量为正的指令（传入参数），保持不变
                     _ => {}
                 }
             }
         }
     }
 
-    /// 判断一条指令是否是 `mv reg, reg` 或 `fmv.d freg, freg`。
+    /// 判断一条指令是否是 `mv reg, reg` 或 `fmv.s freg, freg`。
     fn is_identity_move(inst: &VirtRvInst) -> bool {
         match inst {
             VirtRvInst::Mv(d, s) => d == s,
-            VirtRvInst::FmvD(d, s) => d == s,
+            // 修复：使用 FmvS
+            VirtRvInst::FmvS(d, s) => d == s,
             _ => false,
         }
     }

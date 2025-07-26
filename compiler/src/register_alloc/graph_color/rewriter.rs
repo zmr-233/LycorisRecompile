@@ -43,7 +43,7 @@ impl<'a> Rewriter<'a> {
         }
     }
 
-        pub fn rewrite_for_spills(
+    pub fn rewrite_for_spills(
         func: &mut VirtRvFunc,
         spills: &HashSet<LiveReg>,
         target: &TargetInfo,
@@ -104,7 +104,7 @@ impl<'a> Rewriter<'a> {
                         };
                         let load_inst = match new_temp {
                             LiveReg::Int(s) => VirtRvInst::Ld(s, fp_slot, offset),
-                            LiveReg::Float(f) => VirtRvInst::Fld(f, fp_slot, offset),
+                            LiveReg::Float(f) => VirtRvInst::Flw(f, fp_slot, offset),
                         };
                         new_insts.push(load_inst);
 
@@ -138,7 +138,7 @@ impl<'a> Rewriter<'a> {
                         // 在指令执行后，需要将临时寄存器中的新值存回栈中
                         let store_inst = match temp_reg {
                             LiveReg::Int(s) => VirtRvInst::Sd(s, fp_slot, offset),
-                            LiveReg::Float(f) => VirtRvInst::Fsd(f, fp_slot, offset),
+                            LiveReg::Float(f) => VirtRvInst::Fsw(f, fp_slot, offset),
                         };
                         stores_to_add.push(store_inst);
                     }
@@ -172,7 +172,7 @@ impl<'a> Rewriter<'a> {
                         };
                         let load_inst = match new_temp {
                             LiveReg::Int(s) => VirtRvInst::Ld(s, fp_slot, offset),
-                            LiveReg::Float(f) => VirtRvInst::Fld(f, fp_slot, offset),
+                            LiveReg::Float(f) => VirtRvInst::Flw(f, fp_slot, offset),
                         };
                         prefix_insts.push(load_inst);
                         block.term.remap_operands(&HashMap::from([(*u, new_temp)]));
@@ -202,7 +202,7 @@ impl<'a> Rewriter<'a> {
     fn is_coalesced_move(&self, inst: &VirtRvInst) -> bool {
         match inst {
             VirtRvInst::Mv(d, s) => self.p_slot(*d) == self.p_slot(*s),
-            VirtRvInst::FmvD(d, s) => self.p_fslot(*d) == self.p_fslot(*s),
+            VirtRvInst::FmvS(d, s) => self.p_fslot(*d) == self.p_fslot(*s),
             _ => false,
         }
     }
@@ -253,20 +253,19 @@ impl<'a> Rewriter<'a> {
             Sw(s, b, o) => Sw(self.p_slot(s), self.p_slot(b), o),
             Ld(d, b, o) => Ld(self.p_slot(d), self.p_slot(b), o),
             Sd(s, b, o) => Sd(self.p_slot(s), self.p_slot(b), o),
-            Fld(d, b, o) => Fld(self.p_fslot(d), self.p_slot(b), o),
-            Fsd(s, b, o) => Fsd(self.p_fslot(s), self.p_slot(b), o),
-            FaddD(d, s1, s2) => FaddD(self.p_fslot(d), self.p_fslot(s1), self.p_fslot(s2)),
-            FsubD(d, s1, s2) => FsubD(self.p_fslot(d), self.p_fslot(s1), self.p_fslot(s2)),
-            FmulD(d, s1, s2) => FmulD(self.p_fslot(d), self.p_fslot(s1), self.p_fslot(s2)),
-            FdivD(d, s1, s2) => FdivD(self.p_fslot(d), self.p_fslot(s1), self.p_fslot(s2)),
-            FeqD(d, s1, s2) => FeqD(self.p_slot(d), self.p_fslot(s1), self.p_fslot(s2)),
-            FltD(d, s1, s2) => FltD(self.p_slot(d), self.p_fslot(s1), self.p_fslot(s2)),
-            FleD(d, s1, s2) => FleD(self.p_slot(d), self.p_fslot(s1), self.p_fslot(s2)),
-            FcvtDS(d, s) => FcvtDS(self.p_fslot(d), self.p_fslot(s)),
-            FcvtDW(d, s) => FcvtDW(self.p_fslot(d), self.p_slot(s)),
-            FcvtWD(d, s) => FcvtWD(self.p_slot(d), self.p_fslot(s)),
-            FnegD(d, s) => FnegD(self.p_fslot(d), self.p_fslot(s)),
-            FmvD(d, s) => FmvD(self.p_fslot(d), self.p_fslot(s)),
+            Flw(d, b, o) => Flw(self.p_fslot(d), self.p_slot(b), o),
+            Fsw(s, b, o) => Fsw(self.p_fslot(s), self.p_slot(b), o),
+            FaddS(d, s1, s2) => FaddS(self.p_fslot(d), self.p_fslot(s1), self.p_fslot(s2)),
+            FsubS(d, s1, s2) => FsubS(self.p_fslot(d), self.p_fslot(s1), self.p_fslot(s2)),
+            FmulS(d, s1, s2) => FmulS(self.p_fslot(d), self.p_fslot(s1), self.p_fslot(s2)),
+            FdivS(d, s1, s2) => FdivS(self.p_fslot(d), self.p_fslot(s1), self.p_fslot(s2)),
+            FeqS(d, s1, s2) => FeqS(self.p_slot(d), self.p_fslot(s1), self.p_fslot(s2)),
+            FltS(d, s1, s2) => FltS(self.p_slot(d), self.p_fslot(s1), self.p_fslot(s2)),
+            FleS(d, s1, s2) => FleS(self.p_slot(d), self.p_fslot(s1), self.p_fslot(s2)),
+            FcvtSW(d, s) => FcvtSW(self.p_fslot(d), self.p_slot(s)),
+            FcvtWS(d, s) => FcvtWS(self.p_slot(d), self.p_fslot(s)),
+            FnegS(d, s) => FnegS(self.p_fslot(d), self.p_fslot(s)),
+            FmvS(d, s) => FmvS(self.p_fslot(d), self.p_fslot(s)),
             FmvXW(d, s) => FmvXW(self.p_fslot(d), self.p_slot(s)),
             FmvWX(d, s) => FmvWX(self.p_slot(d), self.p_fslot(s)),
             Li(d, i) => Li(self.p_slot(d), i),
@@ -412,40 +411,36 @@ impl Remapable for VirtRvInst {
                 remap_s(b);
             }
             // Float Load/Store
-            Fld(d, b, _) => {
+            Flw(d, b, _) => {
                 remap_f(d);
                 remap_s(b);
             }
-            Fsd(s, b, _) => {
+            Fsw(s, b, _) => {
                 remap_f(s);
                 remap_s(b);
             }
             // Float R-Type
-            FaddD(d, s1, s2) | FsubD(d, s1, s2) | FmulD(d, s1, s2) | FdivD(d, s1, s2) => {
+            FaddS(d, s1, s2) | FsubS(d, s1, s2) | FmulS(d, s1, s2) | FdivS(d, s1, s2) => {
                 remap_f(d);
                 remap_f(s1);
                 remap_f(s2);
             }
             // Float Compare
-            FeqD(d, s1, s2) | FltD(d, s1, s2) | FleD(d, s1, s2) => {
+            FeqS(d, s1, s2) | FltS(d, s1, s2) | FleS(d, s1, s2) => {
                 remap_s(d);
                 remap_f(s1);
                 remap_f(s2);
             }
             // Float Unary/Convert
-            FcvtDS(d, s) => {
-                remap_f(d);
-                remap_f(s);
-            }
-            FcvtDW(d, s) => {
+            FcvtSW(d, s) => {
                 remap_f(d);
                 remap_s(s);
             }
-            FcvtWD(d, s) => {
+            FcvtWS(d, s) => {
                 remap_s(d);
                 remap_f(s);
             }
-            FnegD(d, s) | FmvD(d, s) => {
+            FnegS(d, s) | FmvS(d, s) => {
                 remap_f(d);
                 remap_f(s);
             }
@@ -462,7 +457,7 @@ impl Remapable for VirtRvInst {
                 dest, args, fargs, ..
             } => {
                 dest.remap_operands(remap);
-                    for s in args.iter_mut() {
+                for s in args.iter_mut() {
                     remap_s(s);
                 }
                 for f in fargs.iter_mut() {
@@ -477,7 +472,7 @@ impl Remapable for VirtRvInst {
             } => {
                 dest.remap_operands(remap);
                 remap_s(func_ptr);
-                    for s in args.iter_mut() {
+                for s in args.iter_mut() {
                     remap_s(s);
                 }
                 for f in fargs.iter_mut() {

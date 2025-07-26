@@ -32,7 +32,7 @@ int getarray(int a[]) {
   return n;
 }
 
-void putint(int k) { printf("%d", k); }
+void putint(int k) { printf("%d\n", k); }
 
 void putch(int c) { printf("%c", (char)c); }
 
@@ -66,7 +66,7 @@ int getfarray(float a[]) {
   return n;
 }
 
-void putfloat(float a) { printf("%a", a); }
+void putfloat(float a) { printf("%a\n", a); }
 
 void putfarray(int n, float a[]) {
   printf("%d:", n);

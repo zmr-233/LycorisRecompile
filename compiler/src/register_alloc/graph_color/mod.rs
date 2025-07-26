@@ -376,7 +376,16 @@ impl<'a> Allocator<'a> {
         let stage = crate::pipeline::CompilerStage::VirtualAsmOpt;
         let k = self.get_k(m);
         let node = self.graph.nodes.get_mut(&m).unwrap();
-
+        if node.degree == 0 {
+            // 理想情况下这不应该发生。记录一个警告可以帮助追踪更深层次的逻辑问题。
+            compiler_log!(
+                warn,
+                stage,
+                "DecrementDegree called on node {:?} with degree 0. Graph might be inconsistent.",
+                m
+            );
+            return;
+        }
         let old_degree = node.degree;
         node.degree -= 1;
         compiler_log!(

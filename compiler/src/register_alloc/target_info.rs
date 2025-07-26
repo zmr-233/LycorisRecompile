@@ -106,6 +106,11 @@ impl fmt::Display for PhysicalReg {
     }
 }
 
+
+pub const INT_ARG_REGS: [u32; 8] = [10, 11, 12, 13, 14, 15, 16, 17]; // a0-a7
+// 修复：使用正确的浮点物理寄存器编号 (fa0-fa7 对应 42-49)
+pub const FLOAT_ARG_REGS: [u32; 8] = [42, 43, 44, 45, 46, 47, 48, 49]; // fa0-fa7
+
 /// 存储关于目标架构的所有寄存器信息。
 #[derive(Debug, Clone)]
 pub struct TargetInfo {

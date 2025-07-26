@@ -52,10 +52,9 @@ impl<'a> Lowerer<'a> {
 
     /// 将 `FSlot` (其值现在代表一个物理寄存器) 转换为 `PhysicalReg`。
     fn fslot_to_preg(fs: vr::FSlot) -> CEResult<PhysicalReg> {
-        // FSlot 的索引是相对于浮点寄存器组的 (0-31)，需要加上 Ft0 的基础值
-        // 来得到在 PhysicalReg 枚举中的正确 u32 值。
-        let preg_val = fs.0 + (PhysicalReg::Ft0 as u32);
-        PhysicalReg::try_from(preg_val)
+        // 修复：FSlot 的值在分配后已经是完整的物理寄存器 u32 值。
+        // 之前的 `+ PhysicalReg::Ft0` 是错误的。
+        PhysicalReg::try_from(fs.0)
             .map_err(|_| CompilerError::lower_error(format!("无效的浮点物理寄存器索引: {}", fs.0)))
     }
 
@@ -88,9 +87,9 @@ impl<'a> Lowerer<'a> {
                     self.asm_prog.add_directive(AsmDirective::Word(*i));
                 }
                 Some(ssa::Value::Float32(f)) => {
-                    let f64_val = *f as f64;
+                    // 修复：单精度浮点数应作为 .word (32位) 存储其位模式。
                     self.asm_prog
-                        .add_directive(AsmDirective::DWord(f64_val.to_bits() as i64));
+                        .add_directive(AsmDirective::Word(f.to_bits() as i32));
                 }
                 None => {
                     let size = self.ssa_ctx.unwrap().get_type_size(global.ty);
@@ -131,13 +130,12 @@ impl<'a> Lowerer<'a> {
                         lowerer.asm_prog.add_directive(AsmDirective::Word(*i));
                         *bytes_written += 4; // i32大小为4字节。
                     }
-                    // 处理32位浮点数，保持其作为64位双精度存储的逻辑。
+                    // 处理32位浮点数，现在作为32位字存储。
                     ssa::Value::Float32(f) => {
-                        let f64_val = *f as f64;
                         lowerer
                             .asm_prog
-                            .add_directive(AsmDirective::DWord(f64_val.to_bits() as i64));
-                        *bytes_written += 8; // f64大小为8字节。
+                            .add_directive(AsmDirective::Word(f.to_bits() as i32));
+                        *bytes_written += 4; // f32大小为4字节。
                     }
                     // 其他类型的值在聚合体初始化中不被支持。
                     _ => {
@@ -282,8 +280,8 @@ impl<'a> Lowerer<'a> {
     ) -> CEResult<()> {
         if offset >= -2048 && offset <= 2047 {
             match op {
-                "fld" => self.asm_prog.add_inst(AsmInst::Fld(reg, base, offset)),
-                "fsd" => self.asm_prog.add_inst(AsmInst::Fsd(reg, base, offset)),
+                "flw" => self.asm_prog.add_inst(AsmInst::Flw(reg, base, offset)),
+                "fsw" => self.asm_prog.add_inst(AsmInst::Fsw(reg, base, offset)),
                 _ => {
                     return Err(CompilerError::lower_error(format!(
                         "不支持的浮点内存操作: {}",
@@ -298,8 +296,8 @@ impl<'a> Lowerer<'a> {
             self.asm_prog
                 .add_inst(AsmInst::Add(temp_reg, base, temp_reg));
             match op {
-                "fld" => self.asm_prog.add_inst(AsmInst::Fld(reg, temp_reg, 0)),
-                "fsd" => self.asm_prog.add_inst(AsmInst::Fsd(reg, temp_reg, 0)),
+                "flw" => self.asm_prog.add_inst(AsmInst::Flw(reg, temp_reg, 0)),
+                "fsw" => self.asm_prog.add_inst(AsmInst::Fsw(reg, temp_reg, 0)),
                 _ => {
                     return Err(CompilerError::lower_error(format!(
                         "不支持的浮点内存操作: {}",
@@ -392,41 +390,40 @@ impl<'a> Lowerer<'a> {
             VRI::Sd(s, base, off) => {
                 self.emit_large_offset_mem("sd", p(*s)?, p(*base)?, *off)?;
             }
-            VRI::Fld(d, base, off) => {
-                self.emit_large_offset_fp_mem("fld", fp(*d)?, p(*base)?, *off)?;
+            VRI::Flw(d, base, off) => {
+                self.emit_large_offset_fp_mem("flw", fp(*d)?, p(*base)?, *off)?;
             }
-            VRI::Fsd(s, base, off) => {
-                self.emit_large_offset_fp_mem("fsd", fp(*s)?, p(*base)?, *off)?;
+            VRI::Fsw(s, base, off) => {
+                self.emit_large_offset_fp_mem("fsw", fp(*s)?, p(*base)?, *off)?;
             }
 
-            // --- 浮点 ---
-            VRI::FaddD(d, s1, s2) => self
+            // --- 浮点 (单精度) ---
+            VRI::FaddS(d, s1, s2) => self
                 .asm_prog
-                .add_inst(AI::FaddD(fp(*d)?, fp(*s1)?, fp(*s2)?)),
-            VRI::FsubD(d, s1, s2) => self
+                .add_inst(AI::FaddS(fp(*d)?, fp(*s1)?, fp(*s2)?)),
+            VRI::FsubS(d, s1, s2) => self
                 .asm_prog
-                .add_inst(AI::FsubD(fp(*d)?, fp(*s1)?, fp(*s2)?)),
-            VRI::FmulD(d, s1, s2) => self
+                .add_inst(AI::FsubS(fp(*d)?, fp(*s1)?, fp(*s2)?)),
+            VRI::FmulS(d, s1, s2) => self
                 .asm_prog
-                .add_inst(AI::FmulD(fp(*d)?, fp(*s1)?, fp(*s2)?)),
-            VRI::FdivD(d, s1, s2) => self
+                .add_inst(AI::FmulS(fp(*d)?, fp(*s1)?, fp(*s2)?)),
+            VRI::FdivS(d, s1, s2) => self
                 .asm_prog
-                .add_inst(AI::FdivD(fp(*d)?, fp(*s1)?, fp(*s2)?)),
-            VRI::FeqD(d, s1, s2) => self.asm_prog.add_inst(AI::FeqD(p(*d)?, fp(*s1)?, fp(*s2)?)),
-            VRI::FltD(d, s1, s2) => self.asm_prog.add_inst(AI::FltD(p(*d)?, fp(*s1)?, fp(*s2)?)),
-            VRI::FleD(d, s1, s2) => self.asm_prog.add_inst(AI::FleD(p(*d)?, fp(*s1)?, fp(*s2)?)),
+                .add_inst(AI::FdivS(fp(*d)?, fp(*s1)?, fp(*s2)?)),
+            VRI::FeqS(d, s1, s2) => self.asm_prog.add_inst(AI::FeqS(p(*d)?, fp(*s1)?, fp(*s2)?)),
+            VRI::FltS(d, s1, s2) => self.asm_prog.add_inst(AI::FltS(p(*d)?, fp(*s1)?, fp(*s2)?)),
+            VRI::FleS(d, s1, s2) => self.asm_prog.add_inst(AI::FleS(p(*d)?, fp(*s1)?, fp(*s2)?)),
 
             // --- 转换与移动 ---
-            VRI::FcvtDS(d, s) => self.asm_prog.add_inst(AI::FcvtDS(fp(*d)?, fp(*s)?)),
             VRI::SextW(d, s) => self.asm_prog.add_inst(AI::Addiw(p(*d)?, p(*s)?, 0)),
-            VRI::FcvtDW(d, s) => self.asm_prog.add_inst(AI::FcvtDW(fp(*d)?, p(*s)?)),
-            VRI::FcvtWD(d, s) => self.asm_prog.add_inst(AI::FcvtWD(p(*d)?, fp(*s)?)),
+            VRI::FcvtSW(d, s) => self.asm_prog.add_inst(AI::FcvtSW(fp(*d)?, p(*s)?)),
+            VRI::FcvtWS(d, s) => self.asm_prog.add_inst(AI::FcvtWS(p(*d)?, fp(*s)?)),
             VRI::Neg(d, s) => self
                 .asm_prog
                 .add_inst(AI::Sub(p(*d)?, PhysicalReg::Zero, p(*s)?)),
-            VRI::FnegD(d, s) => self.asm_prog.add_inst(AI::FnegD(fp(*d)?, fp(*s)?)),
+            VRI::FnegS(d, s) => self.asm_prog.add_inst(AI::FnegS(fp(*d)?, fp(*s)?)),
             VRI::Mv(d, s) => self.asm_prog.add_inst(AI::Mv(p(*d)?, p(*s)?)),
-            VRI::FmvD(d, s) => self.asm_prog.add_inst(AI::FmvD(fp(*d)?, fp(*s)?)),
+            VRI::FmvS(d, s) => self.asm_prog.add_inst(AI::FmvS(fp(*d)?, fp(*s)?)),
             VRI::FmvXW(d, s) => self.asm_prog.add_inst(AI::FmvXW(fp(*d)?, p(*s)?)),
             VRI::FmvWX(d, s) => self.asm_prog.add_inst(AI::FmvWX(p(*d)?, fp(*s)?)),
             VRI::Li(d, i) => self.asm_prog.add_inst(AI::Li(p(*d)?, *i)),

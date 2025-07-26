@@ -144,7 +144,8 @@ impl<'a> FunctionPeepholeOptimizer<'a> {
                     if d == s {
                         is_dead = true;
                     }
-                } else if let VirtRvInst::FmvD(d, s) = inst {
+                // 修复：使用 FmvS (Move Single) 而不是 FmvD (Move Double)
+                } else if let VirtRvInst::FmvS(d, s) = inst {
                     if d == s {
                         is_dead = true;
                     }

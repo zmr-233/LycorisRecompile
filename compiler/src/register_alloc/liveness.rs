@@ -221,39 +221,39 @@ pub fn get_inst_use_def(inst: &VirtRvInst, target: &TargetInfo) -> (Vec<LiveReg>
             uses.push((*base).into());
         }
         // Float Load/Store
-        VirtRvInst::Fld(d, base, _) => {
+        VirtRvInst::Flw(d, base, _) => {
             defs.push((*d).into());
             uses.push((*base).into());
         }
-        VirtRvInst::Fsd(s, base, _) => {
+        VirtRvInst::Fsw(s, base, _) => {
             uses.push((*s).into());
             uses.push((*base).into());
         }
         // Float R-Type
-        VirtRvInst::FaddD(d, s1, s2)
-        | VirtRvInst::FsubD(d, s1, s2)
-        | VirtRvInst::FmulD(d, s1, s2)
-        | VirtRvInst::FdivD(d, s1, s2) => {
+        VirtRvInst::FaddS(d, s1, s2)
+        | VirtRvInst::FsubS(d, s1, s2)
+        | VirtRvInst::FmulS(d, s1, s2)
+        | VirtRvInst::FdivS(d, s1, s2) => {
             defs.push((*d).into());
             uses.push((*s1).into());
             uses.push((*s2).into());
         }
         // Float Compare
-        VirtRvInst::FeqD(d, s1, s2) | VirtRvInst::FltD(d, s1, s2) | VirtRvInst::FleD(d, s1, s2) => {
+        VirtRvInst::FeqS(d, s1, s2) | VirtRvInst::FltS(d, s1, s2) | VirtRvInst::FleS(d, s1, s2) => {
             defs.push((*d).into());
             uses.push((*s1).into());
             uses.push((*s2).into());
         }
         // Float Unary/Convert
-        VirtRvInst::FcvtDS(d, s) | VirtRvInst::FnegD(d, s) | VirtRvInst::FmvD(d, s) => {
+        VirtRvInst::FnegS(d, s) | VirtRvInst::FmvS(d, s) => {
             defs.push((*d).into());
             uses.push((*s).into());
         }
-        VirtRvInst::FcvtDW(d, s) => {
+        VirtRvInst::FcvtSW(d, s) => {
             defs.push((*d).into());
             uses.push((*s).into());
         }
-        VirtRvInst::FcvtWD(d, s) => {
+        VirtRvInst::FcvtWS(d, s) => {
             defs.push((*d).into());
             uses.push((*s).into());
         }

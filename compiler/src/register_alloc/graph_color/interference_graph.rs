@@ -147,7 +147,7 @@ impl InterferenceGraph {
         }
 
         // 4. 填充移动列表。
-        // 遍历所有指令，找到所有 `mv` 和 `fmv.d` 指令。
+        // 遍历所有指令，找到所有 `mv` 和 `fmv.s` 指令。
         for block in func.blocks.values() {
             for inst in &block.insts {
                 if let VirtRvInst::Mv(dest, src) = inst {
@@ -163,7 +163,7 @@ impl InterferenceGraph {
                     if let Some(node) = graph.nodes.get_mut(&src_reg) {
                         node.move_list.insert(mv);
                     }
-                } else if let VirtRvInst::FmvD(dest, src) = inst {
+                } else if let VirtRvInst::FmvS(dest, src) = inst {
                     let dest_reg = LiveReg::from(*dest);
                     let src_reg = LiveReg::from(*src);
                     let mv = Move {
@@ -193,15 +193,21 @@ impl InterferenceGraph {
     pub fn add_edge(&mut self, u: LiveReg, v: LiveReg) {
         // 确保不是自环，并且边不存在。
         if u != v && !self.nodes[&u].adjacent.contains(&v) {
-            // 更新 u 的邻接列表和度
+            // --- 修复开始 ---
+            // 在增加度数之前，检查节点是否是预着色的。
+            // 预着色节点的度被设置为 usize::MAX，不应再增加。
             let node_u = self.nodes.get_mut(&u).unwrap();
+            if node_u.degree < usize::MAX {
+                node_u.degree += 1;
+            }
             node_u.adjacent.insert(v);
-            node_u.degree += 1;
 
-            // 更新 v 的邻接列表和度
             let node_v = self.nodes.get_mut(&v).unwrap();
+            if node_v.degree < usize::MAX {
+                node_v.degree += 1;
+            }
             node_v.adjacent.insert(u);
-            node_v.degree += 1;
+            // --- 修复结束 ---
         }
     }
 }

@@ -163,7 +163,27 @@ impl LiveIntervals {
                 let inst_pos = pos - 2;
                 let (inst_uses, inst_defs) = get_inst_use_def(inst, &target);
 
-                // 任何当前活跃的寄存器，其活跃区间都覆盖了从当前指令到上一条指令的范围
+                // --- 关键修复：确保定义点创建了活跃区间 ---
+                // 对于此指令定义的每个寄存器，其活跃区间从这里开始。
+                // 无论它是否在 live-out 集合中，它的区间都必须包含 [inst_pos, pos)。
+                // 我们只需添加这个短区间，normalize() 稍后会处理合并。
+                for &def in &inst_defs {
+                    intervals
+                        .get_mut(&def)
+                        .unwrap()
+                        .add_range_internal(inst_pos, pos);
+                }
+
+                // 根据指令的 use/def 更新活跃集
+                // live-in = (live-out - defs) U uses
+                for &def in &inst_defs {
+                    live.remove(&def);
+                }
+                for &r_use in &inst_uses {
+                    live.insert(r_use);
+                }
+
+                // 对于所有 live-in 的寄存器，它们的区间也必须覆盖此指令。
                 for &reg in &live {
                     intervals
                         .get_mut(&reg)
@@ -171,13 +191,6 @@ impl LiveIntervals {
                         .add_range_internal(inst_pos, pos);
                 }
 
-                // 根据指令的 use/def 更新活跃集
-                for &def in &inst_defs {
-                    live.remove(&def);
-                }
-                for &r_use in &inst_uses {
-                    live.insert(r_use);
-                }
                 pos = inst_pos;
             }
         }
@@ -219,7 +232,7 @@ impl LiveIntervals {
     }
 }
 
-// 辅助函数：计算RPO，因为我们需要它来编号指令
+// 辅助函数：计算RPO，因为我们需要它来编号
 fn compute_rpo(func: &VirtRvFunc) -> Vec<VirtRvBlockLabel> {
     // 这个函数在 liveness.rs 中也有，理想情况下应放在共享的 CFG 工具模块中。
     // 为了简单起见，我们在这里复制一份。

@@ -318,7 +318,6 @@ impl Hash for Value {
         }
     }
 }
-
 impl Value {
     const EPSILON: f32 = 1e-6;
 

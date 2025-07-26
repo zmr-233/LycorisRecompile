@@ -114,36 +114,31 @@ pub enum VirtRvInst {
     Snez(Slot, Slot),
 
     // --- 内存访问 ---
-    Lw(Slot, Slot, i32),   // 加载32位字并符号扩展 (dest, base, offset)
-    Sw(Slot, Slot, i32),   // 存储32位字 (src, base, offset)
-    Ld(Slot, Slot, i32),   // 新增：加载64位双字
-    Sd(Slot, Slot, i32),   // 新增：存储64位双字
-    Fld(FSlot, Slot, i32), // 浮点双精度加载
-    Fsd(FSlot, Slot, i32), // 浮点双精度存储
+    Lw(Slot, Slot, i32),
+    Sw(Slot, Slot, i32),
+    Ld(Slot, Slot, i32),
+    Sd(Slot, Slot, i32),
+    Flw(FSlot, Slot, i32), // fld -> flw
+    Fsw(FSlot, Slot, i32), // fsd -> fsw
 
-    // --- 浮点算术 (双精度) ---
-    FaddD(FSlot, FSlot, FSlot),
-    FsubD(FSlot, FSlot, FSlot),
-    FmulD(FSlot, FSlot, FSlot),
-    FdivD(FSlot, FSlot, FSlot),
+    // --- 浮点操作 (单精度) ---
+    FaddS(FSlot, FSlot, FSlot),
+    FsubS(FSlot, FSlot, FSlot),
+    FmulS(FSlot, FSlot, FSlot),
+    FdivS(FSlot, FSlot, FSlot),
+    FeqS(Slot, FSlot, FSlot), // 目标是整数寄存器
+    FltS(Slot, FSlot, FSlot), // 目标是整数寄存器
+    FleS(Slot, FSlot, FSlot), // 目标是整数寄存器
+    FnegS(FSlot, FSlot),
 
-    // --- 浮点比较 (双精度) ---
-    FeqD(Slot, FSlot, FSlot),
-    FltD(Slot, FSlot, FSlot),
-    FleD(Slot, FSlot, FSlot),
-
-    // --- 类型转换与一元运算 ---
-    FcvtDS(FSlot, FSlot), // 新增: 从单精度转换到双精度
-    FcvtDW(FSlot, Slot),  // 从整数(Word)转换到双精度浮点(Double)
-    FcvtWD(Slot, FSlot),  // 从双精度浮点(Double)转换到整数(Word)
-    SextW(Slot, Slot),    // 符号扩展32位到64位 (dest, src)
-    Neg(Slot, Slot),      // 整数取反
-    FnegD(FSlot, FSlot),  // 浮点取反
-
-    // --- 移动与数据加载 ---
+    // --- 转换与移动 ---
+    SextW(Slot, Slot),
+     Neg(Slot, Slot),
+    FcvtSW(FSlot, Slot), // f-dest, i-src
+    FcvtWS(Slot, FSlot), // i-dest, f-src
     Mv(Slot, Slot),
-    FmvD(FSlot, FSlot),
-    FmvXW(FSlot, Slot), // 将整数寄存器的位移动到浮点寄存器
+    FmvS(FSlot, FSlot),
+    FmvXW(FSlot, Slot),
     FmvWX(Slot, FSlot), // 将浮点寄存器的位移动到整数寄存器
     Li(Slot, i64),
     La(Slot, VirtRvGlobalLabel),
