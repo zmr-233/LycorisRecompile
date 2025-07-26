@@ -83,6 +83,30 @@ impl<'a> Allocator<'a> {
         }
     }
 
+    // /// 检查两个节点是否可以合并。
+    // ///
+    // /// 它会根据节点是否预着色来选择合适的启发式策略。
+    // fn check_coalesce_heuristics(&self, u: LiveReg, v: LiveReg) -> bool {
+    //     if self.is_precolored(u) {
+    //         // George's Heuristic: 如果 u 是预着色的，检查 v 的所有邻居 t
+    //         // 是否满足 ok(t, u)，即 t 要么不干扰 u，要么是低度的。
+    //         // 优化：使用 get_node
+    //         self.graph.get_node(v).adjacent.iter().all(|t| self.ok(t, u))
+    //     } else {
+    //         // Briggs' Heuristic: 将 u 和 v 的邻居集合并，
+    //         // 检查合并后新节点的“重要邻居”（度 >= K）数量是否小于 K。
+    //         let k = self.get_k(u);
+    //         // 优化：使用 get_node
+    //         let mut combined_adj = self.graph.get_node(u).adjacent.clone();
+    //         combined_adj.union_with(&self.graph.get_node(v).adjacent);
+
+    //         combined_adj
+    //             .iter()
+    //             .filter(|&n| self.graph.get_node(n).degree >= self.get_k(n))
+    //             .count()
+    //             < k
+    //     }
+    // }
     /// 检查两个节点是否可以合并。
     ///
     /// 它会根据节点是否预着色来选择合适的启发式策略。
@@ -91,14 +115,35 @@ impl<'a> Allocator<'a> {
             // George's Heuristic: 如果 u 是预着色的，检查 v 的所有邻居 t
             // 是否满足 ok(t, u)，即 t 要么不干扰 u，要么是低度的。
             // 优化：使用 get_node
-            self.graph.get_node(v).adjacent.iter().all(|t| self.ok(t, u))
+            self.graph
+                .get_node(v)
+                .adjacent
+                .iter()
+                .all(|t| self.ok(t, u))
         } else {
-            // Briggs' Heuristic: 将 u 和 v 的邻居集合并，
-            // 检查合并后新节点的“重要邻居”（度 >= K）数量是否小于 K。
-            let k = self.get_k(u);
-            // 优化：使用 get_node
-            let mut combined_adj = self.graph.get_node(u).adjacent.clone();
-            combined_adj.union_with(&self.graph.get_node(v).adjacent);
+            let k = self.get_k(u); // u 和 v 的 k 值相同
+            let u_adj = &self.graph.get_node(u).adjacent;
+            let v_adj = &self.graph.get_node(v).adjacent;
+
+            // 策略1A：激进策略 (v -> u)
+            let v_ok = v_adj
+                .iter()
+                .all(|t| self.graph.get_node(t).degree < k || u_adj.contains(t));
+            if v_ok {
+                return true;
+            }
+
+            // 策略1B：激进策略 (u -> v)
+            let u_ok = u_adj
+                .iter()
+                .all(|t| self.graph.get_node(t).degree < k || v_adj.contains(t));
+            if u_ok {
+                return true;
+            }
+
+            // 策略2：Briggs' Heuristic (作为后备)
+            let mut combined_adj = u_adj.clone();
+            combined_adj.union_with(v_adj);
 
             combined_adj
                 .iter()
@@ -146,7 +191,8 @@ impl<'a> Allocator<'a> {
         self.graph.get_node_mut(u).move_list.extend(v_moves);
 
         // 优化：使用 get_node
-        let v_neighbor_reps: HashSet<_> = self.graph
+        let v_neighbor_reps: HashSet<_> = self
+            .graph
             .get_node(v)
             .adjacent
             .iter()
@@ -161,7 +207,7 @@ impl<'a> Allocator<'a> {
             // 只处理仍在图中的节点。
             if self.is_active(t_rep) {
                 self.add_edge(t_rep, u);
-                self.decrement_degree(t_rep); 
+                self.decrement_degree(t_rep);
             }
         }
 

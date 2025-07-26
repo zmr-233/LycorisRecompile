@@ -315,11 +315,49 @@ impl<'a> Allocator<'a> {
                     );
                 }
             } else {
-                // 选择一个颜色进行分配
-                let color = *ok_colors.iter().next().unwrap();
-                match n {
-                    LiveReg::Int(s) => int_allocations[s.0 as usize] = Some(color),
-                    LiveReg::Float(f) => float_allocations[f.0 as usize] = Some(color),
+                // --- 优化：带偏向的颜色选择 ---
+                let mut color_found = false;
+                // 检查 n 是否有未能合并的移动指令
+                for mv in self
+                    .coalesced_moves
+                    .iter()
+                    .chain(self.constrained_moves.iter())
+                {
+                    let other = if self.get_alias(mv.dest) == n {
+                        self.get_alias(mv.src)
+                    } else if self.get_alias(mv.src) == n {
+                        self.get_alias(mv.dest)
+                    } else {
+                        continue; // 此移动指令与 n 无关
+                    };
+
+                    // 获取 'other' 的颜色
+                    let other_color = match other {
+                        LiveReg::Int(s) => int_allocations[s.0 as usize],
+                        LiveReg::Float(f) => float_allocations[f.0 as usize],
+                    };
+
+                    // 如果 'other' 已着色，并且该颜色在 n 的可选颜色列表中
+                    if let Some(c) = other_color {
+                        if ok_colors.contains(&c) {
+                            // 找到了最佳颜色！
+                            match n {
+                                LiveReg::Int(s) => int_allocations[s.0 as usize] = Some(c),
+                                LiveReg::Float(f) => float_allocations[f.0 as usize] = Some(c),
+                            }
+                            color_found = true;
+                            break; // 停止搜索
+                        }
+                    }
+                }
+
+                // 如果没有找到偏向的颜色，则使用原来的方法
+                if !color_found {
+                    let color = *ok_colors.iter().next().unwrap();
+                    match n {
+                        LiveReg::Int(s) => int_allocations[s.0 as usize] = Some(color),
+                        LiveReg::Float(f) => float_allocations[f.0 as usize] = Some(color),
+                    }
                 }
             }
         }
