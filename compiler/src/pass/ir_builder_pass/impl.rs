@@ -25,11 +25,11 @@ pub struct SSAGenPass;
 enum BuiltinParamType {
     Int,
     IntPtr,
-    Float,    // 新增
-    FloatPtr, // 新增
+    Float,
+    FloatPtr,
 }
 
-// 新增：用于描述内建函数返回类型的辅助枚举
+// 用于描述内建函数返回类型的辅助枚举
 enum BuiltinReturnType {
     Void,
     Int,
@@ -232,13 +232,12 @@ impl SSAGenPass {
         &self,
         ssa_ctx: &mut ssa::SSAContext,
         ast_ctx: &ast::AstContext,
-        symbols: &SymbolTable, // 新增参数
+        symbols: &SymbolTable,
         ast_ty: &ast::Type,
     ) -> CEResult<TypeRef> {
         let mut current_ty = self.convert_base_type(ssa_ctx, ast_ty.base)?;
         let const_eval = ConstEvaluator::new(ast_ctx, symbols);
 
-        // 从内到外构建多维数组类型
         for dim_expr_opt in ast_ty.dimensions.iter().rev() {
             let dim_size = if let Some(dim_expr_ref) = dim_expr_opt {
                 let value = const_eval.eval(*dim_expr_ref)?;
@@ -253,8 +252,6 @@ impl SSAGenPass {
                     ));
                 }
             } else {
-                // `None` 维度（例如 `int x[]`）应该由调用者处理，
-                // 因为它需要初始化列表来推断大小。
                 return Err(CompilerError::ssa_gen_error(
                     "在全局/常量上下文中遇到了未指定大小的数组维度".to_string(),
                 ));
@@ -268,6 +265,58 @@ impl SSAGenPass {
         }
 
         Ok(current_ty)
+    }
+
+    // --- 关键修复：新增辅助函数 ---
+    /// 根据值的类型获取其 SSA 类型引用。
+    fn get_value_type(&self, val: &ssa::Value, ssa_ctx: &ssa::SSAContext) -> TypeRef {
+        match val {
+            ssa::Value::Int32(_) => ssa_ctx.int32_ty,
+            ssa::Value::Float32(_) => ssa_ctx.f32_ty,
+            ssa::Value::Bool(_) => ssa_ctx.bool_ty,
+            _ => panic!("get_value_type called on non-literal constant value"),
+        }
+    }
+
+    /// 对常量值执行隐式类型转换。
+    fn cast_const_value(
+        &self,
+        val: ssa::Value,
+        from_ty: TypeRef,
+        to_ty: TypeRef,
+        ssa_ctx: &ssa::SSAContext,
+    ) -> CEResult<ssa::Value> {
+        if from_ty == to_ty {
+            return Ok(val);
+        }
+
+        let from_ty_data = &ssa_ctx.types[from_ty];
+        let to_ty_data = &ssa_ctx.types[to_ty];
+
+        match (from_ty_data, to_ty_data) {
+            // 浮点数 -> 整数 (截断)
+            (TypeData::Float32, TypeData::Int32) => {
+                if let ssa::Value::Float32(f) = val {
+                    Ok(ssa::Value::Int32(f as i32))
+                } else {
+                    Err(CompilerError::const_eval_error(
+                        "类型与值不匹配：期望 Float32".to_string(),
+                    ))
+                }
+            }
+            // 整数 -> 浮点数
+            (TypeData::Int32, TypeData::Float32) => {
+                if let ssa::Value::Int32(i) = val {
+                    Ok(ssa::Value::Float32(i as f32))
+                } else {
+                    Err(CompilerError::const_eval_error(
+                        "类型与值不匹配：期望 Int32".to_string(),
+                    ))
+                }
+            }
+            // 其他转换暂不支持或不需要
+            _ => Ok(val),
+        }
     }
 }
 
@@ -293,23 +342,20 @@ impl CompilerPass for SSAGenPass {
         let mut ssa_ctx = ssa::SSAContext::new();
         let mut global_symbols = SymbolTable::new();
 
-        // --- 1. 声明内建函数 ---
         self.declare_builtin_functions(&mut ssa_ctx, &mut global_symbols)?;
         println!("[INFO] SSAGenPass: Declared builtin functions.");
 
         let comp_unit = ast_ctx.get_comp_unit(ast_root).unwrap();
 
-        // --- 2. 第一遍: 声明所有全局常量 (仅标量) ---
         println!("[INFO] SSAGenPass: Pass 1: Declaring global SCALAR constants.");
         for &decl_ref in &comp_unit.items {
             let decl = ast_ctx.get_decl(decl_ref).unwrap();
             if let ast::DeclKind::Const(const_decl) = &decl.kind {
                 for item in &const_decl.items {
-                    let ty_ref =
+                    let declared_ty_ref =
                         self.convert_ast_type(&mut ssa_ctx, ast_ctx, &global_symbols, &item.ty)?;
 
-                    // ：仅处理非聚合（标量）常量。聚合常量（数组）将在第三遍中作为全局变量处理。
-                    if ssa_ctx.types[ty_ref].is_aggregate() {
+                    if ssa_ctx.types[declared_ty_ref].is_aggregate() {
                         continue;
                     }
 
@@ -317,16 +363,28 @@ impl CompilerPass for SSAGenPass {
                         "[INFO] SSAGenPass: Declaring const scalar '{}'. Evaluating with ConstEvaluator.",
                         item.name
                     );
-                    let const_val = {
+
+                    // --- 关键修复：求值后立即进行类型转换 ---
+                    let evaluated_val = {
                         let const_eval = ConstEvaluator::new(ast_ctx, &global_symbols);
                         const_eval.eval(item.init)?
                     };
 
+                    let evaluated_ty_ref = self.get_value_type(&evaluated_val, &ssa_ctx);
+
+                    let final_val = self.cast_const_value(
+                        evaluated_val,
+                        evaluated_ty_ref,
+                        declared_ty_ref,
+                        &ssa_ctx,
+                    )?;
+                    // --- 修复结束 ---
+
                     let symbol = Symbol {
                         name: item.name.clone(),
                         kind: SymbolKind::Const,
-                        value: const_val,
-                        ty: ty_ref,
+                        value: final_val, // 使用转换后的值
+                        ty: declared_ty_ref,
                         ast_ty: item.ty.clone(),
                         is_mutable: false,
                         alloc_inst: None,
@@ -340,7 +398,6 @@ impl CompilerPass for SSAGenPass {
             }
         }
 
-        // --- 3. 第二遍: 声明所有全局函数 ---
         println!("[INFO] SSAGenPass: Pass 2: Declaring global functions.");
         for &decl_ref in &comp_unit.items {
             let decl = ast_ctx.get_decl(decl_ref).unwrap();
@@ -349,7 +406,6 @@ impl CompilerPass for SSAGenPass {
             }
         }
 
-        // --- 4. 第三遍: 定义全局变量、常量数组和函数体 ---
         println!(
             "[INFO] SSAGenPass: Pass 3: Defining global variables, const arrays, and function bodies."
         );

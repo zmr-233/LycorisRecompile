@@ -1,0 +1,9 @@
+- [ ] 80_chaos_token (functional)
+- [ ] 82_long_func (functional) (编译错误)
+- [ ] 84_long_array2 (functional) (编译错误)
+- [ ] 86_long_code2 (functional) (编译错误)
+- [ ] 88_many_params2 (functional) (编译错误)
+- [ ] 91_many_locals2 (functional)
+- [ ] 92_register_alloc (functional)
+- [ ] 95_float (functional)
+- [ ] 

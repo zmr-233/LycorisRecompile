@@ -1,5 +1,6 @@
 use super::ir::*; // 导入 ir.rs 中定义的所有公共类型
 use crate::register_alloc::target_info::PhysicalReg; // 导入物理寄存器定义
+use crate::ssa::ir as ssa; 
 use std::fmt; // 导入格式化相关的特质和类型
 
 // --- 新增：为 Operand 实现 From Trait，简化 Rewriter 中的代码 ---
@@ -195,7 +196,7 @@ impl VirtRvInst {
                 *d = expect_float!(ops[0]);
                 *s = expect_int!(ops[1]);
             }
-            FcvtWS(d, s) => {
+            FcvtWS(d, s, _) => {
                 *d = expect_int!(ops[0]);
                 *s = expect_float!(ops[1]);
             }
@@ -399,7 +400,16 @@ impl fmt::Display for VirtRvInst {
             FmvXW(d, s) => format_u!("fmv.w.x", d, s),
             FmvWX(d, s) => format_u!("fmv.x.w", d, s),
             FcvtSW(d, s) => format_u!("fcvt.s.w", d, s),
-            FcvtWS(d, s) => format_u!("fcvt.w.s", d, s),
+            FcvtWS(d, s, mode) => {
+                let mode_str = match mode {
+                    ssa::RoundMode::RoundTowardZero => "rtz",
+                    ssa::RoundMode::RoundNearestEven => "rne",
+                    ssa::RoundMode::RoundDown => "rdn",
+                    ssa::RoundMode::RoundUp => "rup",
+                    ssa::RoundMode::RoundNearestMaxMagnitude => "rmm",
+                };
+                write!(f, "fcvt.w.s {}, {}, {}", d, s, mode_str)
+            }
             Li(d, i) => write!(f, "li {}, {}", d, i),
             La(d, l) => write!(f, "la {}, {}", d, l),
             Lga(d, l) => write!(f, "la {}, {}", d, l),

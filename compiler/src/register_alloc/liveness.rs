@@ -422,7 +422,7 @@ pub fn get_inst_use_def(inst: &VirtRvInst, target: &TargetInfo) -> (Vec<LiveReg>
             defs.push((*d).into());
             uses.push((*s).into());
         }
-        VirtRvInst::FcvtWS(d, s) => {
+        VirtRvInst::FcvtWS(d, s, _) => {
             defs.push((*d).into());
             uses.push((*s).into());
         }

@@ -268,7 +268,7 @@ impl<'a> Rewriter<'a> {
             FltS(d, s1, s2) => FltS(self.p_slot(d), self.p_fslot(s1), self.p_fslot(s2)),
             FleS(d, s1, s2) => FleS(self.p_slot(d), self.p_fslot(s1), self.p_fslot(s2)),
             FcvtSW(d, s) => FcvtSW(self.p_fslot(d), self.p_slot(s)),
-            FcvtWS(d, s) => FcvtWS(self.p_slot(d), self.p_fslot(s)),
+            FcvtWS(d, s, mode) => FcvtWS(self.p_slot(d), self.p_fslot(s), mode),
             FnegS(d, s) => FnegS(self.p_fslot(d), self.p_fslot(s)),
             FmvS(d, s) => FmvS(self.p_fslot(d), self.p_fslot(s)),
             // 修正: FmvXW (dest: FSlot, src: Slot)
@@ -443,7 +443,7 @@ impl Remapable for VirtRvInst {
                 remap_f(d);
                 remap_s(s);
             }
-            FcvtWS(d, s) => {
+               FcvtWS(d, s, _) => { 
                 remap_s(d);
                 remap_f(s);
             }

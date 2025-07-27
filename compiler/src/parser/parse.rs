@@ -12,6 +12,47 @@ pub struct Parser {
     ctx: AstContext,
 }
 
+/// --- 关键修复：新增一个辅助函数来解析十六进制浮点数 ---
+/// 解析 C 风格的十六进制浮点字面量，例如 "0x1.921fb6p+1"。
+/// Rust 的标准库不支持这种格式，所以我们需要手动实现。
+fn parse_hex_float(text: &str) -> Option<f32> {
+    let text = text.to_lowercase();
+    // 移除 "0x" 前缀
+    let text = text.strip_prefix("0x")?;
+
+    // 按 'p' 分割尾数和指数
+    let (mantissa_str, exponent_str) = text.split_once('p')?;
+
+    // 解析尾数
+    let mut mantissa_val: f64 = 0.0;
+    if let Some((whole_str, frac_str)) = mantissa_str.split_once('.') {
+        // 同时有整数和小数部分
+        if !whole_str.is_empty() {
+            mantissa_val += i64::from_str_radix(whole_str, 16).ok()? as f64;
+        }
+        if !frac_str.is_empty() {
+            let mut frac_part = 0.0;
+            let mut divisor = 16.0;
+            for c in frac_str.chars() {
+                let digit = c.to_digit(16)? as f64;
+                frac_part += digit / divisor;
+                divisor *= 16.0;
+            }
+            mantissa_val += frac_part;
+        }
+    } else {
+        // 只有整数部分
+        mantissa_val = i64::from_str_radix(mantissa_str, 16).ok()? as f64;
+    }
+
+    // 解析指数
+    let exponent_val = exponent_str.parse::<i32>().ok()?;
+
+    // 计算最终值
+    let final_val = mantissa_val * 2.0_f64.powi(exponent_val);
+    Some(final_val as f32)
+}
+
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
         Self {
@@ -193,7 +234,7 @@ impl Parser {
         while self.match_token(TokenType::LBrack) {
             let size_expr = self.parse_expression()?;
             let size_expr_ref = self.ctx.add_expr(size_expr);
-            
+
             dimensions.push(Some(size_expr_ref));
             self.eat(TokenType::RBrack, "Expected ']'")?;
         }
@@ -245,7 +286,7 @@ impl Parser {
     }
 
     /// VarDef → Ident { '[' ConstExp ']' } [ '=' InitVal ]
-        fn parse_var_def_item(
+    fn parse_var_def_item(
         &mut self,
         base_type: BaseType,
         name: String,
@@ -717,12 +758,31 @@ impl Parser {
         match &self.current_token().kind {
             TokenType::IntLit => {
                 let token = self.advance();
-                let value = token.text.parse::<i32>().unwrap_or(0);
+                let text = &token.text;
+
+                // --- 关键修复：根据前缀选择正确的进制进行解析 ---
+                let value = if text.starts_with("0x") || text.starts_with("0X") {
+                    // 十六进制: 去掉 "0x" 前缀，使用基数 16 解析
+                    i32::from_str_radix(&text[2..], 16).unwrap_or(0)
+                } else if text.starts_with('0') && text.len() > 1 {
+                    // 八进制: 直接使用基数 8 解析
+                    i32::from_str_radix(text, 8).unwrap_or(0)
+                } else {
+                    // 十进制
+                    text.parse::<i32>().unwrap_or(0)
+                };
+
                 Ok(Expr::new(ExprKind::Int(value)))
             }
             TokenType::FloatLit => {
                 let token = self.advance();
-                let value = token.text.parse::<f32>().unwrap_or(0.0);
+                let text = &token.text;
+                // --- 关键修复：区分十进制浮点数和十六进制浮点数 ---
+                let value = if text.starts_with("0x") || text.starts_with("0X") {
+                    parse_hex_float(text).unwrap_or(0.0)
+                } else {
+                    text.parse::<f32>().unwrap_or(0.0)
+                };
                 Ok(Expr::new(ExprKind::Float(value)))
             }
             TokenType::Ident => {

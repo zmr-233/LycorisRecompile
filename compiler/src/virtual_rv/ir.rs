@@ -135,7 +135,7 @@ pub enum VirtRvInst {
     SextW(Slot, Slot),
      Neg(Slot, Slot),
     FcvtSW(FSlot, Slot), // f-dest, i-src
-    FcvtWS(Slot, FSlot), // i-dest, f-src
+     FcvtWS(Slot, FSlot, ssa::RoundMode), // i-dest, f-src 添加舍入模式
     Mv(Slot, Slot),
     FmvS(FSlot, FSlot),
     FmvXW(FSlot, Slot),

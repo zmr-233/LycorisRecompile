@@ -550,9 +550,11 @@ impl<'a> FunctionTranslator<'a> {
                 let s = self.materialize_int_operand(&vals[0], insts)?;
                 insts.push(vr::VirtRvInst::FcvtSW(dest.as_fslot(), s));
             }
-            Op::D2I(_) => {
+            Op::D2I(mode) => {
+                // --- 关键修复：捕获 mode ---
                 let s = self.materialize_float_operand(&vals[0], insts)?;
-                insts.push(vr::VirtRvInst::FcvtWS(dest.as_slot(), s));
+                // --- 关键修复：将 mode 传递给指令 ---
+                insts.push(vr::VirtRvInst::FcvtWS(dest.as_slot(), s, mode));
             }
             _ => {
                 return Err(CompilerError::lower_error(format!(
@@ -695,15 +697,23 @@ impl<'a> FunctionTranslator<'a> {
                 let (int_val, float_val) = if let Some(v) = val {
                     let ty = self.get_value_type(&v)?;
                     if self.ssa_ctx.types[ty].is_float() {
-                        (
-                            None,
-                            Some(self.materialize_float_operand(&v, &mut temp_insts)?),
-                        )
+                        // --- 为浮点返回值引入显式移动 ---
+                        // 1. 物化原始的返回值，它具有较长的生命周期。
+                        let src_fslot = self.materialize_float_operand(&v, &mut temp_insts)?;
+                        // 2. 创建一个新的、生命周期极短的虚拟寄存器，专门用于 ret 指令。
+                        let ret_fslot = self.new_fslot();
+                        // 3. 在返回前，插入一个 mv 指令。
+                        temp_insts.push(vr::VirtRvInst::FmvS(ret_fslot, src_fslot));
+                        (None, Some(ret_fslot))
                     } else {
-                        (
-                            Some(self.materialize_int_operand(&v, &mut temp_insts)?),
-                            None,
-                        )
+                        // --- 关键修复：为整数返回值引入显式移动 ---
+                        // 1. 物化原始的返回值，它具有较长的生命周期。
+                        let src_slot = self.materialize_int_operand(&v, &mut temp_insts)?;
+                        // 2. 创建一个新的、生命周期极短的虚拟寄存器，专门用于 ret 指令。
+                        let ret_slot = self.new_slot();
+                        // 3. 在返回前，插入一个 mv 指令。
+                        temp_insts.push(vr::VirtRvInst::Mv(ret_slot, src_slot));
+                        (Some(ret_slot), None)
                     }
                 } else {
                     (None, None)

@@ -334,9 +334,14 @@ impl PostAllocCleanupPass {
 
         // --- 5. 生成尾声 ---
         for (_label, block) in &mut func.blocks {
-            if let VirtRvTerm::Ret { int_val, float_val } = &mut block.term {
+            if let VirtRvTerm::Ret { .. } = &block.term {
+                // 1. 改为非可变借用，因为我们不再修改它
                 let mut epilogue_insts = Vec::new();
 
+                // --- 2. 关键删除：移除这段逻辑 ---
+                // translator.rs 和 rewriter.rs 已经保证了返回值在正确的物理寄存器中。
+                // 这段代码现在是多余的，并且会错误地清除 Ret 指令中的值。
+                /*
                 if let Some(val_slot) = *int_val {
                     let ret_preg = target.return_val_reg;
                     if val_slot.0 != ret_preg as u32 {
@@ -346,10 +351,10 @@ impl PostAllocCleanupPass {
                 if let Some(val_fslot) = *float_val {
                     let ret_preg = target.float_return_val_reg;
                     if val_fslot.to_physical_reg().map_or(false, |p| p != ret_preg) {
-                        // 修复：使用 FmvS
                         epilogue_insts.push(VirtRvInst::FmvS(ret_preg.into(), val_fslot.into()));
                     }
                 }
+                */
 
                 for &preg in float_regs_to_save.iter().rev() {
                     let offset = saved_float_reg_offsets[&preg];
@@ -365,8 +370,11 @@ impl PostAllocCleanupPass {
                 let term_pos = block.insts.len();
                 block.insts.splice(term_pos..term_pos, epilogue_insts);
 
-                *int_val = None;
-                *float_val = None;
+                // --- 3. 关键删除：不要清除 Ret 指令中的值 ---
+                /*
+                 *int_val = None;
+                 *float_val = None;
+                 */
             }
         }
     }

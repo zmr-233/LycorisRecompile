@@ -6,7 +6,6 @@
 use crate::{
     asm_emitter::ir::{AsmDirective, AsmInst, AsmItem, AsmProg},
     prelude::*,
-    //  1: 在 use 语句中导入 TargetInfo
     register_alloc::target_info::{PhysicalReg, TargetInfo},
     ssa::ir as ssa,
     virtual_rv::ir as vr,
@@ -52,8 +51,6 @@ impl<'a> Lowerer<'a> {
 
     /// 将 `FSlot` (其值现在代表一个物理寄存器) 转换为 `PhysicalReg`。
     fn fslot_to_preg(fs: vr::FSlot) -> CEResult<PhysicalReg> {
-        // 在分配后，FSlot 保存的是物理寄存器的相对索引 (0-31)。
-        // 我们必须加上浮点寄存器的基址来获得绝对的 PhysicalReg 值。
         PhysicalReg::try_from(fs.0 + PhysicalReg::Ft0 as u32)
             .map_err(|_| CompilerError::lower_error(format!("无效的浮点物理寄存器索引: {}", fs.0)))
     }
@@ -79,91 +76,90 @@ impl<'a> Lowerer<'a> {
             self.asm_prog.add_label(global.label.0.clone());
 
             match &global.init_data {
-                Some(ssa::Value::Aggregate(vals)) => {
-                    // 修改：调用新的递归辅助函数来处理可能嵌套的聚合体。
-                    self.lower_aggregate_init(vals, global.ty)?;
-                }
-                Some(ssa::Value::Int32(i)) => {
-                    self.asm_prog.add_directive(AsmDirective::Word(*i));
-                }
-                Some(ssa::Value::Float32(f)) => {
-                    // 修复：单精度浮点数应作为 .word (32位) 存储其位模式。
-                    self.asm_prog
-                        .add_directive(AsmDirective::Word(f.to_bits() as i32));
+                Some(init_val) => {
+                    self.lower_initializer(init_val, global.ty)?;
                 }
                 None => {
                     let size = self.ssa_ctx.unwrap().get_type_size(global.ty);
                     self.asm_prog.add_directive(AsmDirective::Space(size));
-                }
-                other => {
-                    return Err(CompilerError::lower_error(format!(
-                        "不支持的全局初始化数据: {:?}",
-                        other
-                    )));
                 }
             }
         }
         Ok(())
     }
 
-    /// 新增：递归地降低聚合体（数组/结构体）的初始化列表。
-    /// 此函数会扁平化嵌套的初始化列表，并为未显式初始化的部分添加零填充。
-    fn lower_aggregate_init(&mut self, vals: &[ssa::Value], global_ty: TypeRef) -> CEResult<()> {
+    /// --- 强壮的递归初始化器降低函数 ---
+    /// 此函数通过同时遍历类型树和值树来正确处理嵌套和填充。
+    /// 它返回发射的总字节数，以便上层调用者可以计算填充。
+    fn lower_initializer(&mut self, value: &ssa::Value, ty: TypeRef) -> CEResult<u32> {
         let ssa_ctx = self.ssa_ctx.unwrap();
-        let total_size = ssa_ctx.get_type_size(global_ty);
-        let mut bytes_written = 0;
+        let type_info = &ssa_ctx.types[ty];
 
-        // 定义一个内部的递归辅助函数来处理嵌套。
-        fn emit_values(
-            lowerer: &mut Lowerer,
-            values: &[ssa::Value],
-            bytes_written: &mut u32,
-        ) -> CEResult<()> {
-            for val in values {
-                match val {
-                    // 如果遇到嵌套的聚合体，则递归处理。
-                    ssa::Value::Aggregate(inner_vals) => {
-                        emit_values(lowerer, inner_vals, bytes_written)?;
-                    }
-                    // 处理32位整数。
-                    ssa::Value::Int32(i) => {
-                        lowerer.asm_prog.add_directive(AsmDirective::Word(*i));
-                        *bytes_written += 4; // i32大小为4字节。
-                    }
-                    // 处理32位浮点数，现在作为32位字存储。
-                    ssa::Value::Float32(f) => {
-                        lowerer
-                            .asm_prog
-                            .add_directive(AsmDirective::Word(f.to_bits() as i32));
-                        *bytes_written += 4; // f32大小为4字节。
-                    }
-                    // 其他类型的值在聚合体初始化中不被支持。
-                    _ => {
-                        return Err(CompilerError::lower_error(format!(
-                            "不支持的聚合体初始化值: {:?}",
-                            val
-                        )));
+        match (type_info, value) {
+            // Case 1: 数组初始化
+            (
+                ssa::TypeData::Aggregate(ssa::AggType {
+                    kind: ssa::AggKind::Array(ssa::ArrayLen::Const(_)),
+                    fields,
+                }),
+                ssa::Value::Aggregate(values),
+            ) => {
+                // 数组的基类型是其字段列表中的第一个（也是唯一一个）元素。
+                let base = *fields.get(0).ok_or_else(|| {
+                    CompilerError::lower_error("Array type in SSA has no base type".to_string())
+                })?;
+
+                let mut bytes_written = 0;
+                // 遍历提供的初始化列表中的每个元素（或子聚合体）。
+                for val in values {
+                    // 针对数组的基类型，递归地降低每个初始化器。
+                    bytes_written += self.lower_initializer(val, base)?;
+                }
+
+                // 在发射完所有提供的初始化器后，检查此数组是否被部分填充。
+                let total_size = ssa_ctx.get_type_size(ty);
+                if bytes_written < total_size {
+                    let padding_bytes = total_size - bytes_written;
+                    if padding_bytes > 0 {
+                        self.asm_prog
+                            .add_directive(AsmDirective::Space(padding_bytes));
                     }
                 }
+                // 此函数调用负责整个数组，因此返回其总大小。
+                Ok(total_size)
             }
-            Ok(())
-        }
-
-        // 开始递归发射值。
-        emit_values(self, vals, &mut bytes_written)?;
-
-        // C语言标准规定，如果初始化列表比聚合体短，
-        // 剩余的元素会被隐式地零初始化。
-        // 我们通过计算已写入的字节数和总大小的差异，
-        // 并使用 .space 指令来填充剩余空间，从而实现这一点。
-        if bytes_written < total_size {
-            let padding = total_size - bytes_written;
-            if padding > 0 {
-                self.asm_prog.add_directive(AsmDirective::Space(padding));
+            // Case 2: 原始类型初始化器
+            (ssa::TypeData::Int32, ssa::Value::Int32(i)) => {
+                self.asm_prog.add_directive(AsmDirective::Word(*i));
+                Ok(4)
+            }
+            (ssa::TypeData::Float32, ssa::Value::Float32(f)) => {
+                self.asm_prog
+                    .add_directive(AsmDirective::Word(f.to_bits() as i32));
+                Ok(4)
+            }
+            // Case 3: 类型与值不匹配或不支持的组合
+            _ => {
+                // 特殊情况：如果值是聚合体但类型不是，我们尝试“压平”它。
+                // 这可以处理 `int x = {10};` 这样的 SysY 语法。
+                if let ssa::Value::Aggregate(vals) = value {
+                    if !vals.is_empty() {
+                        return self.lower_initializer(&vals[0], ty);
+                    } else {
+                        // 处理空初始化器，例如 `int x = {};`，应为零初始化。
+                        let size = ssa_ctx.get_type_size(ty);
+                        if size > 0 {
+                            self.asm_prog.add_directive(AsmDirective::Space(size));
+                        }
+                        return Ok(size);
+                    }
+                }
+                Err(CompilerError::lower_error(format!(
+                    "Mismatched or unsupported global initializer: type {:?} with value {:?}",
+                    type_info, value
+                )))
             }
         }
-
-        Ok(())
     }
 
     /// 降低所有函数。
@@ -211,14 +207,10 @@ impl<'a> Lowerer<'a> {
     }
 
     /// 辅助函数：生成大立即数的 addi 指令
-    /// 如果立即数超出 12 位范围，则使用 li + add 的组合
     fn emit_large_addi(&mut self, rd: PhysicalReg, rs: PhysicalReg, imm: i32) -> CEResult<()> {
-        if imm >= -2048 && imm <= 2047 {
-            // 立即数在范围内，直接使用 addi
+        if (-2048..=2047).contains(&imm) {
             self.asm_prog.add_inst(AsmInst::Addi(rd, rs, imm));
         } else {
-            // 立即数超出范围，使用 li + add
-            // 需要一个临时寄存器，这里使用 t6（在栈操作中应该是安全的）
             let temp_reg = PhysicalReg::T6;
             self.asm_prog.add_inst(AsmInst::Li(temp_reg, imm as i64));
             self.asm_prog.add_inst(AsmInst::Add(rd, rs, temp_reg));
@@ -234,8 +226,7 @@ impl<'a> Lowerer<'a> {
         base: PhysicalReg,
         offset: i32,
     ) -> CEResult<()> {
-        if offset >= -2048 && offset <= 2047 {
-            // 偏移量在范围内，直接使用
+        if (-2048..=2047).contains(&offset) {
             match op {
                 "lw" => self.asm_prog.add_inst(AsmInst::Lw(reg, base, offset)),
                 "sw" => self.asm_prog.add_inst(AsmInst::Sw(reg, base, offset)),
@@ -249,7 +240,6 @@ impl<'a> Lowerer<'a> {
                 }
             }
         } else {
-            // 偏移量超出范围，计算有效地址
             let temp_reg = PhysicalReg::T6;
             self.asm_prog.add_inst(AsmInst::Li(temp_reg, offset as i64));
             self.asm_prog
@@ -278,7 +268,7 @@ impl<'a> Lowerer<'a> {
         base: PhysicalReg,
         offset: i32,
     ) -> CEResult<()> {
-        if offset >= -2048 && offset <= 2047 {
+        if (-2048..=2047).contains(&offset) {
             match op {
                 "flw" => self.asm_prog.add_inst(AsmInst::Flw(reg, base, offset)),
                 "fsw" => self.asm_prog.add_inst(AsmInst::Fsw(reg, base, offset)),
@@ -290,7 +280,6 @@ impl<'a> Lowerer<'a> {
                 }
             }
         } else {
-            // 偏移量超出范围，计算有效地址
             let temp_reg = PhysicalReg::T6;
             self.asm_prog.add_inst(AsmInst::Li(temp_reg, offset as i64));
             self.asm_prog
@@ -316,7 +305,6 @@ impl<'a> Lowerer<'a> {
 
         let p = Self::slot_to_preg;
         let fp = Self::fslot_to_preg;
-        let target = TargetInfo::new();
 
         match inst {
             // --- 整数算术 ---
@@ -330,16 +318,11 @@ impl<'a> Lowerer<'a> {
             VRI::Mulw(d, s1, s2) => self.asm_prog.add_inst(AI::Mulw(p(*d)?, p(*s1)?, p(*s2)?)),
             VRI::Divw(d, s1, s2) => self.asm_prog.add_inst(AI::Divw(p(*d)?, p(*s1)?, p(*s2)?)),
             VRI::Remw(d, s1, s2) => self.asm_prog.add_inst(AI::Remw(p(*d)?, p(*s1)?, p(*s2)?)),
-            VRI::Addi(d, s, i) => {
-                let rd = p(*d)?;
-                let rs = p(*s)?;
-                self.emit_large_addi(rd, rs, *i)?;
-            }
+            VRI::Addi(d, s, i) => self.emit_large_addi(p(*d)?, p(*s)?, *i)?,
             VRI::Addiw(d, s, i) => {
-                if *i >= -2048 && *i <= 2047 {
+                if (-2048..=2047).contains(i) {
                     self.asm_prog.add_inst(AI::Addiw(p(*d)?, p(*s)?, *i));
                 } else {
-                    // 对于 addiw，如果立即数太大，先用 li 加载，再用 addw
                     let temp_reg = PhysicalReg::T6;
                     self.asm_prog.add_inst(AI::Li(temp_reg, *i as i64));
                     self.asm_prog.add_inst(AI::Addw(p(*d)?, p(*s)?, temp_reg));
@@ -373,28 +356,15 @@ impl<'a> Lowerer<'a> {
             VRI::Snez(d, s) => self.asm_prog.add_inst(AI::Snez(p(*d)?, p(*s)?)),
 
             // --- 内存 ---
-            VRI::Lw(d, base, off) => {
-                let rd = p(*d)?;
-                let base_reg = p(*base)?;
-                self.emit_large_offset_mem("lw", rd, base_reg, *off)?;
-            }
-            VRI::Sw(s, base, off) => {
-                let rs = p(*s)?;
-                let base_reg = p(*base)?;
-                self.emit_large_offset_mem("sw", rs, base_reg, *off)?;
-            }
-            // 新增对 Ld 和 Sd 的处理
-            VRI::Ld(d, base, off) => {
-                self.emit_large_offset_mem("ld", p(*d)?, p(*base)?, *off)?;
-            }
-            VRI::Sd(s, base, off) => {
-                self.emit_large_offset_mem("sd", p(*s)?, p(*base)?, *off)?;
-            }
+            VRI::Lw(d, base, off) => self.emit_large_offset_mem("lw", p(*d)?, p(*base)?, *off)?,
+            VRI::Sw(s, base, off) => self.emit_large_offset_mem("sw", p(*s)?, p(*base)?, *off)?,
+            VRI::Ld(d, base, off) => self.emit_large_offset_mem("ld", p(*d)?, p(*base)?, *off)?,
+            VRI::Sd(s, base, off) => self.emit_large_offset_mem("sd", p(*s)?, p(*base)?, *off)?,
             VRI::Flw(d, base, off) => {
-                self.emit_large_offset_fp_mem("flw", fp(*d)?, p(*base)?, *off)?;
+                self.emit_large_offset_fp_mem("flw", fp(*d)?, p(*base)?, *off)?
             }
             VRI::Fsw(s, base, off) => {
-                self.emit_large_offset_fp_mem("fsw", fp(*s)?, p(*base)?, *off)?;
+                self.emit_large_offset_fp_mem("fsw", fp(*s)?, p(*base)?, *off)?
             }
 
             // --- 浮点 (单精度) ---
@@ -417,7 +387,10 @@ impl<'a> Lowerer<'a> {
             // --- 转换与移动 ---
             VRI::SextW(d, s) => self.asm_prog.add_inst(AI::Addiw(p(*d)?, p(*s)?, 0)),
             VRI::FcvtSW(d, s) => self.asm_prog.add_inst(AI::FcvtSW(fp(*d)?, p(*s)?)),
-            VRI::FcvtWS(d, s) => self.asm_prog.add_inst(AI::FcvtWS(p(*d)?, fp(*s)?)),
+            VRI::FcvtWS(d, s, mode) => {
+                // 捕获 mode ---
+                self.asm_prog.add_inst(AI::FcvtWS(p(*d)?, fp(*s)?, *mode)) // --- 传递 mode ---
+            }
             VRI::Neg(d, s) => self
                 .asm_prog
                 .add_inst(AI::Sub(p(*d)?, PhysicalReg::Zero, p(*s)?)),
@@ -431,21 +404,16 @@ impl<'a> Lowerer<'a> {
             VRI::Lga(d, label) => self.asm_prog.add_inst(AI::La(p(*d)?, label.0.clone())),
 
             // --- 调用 ---
-            VRI::Call { func, .. } => {
-                // 移除所有参数移动的 for 循环
-                // 现在分配器已经保证了参数在正确的位置
-                self.asm_prog.add_inst(AI::Call(func.0.clone()));
-            }
+            VRI::Call { func, .. } => self.asm_prog.add_inst(AI::Call(func.0.clone())),
             VRI::CallIndirect { func_ptr, .. } => {
-                // 移除所有参数移动的 for 循环
                 self.asm_prog
-                    .add_inst(AI::Jalr(PhysicalReg::Ra, p(*func_ptr)?, 0));
+                    .add_inst(AI::Jalr(PhysicalReg::Ra, p(*func_ptr)?, 0))
             }
 
             // --- 应该已被消除的指令 ---
             VRI::StackAlloc { .. } => {
                 return Err(CompilerError::lower_error(
-                    " 在lower to RISC-V 阶段遇到了 StackAlloc 指令。这是一个编译器 bug。"
+                    "在 lower to RISC-V 阶段遇到了 StackAlloc 指令。这是一个编译器 bug。"
                         .to_string(),
                 ));
             }
@@ -461,6 +429,7 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
+    /// 降低终结符指令。
     fn lower_term(&mut self, term: &vr::VirtRvTerm) -> CEResult<()> {
         use AsmInst as AI;
         use vr::VirtRvTerm as VRT;
@@ -472,7 +441,6 @@ impl<'a> Lowerer<'a> {
                 then_target,
                 else_target,
             } => {
-                // 降低为 `bne cond, zero, then_target` 后跟 `j else_target`
                 self.asm_prog.add_inst(AI::Bne(
                     Self::slot_to_preg(*cond)?,
                     PhysicalReg::Zero,
@@ -481,8 +449,6 @@ impl<'a> Lowerer<'a> {
                 self.asm_prog.add_inst(AI::J(else_target.to_string()));
             }
             VRT::Ret { .. } => {
-                // 移除返回值移动的 if let Some ... 逻辑
-                // 分配器已经保证了返回值在 a0/fa0
                 self.asm_prog.add_inst(AI::Ret);
             }
             VRT::Unreachable => { /* 不生成任何代码 */ }

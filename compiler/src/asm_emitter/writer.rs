@@ -12,6 +12,7 @@ use crate::{
     asm_emitter::ir::{AsmDirective, AsmInst, AsmItem, AsmProg},
     prelude::*,
     register_alloc::target_info::PhysicalReg,
+     ssa::ir as ssa,
 };
 use std::fmt;
 use std::io::{Result as IoResult, Write};
@@ -126,7 +127,19 @@ impl<'a, W: Write + ?Sized> Writer<'a, W> {
             FnegS(d, s) => self.write_real_inst("fneg.s", &[d, s])?,
 
             FcvtSW(d, s) => self.write_real_inst("fcvt.s.w", &[d, s])?,
-            FcvtWS(d, s) => self.write_real_inst("fcvt.w.s", &[d, s])?,
+            FcvtWS(d, s, mode) => {
+                // --- 捕获 mode ---
+                // 根据舍入模式选择正确的汇编助记符后缀
+                let mode_str = match mode {
+                    ssa::RoundMode::RoundTowardZero => ", rtz",
+                    ssa::RoundMode::RoundNearestEven => ", rne",
+                    ssa::RoundMode::RoundDown => ", rdn",
+                    ssa::RoundMode::RoundUp => ", rup",
+                    ssa::RoundMode::RoundNearestMaxMagnitude => ", rmm",
+                };
+                // 手动格式化并写入指令
+                writeln!(self.writer, "    fcvt.w.s {}, {}{}", d, s, mode_str)?;
+            }
             FmvXW(d, s) => self.write_real_inst("fmv.w.x", &[d, s])?,
             FmvWX(d, s) => self.write_real_inst("fmv.x.w", &[d, s])?,
         }

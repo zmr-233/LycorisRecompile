@@ -6,6 +6,7 @@
 //! `virtual_rv` IR 转换为此格式，而 `writer` Pass 则将此 IR 序列化为 `.s` 文件。
 
 use crate::register_alloc::target_info::PhysicalReg;
+use crate::ssa::ir as ssa;
 use std::fmt;
 
 //==============================================================================
@@ -101,7 +102,7 @@ pub enum AsmInst {
 
     // --- 类型转换 ---
     FcvtSW(PhysicalReg, PhysicalReg), // f-dest, i-src
-    FcvtWS(PhysicalReg, PhysicalReg), // i-dest, f-src
+    FcvtWS(PhysicalReg, PhysicalReg, ssa::RoundMode), // i-dest, f-src
     FmvXW(PhysicalReg, PhysicalReg),
     FmvWX(PhysicalReg, PhysicalReg),
 
@@ -306,7 +307,16 @@ impl fmt::Display for AsmInst {
             FnegS(d, s) => format_u!("fneg.s", d, s),
 
             FcvtSW(d, s) => format_u!("fcvt.s.w", d, s),
-            FcvtWS(d, s) => format_u!("fcvt.w.s", d, s),
+            FcvtWS(d, s, mode) => {
+                let mode_str = match mode {
+                    ssa::RoundMode::RoundTowardZero => "rtz",
+                    ssa::RoundMode::RoundNearestEven => "rne",
+                    ssa::RoundMode::RoundDown => "rdn",
+                    ssa::RoundMode::RoundUp => "rup",
+                    ssa::RoundMode::RoundNearestMaxMagnitude => "rmm",
+                };
+                write!(f, "    fcvt.w.s {}, {}, {}", d, s, mode_str)
+            }
             FmvXW(d, s) => format_u!("fmv.x.w", d, s),
             FmvWX(d, s) => format_u!("fmv.w.x", d, s),
 

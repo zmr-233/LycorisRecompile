@@ -7,6 +7,9 @@ use crate::{
     ssa::ir::{self as ssa, Instruction},
 };
 
+
+const LARGE_ARRAY_THRESHOLD: u32 = 100;
+
 /// 追踪当前循环的头部和出口块，用于处理 `break` 和 `continue`。
 struct LoopContext {
     header_block: BlockRef,
@@ -51,7 +54,20 @@ impl<'a> FunctionBuilder<'a> {
             loop_stack: Vec::new(),
         }
     }
-
+    fn get_total_element_count(&self, ty_ref: TypeRef) -> u32 {
+        let ty_data = &self.ssa_ctx.types[ty_ref];
+        match ty_data {
+            ssa::TypeData::Aggregate(agg_ty) => {
+                let elem_ty_ref = agg_ty.fields[0];
+                let len = match agg_ty.kind {
+                    ssa::AggKind::Array(ssa::ArrayLen::Const(l)) => l,
+                    _ => 1, // 对于动态或未知大小的数组，无法优化
+                };
+                len * self.get_total_element_count(elem_ty_ref)
+            }
+            _ => 1, // 标量类型的基本情况
+        }
+    }
     // 添加辅助方法来访问当前函数
     fn get_current_function(&self) -> &ssa::Function {
         &self.ssa_ctx.functions[self.func_ref]
@@ -294,7 +310,127 @@ impl<'a> FunctionBuilder<'a> {
         }
         Ok(())
     }
+    /// 新增：为大型数组生成优化的初始化代码（循环清零 + 稀疏覆写）。
+    fn initialize_large_array(&mut self, base_ptr: ssa::Value, ty_ref: TypeRef, init_expr: &ast::Expr) -> CEResult<()> {
+        // --- 阶段 1: 生成批量清零循环 ---
+        println!("[INFO] initialize_large_array: Phase 1: Generating bulk-zeroing loop.");
+        let i32_ty = self.ssa_ctx.int32_ty;
+        let i32_ptr_ty = self.ssa_ctx.get_pointer_type(i32_ty);
 
+        // 1.1 设置循环不变量
+        let array_size_bytes = self.ssa_ctx.get_type_size(ty_ref);
+        let num_words = array_size_bytes / 4;
+        let start_ptr_i32 = self.append_bitcast(base_ptr.clone(), i32_ptr_ty)?;
+        let end_ptr_i32 = self.append_gep(start_ptr_i32.clone(), vec![ssa::GepStep::Index { scale: 4, idx: ssa::Value::Int32(num_words as i32) }])?;
+        let zero_i32 = ssa::Value::Int32(0);
+
+        // 1.2 创建循环块
+        let header_block = self.create_block();
+        let body_block = self.create_block();
+        let exit_block = self.create_block();
+
+        self.terminate_block(ssa::Control::Jump { target: header_block, args: ssa::Values::from(vec![start_ptr_i32]) });
+
+        // 1.3 构建循环头 (带PHI节点)
+        self.switch_to_block(header_block);
+        self.get_current_function_mut().blocks.get_mut(header_block).unwrap().as_basic_mut().unwrap().params.push(i32_ptr_ty);
+        let current_ptr_phi = ssa::Value::BlockParam(header_block, 0);
+        let is_less = self.append_inst(ssa::Instruction::Op {
+            ty: self.ssa_ctx.bool_ty,
+            op: ssa::Op::LtI,
+            vals: ssa::Values::from(vec![current_ptr_phi.clone(), end_ptr_i32.clone()]),
+        });
+        self.terminate_block(ssa::Control::Branch {
+            cond: ssa::Value::InstValue(is_less),
+            then_block: body_block,
+            then_args: ssa::Values::new(),
+            else_block: exit_block,
+            else_args: ssa::Values::new(),
+        });
+
+        // 1.4 构建循环体
+        self.switch_to_block(body_block);
+        self.append_store(current_ptr_phi.clone(), zero_i32);
+        let next_ptr = self.append_gep(current_ptr_phi, vec![ssa::GepStep::Index { scale: 4, idx: ssa::Value::Int32(1) }])?;
+        self.terminate_block(ssa::Control::Jump { target: header_block, args: ssa::Values::from(vec![next_ptr]) });
+
+        // 1.5 切换到出口块，准备进行阶段 2
+        self.switch_to_block(exit_block);
+
+        // --- 阶段 2: 生成稀疏覆写指令 ---
+        println!("[INFO] initialize_large_array: Phase 2: Generating sparse overwrites for explicit initializers.");
+        if let ast::ExprKind::InitList(init_list) = &init_expr.kind {
+            let mut init_iter = init_list.iter().peekable();
+            self.generate_explicit_stores(base_ptr, ty_ref, &mut init_iter)?;
+        } else {
+            // 理论上不会到达这里，因为我们在 build_decl 中已经检查过
+            return Err(CompilerError::ssa_gen_error("大型数组初始化需要一个初始化列表".to_string()));
+        }
+
+        Ok(())
+    }
+
+    /// 新增：只为显式提供的初始化器生成 Store 指令，用于稀疏覆写。
+    fn generate_explicit_stores(
+        &mut self,
+        base_ptr: ssa::Value,
+        current_ty_ref: TypeRef,
+        init_iter: &mut std::iter::Peekable<std::slice::Iter<ast::ExprRef>>,
+    ) -> CEResult<()> {
+        if init_iter.peek().is_none() {
+            return Ok(()); // 初始化列表已用尽，提前退出
+        }
+
+        let current_ty_data = self.ssa_ctx.types[current_ty_ref].clone();
+
+        if let ssa::TypeData::Aggregate(agg_ty) = current_ty_data {
+            let elem_ty_ref = agg_ty.fields[0];
+            let len = match agg_ty.kind {
+                ssa::AggKind::Array(ssa::ArrayLen::Const(l)) => l,
+                _ => return Err(CompilerError::ssa_gen_error("动态数组不支持稀疏初始化".to_string())),
+            };
+
+            for i in 0..len {
+                if init_iter.peek().is_none() { break; }
+
+                let next_init_expr_ref = **init_iter.peek().unwrap();
+                let next_init_expr = self.ast_ctx.get_expr(next_init_expr_ref).unwrap();
+                let elem_ptr = self.get_element_ptr(base_ptr.clone(), current_ty_ref, i as i32)?;
+
+                if self.ssa_ctx.types[elem_ty_ref].is_aggregate() {
+                    if let ast::ExprKind::InitList(sub_list) = &next_init_expr.kind {
+                        init_iter.next(); // 消耗 `{...}`
+                        let mut sub_iter = sub_list.iter().peekable();
+                        self.generate_explicit_stores(elem_ptr, elem_ty_ref, &mut sub_iter)?;
+                        continue;
+                    }
+                }
+                self.generate_explicit_stores(elem_ptr, elem_ty_ref, init_iter)?;
+            }
+        } else {
+            // 标量情况
+            let init_val_ref = **init_iter.peek().unwrap();
+            let init_expr = self.ast_ctx.get_expr(init_val_ref).unwrap();
+
+            if let ast::ExprKind::InitList(sub_list) = &init_expr.kind {
+                init_iter.next(); // 消耗 `{...}`
+                if !sub_list.is_empty() {
+                    let mut sub_iter = sub_list.iter().peekable();
+                    self.generate_explicit_stores(base_ptr, current_ty_ref, &mut sub_iter)?;
+                }
+                // 如果子列表为空 `{}`, 则什么都不做，因为内存已被清零
+            } else {
+                init_iter.next(); // 消耗标量表达式
+                let mut init_val = self.build_expr(init_val_ref)?;
+                let init_val_ty = self.get_value_type(&init_val)?;
+                if init_val_ty != current_ty_ref {
+                    init_val = self.append_type_cast(init_val, init_val_ty, current_ty_ref)?;
+                }
+                self.append_store(base_ptr, init_val);
+            }
+        }
+        Ok(())
+    }
     fn build_decl(&mut self, decl_ref: ast::DeclRef) -> CEResult<()> {
         let decl = self.ast_ctx.get_decl(decl_ref).unwrap().clone();
         match decl.kind {
@@ -356,14 +492,22 @@ impl<'a> FunctionBuilder<'a> {
                     if let Some(init_expr_ref) = item.init {
                         let init_expr = self.ast_ctx.get_expr(init_expr_ref).unwrap();
                         if let ast::ExprKind::InitList(init_list) = &init_expr.kind {
-                            // 关键：使用新的递归函数来处理复杂的聚合初始化
-                            let mut init_iter = init_list.iter().peekable();
-                            self.initialize_aggregate(
-                                alloc_ptr.clone(),
-                                var_ty_ref,
-                                &mut init_iter,
-                                0, // 初始深度为0
-                            )?;
+                            // --- 关键优化：为大型数组选择不同的初始化策略 ---
+                            let total_elements = self.get_total_element_count(var_ty_ref);
+
+                            if total_elements > LARGE_ARRAY_THRESHOLD {
+                                println!("[INFO] build_decl: Using optimized loop-based initialization for large array '{}'.", item.name);
+                                self.initialize_large_array(alloc_ptr.clone(), var_ty_ref, init_expr)?;
+                            } else {
+                                // 对小型数组使用原始的、简单的递归初始化
+                                let mut init_iter = init_list.iter().peekable();
+                                self.initialize_aggregate(
+                                    alloc_ptr.clone(),
+                                    var_ty_ref,
+                                    &mut init_iter,
+                                    0,
+                                )?;
+                            }
                         } else {
                             let mut init_val = self.build_expr(init_expr_ref)?;
                             let init_ty = self.get_value_type(&init_val)?;
@@ -1211,6 +1355,21 @@ impl<'a> FunctionBuilder<'a> {
 
     // --- IR 构建与转换辅助函数 ---
 
+
+    /// 新增：辅助函数，追加一个 GEP (GetElementPtr) 指令。
+    /// 这个函数在 `initialize_large_array` 中被用来计算循环中的指针地址。
+    fn append_gep(&mut self, base: ssa::Value, path: Vec<ssa::GepStep>) -> CEResult<ssa::Value> {
+        // 对于像 `ptr<i32>` 这样的扁平指针进行索引，结果指针的类型不变。
+        // 一个更复杂的实现需要沿着路径遍历类型结构来推断结果类型。
+        // 但对于当前的循环优化场景，这个实现是正确且足够的。
+        let result_ptr_ty = self.get_value_type(&base)?;
+        let gep_inst = ssa::Instruction::GetElemPtr {
+            ty: result_ptr_ty,
+            base,
+            path,
+        };
+        Ok(ssa::Value::InstValue(self.append_inst(gep_inst)))
+    }
     /// 辅助函数：追加一个 bitcast 指令。
     fn append_bitcast(&mut self, val: ssa::Value, to_ty: TypeRef) -> CEResult<ssa::Value> {
         let bitcast_inst = ssa::Instruction::Op {
