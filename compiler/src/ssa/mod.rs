@@ -1,10 +1,15 @@
 pub mod ast_to_ssa;
 pub mod builder;
+pub mod dfg;
+pub mod function;
+pub mod globals;
+pub mod inst_builder;
 pub mod ir;
 pub mod ir_fmt;
 pub mod ir_impl;
-pub mod memory_analysis;
 pub mod runtime;
+pub mod ssa_builder;
+pub mod ty_promoter;
 
 use crate::prelude::*;
 use std::io::Write;
@@ -38,11 +43,14 @@ impl CompilerPass for SSAPass {
             .to_string();
 
         // 执行 AST 到 SSA 转换
-        let module = ast_to_ssa::convert_ast_to_ssa(ast_ctx, ast_root, module_name);
+        let (builder_ctx, functions) =
+            ast_to_ssa::convert_ast_to_ssa(ast_ctx, ast_root, module_name)
+                .map_err(|e| CompilerError::ssa_error(&e))?;
 
         // 存储结果
         ctx.cur_stage = CompilerStage::SSA;
-        ctx.ssa_module = Some(module);
+        ctx.ssa_builder_context = Some(builder_ctx);
+        ctx.ssa_functions = Some(functions);
 
         Ok(())
     }
@@ -52,13 +60,26 @@ impl CompilerPass for SSAPass {
     }
 
     fn write_output(&self, ctx: &CompilerContext, writer: &mut dyn Write) -> CEResult<()> {
-        let module = ctx
-            .ssa_module
+        let builder_ctx = ctx
+            .ssa_builder_context
             .as_ref()
-            .ok_or_else(|| CompilerError::ssa_error("No SSA module"))?;
+            .ok_or_else(|| CompilerError::ssa_error("No SSA builder context"))?;
+        let functions = ctx
+            .ssa_functions
+            .as_ref()
+            .ok_or_else(|| CompilerError::ssa_error("No SSA functions"))?;
 
-        write!(writer, "{}", module)
+        // 打印全局变量和外部函数声明
+        let ctx_formatter = ir_fmt::BuilderContextFormatter::new(builder_ctx);
+        write!(writer, "{}", ctx_formatter)
             .map_err(|e| CompilerError::ssa_error(&format!("Write error: {}", e)))?;
+
+        // 打印每个函数
+        for func in functions {
+            let func_formatter = ir_fmt::FunctionFormatter::new(func, builder_ctx);
+            write!(writer, "{}\n", func_formatter)
+                .map_err(|e| CompilerError::ssa_error(&format!("Write error: {}", e)))?;
+        }
 
         Ok(())
     }
