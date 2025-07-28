@@ -19,7 +19,7 @@
 //!     - ArraySlice: 是一个纯粹的指针计算操作，完全不涉及内存令牌, 接收一个 ArrayPtr类型的值，产生一个新的 Value::Inst(InstRef) (类型为ArrayPtr)
 //!     - Call: 是潜在的状态修改操作, 消费其ptr参数对应的所有 MemToken, 并(在保守情况下)为它们各自产生一个新的 MemToken 作为返回值
 //!         函数调用带有约定: 所有传入的指针必须紧随其后传入内存令牌，形成: ret_val, token1', token2', ..., tokenX' = Call @func(..., ptr1, token1, ptr2, token2, ...., ptrX, tokenX)
-//!         需要在转换ssa之前进行过程间分析，Call 除了返回局部数组修改产生的token, 还会返回全局标量/全局数组的token
+//!         为了简单起见，Call会返回每一个传入ptr的token，而且不会传入/传出全局变量的token
 //! - 数组显式展平为一维内存条带: 所有数组仍然被看作一维内存条带模型，多维索引的地址计算在后端处理, 不会出现嵌套指针, ArrayPtr的类型dims携带维度信息
 //! - 封装低级内存操作: 无低级的 Load/Store/GetElemPtr, 仅使用高级的数组操作，提供 ArrayAlloc/ArrayGet/ArrayPut/ArraySlice 来处理数组元素
 //!     ArrayGet 被设计为加载索引值，只返回基本元素类型; 而数组切片则必须要使用 ArraySlice
@@ -36,12 +36,6 @@
 //! - 竞赛编译器无需考虑编译器性能开销问题
 //! - ILSE 天然处理多个函数返回值问题
 //! - 需要增强的IR验证器: 该模型依赖于严格的约定
-//!
-//! 构造方式:
-//! - 使用两阶段构造 AST → Partial SSA → Full SSA
-//! - AST → PSSA: 简单的一对一翻译语法转换, 允许填入 @placeholder.x 占位符
-//! - PSSA: 进行一系列必要的 ssa_analysis 获得下一步改写的必要信息 (例如支配树分析)
-//! - PSSA → SSA: 使用 ssa_analysis 的分析信息逐步改写, 完善 BlockParam (Phi), 消除所有 @placeholder.x 占位符, 并且完成所有内存令牌的正确处理
 //!
 //! 值得注意:
 //!
@@ -133,15 +127,92 @@
 use crate::prelude::*;
 use core::fmt;
 
-use std::collections::{HashMap, HashSet};
+/// 别名
+
+pub type ValueVecData = Vec<ValueData>;
+pub type U32OptVecData = Vec<Option<u32>>;
+
+pub type ValueSlice = [Value]; // 值切片
+
+// 两个向量池 -- 因为RefMap是带有反向引用去重的,因此U32OptVecPool仍然需要使用RefMap
+pub type ValueVecPool = VecPool<ValueVec, Value>;
+pub type U32OptVecPool = RefMap<U32OptVec, Vec<Option<u32>>>;
+
+// 全局符号引用 & 函数引用 - 统一使用NameRef作为主键
+pub type Global = NameRef;
+pub type FuncRef = NameRef;
+
+/// 指令集
+#[derive(Clone, Debug)]
+pub struct Insts(pub RefMap<Inst, InstructionData>);
+impl_refmap_wrapper!(Insts, Inst, InstructionData);
+
+/// 块集
+#[derive(Clone, Debug)]
+pub struct Blocks(pub RefMap<Block, BlockData>);
+impl_refmap_wrapper!(Blocks, Block, BlockData);
+
+impl Blocks {
+    pub fn add(&mut self, pool: &mut ValueVecPool) -> Block {
+        self.0.insert(BlockData::new(pool))
+    }
+}
+
+/// 名称集
+#[derive(Clone, Debug)]
+pub struct Names(pub RefMap<NameRef, String>);
+impl_refmap_wrapper!(Names, NameRef, String);
+
+impl Names {
+    pub fn name_ref_owned(&mut self, s: String) -> NameRef {
+        self.0.intern_owned(s)
+    }
+
+    pub fn name_ref<S: AsRef<str>>(&mut self, s: S) -> NameRef {
+        self.0.intern(&s.as_ref().to_string())
+    }
+
+    pub fn ref_name(&self, name_ref: NameRef) -> &str {
+        &self.0[name_ref]
+    }
+}
 
 //==============================================================================
 // 类型系统
 //==============================================================================
 
+/// 数组元素类型 - 防止ArrayPtr递归
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArrayElemType {
+    Bool,
+    Int32,
+    Float32,
+}
+
+impl ArrayElemType {
+    /// 转换为对应的Type
+    pub fn to_type(self) -> Type {
+        match self {
+            ArrayElemType::Bool => Type::Bool,
+            ArrayElemType::Int32 => Type::Int32,
+            ArrayElemType::Float32 => Type::Float32,
+        }
+    }
+
+    /// 从Type转换，如果不是基本类型则返回None
+    pub fn from_type(ty: Type) -> Option<Self> {
+        match ty {
+            Type::Bool => Some(ArrayElemType::Bool),
+            Type::Int32 => Some(ArrayElemType::Int32),
+            Type::Float32 => Some(ArrayElemType::Float32),
+            _ => None,
+        }
+    }
+}
+
 /// 类型数据
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TypeNode {
+pub enum Type {
     Unit,
     Bool,
     Int32,
@@ -151,11 +222,31 @@ pub enum TypeNode {
     //      int[][3]    => ArrayPtr { elem: Int32, dims: [None, 3] }
     //      int[]       => ArrayPtr { elem: Int32, dims: [None] }
     ArrayPtr {
-        elem: Type,      // 基本元素类型 -- 只可能是 Bool, Int32, Float32 不可能嵌套ArrayPtr
-        dims: U32OptVec, // 切片维度 -- None表示未知维度 -- 注意这不是原始维度
+        elem: ArrayElemType, // 基本元素类型
+        dims: U32OptVec,     // 切片维度 -- None表示未知维度 -- 注意这不是原始维度
     },
     /// 内存令牌类型
     MemToken,
+}
+
+impl Type {
+    /// 获取ArrayPtr基本元素类型
+    pub fn elem_type(&self) -> Option<Type> {
+        if let Type::ArrayPtr { elem, .. } = self {
+            Some(elem.to_type())
+        } else {
+            None
+        }
+    }
+
+    /// 获取ArrayPtr维度信息
+    pub fn dims(&self) -> Option<&U32OptVec> {
+        if let Type::ArrayPtr { dims, .. } = self {
+            Some(dims)
+        } else {
+            None
+        }
+    }
 }
 
 //==============================================================================
@@ -190,7 +281,7 @@ pub enum MemoryObject {
     Global { symbol: Global },
     /// 代表函数参数传入 -- 来源不明的参数所指向的内存对象
     #[strum(serialize = "fn-p({func})")]
-    FnParamUnknown { func: Func },
+    FnParamUnknown { func: FuncRef },
     // 注意: 没有 BlockParam 类型的内存对象!
     // 因为控制流不会改变内存对象的性质，控制流不会重分配内存
     // 因此控制流上的内存对象一定是清晰的
@@ -221,8 +312,9 @@ impl fmt::Display for MemoryToken {
 
 /// 值定义
 /// 在无显式VarName的系统中，Value与其说"等于什么值"，不如说是"要去哪里找这个值"
+/// impl ValueData 位于 ir_impl.rs 中
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
-pub enum Value {
+pub enum ValueData {
     /// 常量
     #[strum(serialize = "{c}")]
     Const { ty: Type, c: ConstValue },
@@ -233,18 +325,17 @@ pub enum Value {
         inst: Inst,
         idx: u32, // 只有Call指令可能有多个返回值，因此其他指令都是idx: 0
     },
-    /// 函数参数
-    #[strum(serialize = "%arg{func}.{idx}")]
-    FnParam { ty: Type, func: Func, idx: u32 },
     /// 块参数
     #[strum(serialize = "%bb{block}.{idx}")]
     BlockParam { ty: Type, block: Block, idx: u32 },
     /// 全局变量的符号 -- 标量/数组的符号均使用 GlobalSymbol
     #[strum(serialize = "@{sym}")]
     GlobalSymbol { ty: Type, sym: Global },
-    /// 占位符 -- 仅仅用于AST -> PSSA 构造时占位符
-    #[strum(serialize = "@placeholder.{id}")]
-    Placeholder { ty: Type, id: i32 },
+    /// 别名值
+    Alias { ty: Type, original: Value },
+    // 不再有函数参数 -- 函数参数通过入口块块参数来处理
+    // #[strum(serialize = "%arg{func}.{idx}")]
+    // FnParam { ty: Type, func: FuncRef, idx: u32 },
 }
 
 /// 常量值
@@ -326,13 +417,35 @@ pub enum UnaryOp {
     Not, // !
 }
 
+impl UnaryOp {
+    /// 返回指令的结果类型，基于控制类型变量
+    pub fn result_types(self, ctrl_typevar: Type) -> Vec<Type> {
+        match self {
+            // 数值运算：返回与输入相同的类型
+            UnaryOp::INeg => vec![ctrl_typevar],
+            UnaryOp::FNeg => vec![ctrl_typevar],
+
+            // 逻辑运算：总是返回Bool
+            UnaryOp::Not => vec![Type::Bool],
+        }
+    }
+
+    /// 判断是否可以从操作数推导控制类型
+    pub fn infer_from_operand(self) -> bool {
+        match self {
+            UnaryOp::INeg | UnaryOp::FNeg | UnaryOp::Not => true,
+        }
+    }
+}
+
 //==============================================================================
 // 指令集
 //==============================================================================
 
 /// 指令定义
+/// impl InstructionData 位于 ir_impl.rs 中
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Instruction {
+pub enum InstructionData {
     // === 算术运算 ===
     /// 二元运算
     Binary { op: Op, lhs: Value, rhs: Value },
@@ -341,7 +454,7 @@ pub enum Instruction {
 
     // === 控制流 ===
     /// 函数调用
-    Call { func: Func, args: ValueVec },
+    Call { func: FuncRef, args: ValueVec },
 
     // === 类型转换 ===
     /// 类型转换
@@ -412,14 +525,13 @@ pub enum Instruction {
 
     // === 终结指令 -- 合并进入Instruction ===
     /// 无条件跳转
-    Jump { target: Block, args: ValueVec },
+    Jump { target: BlockCall },
+    /// 跳转表
+    BranchTable { cond: Value, table: JumpTable },
     /// 条件分支
-    Branch {
+    Brif {
         cond: Value,
-        then_target: Block,
-        then_args: ValueVec,
-        else_target: Block,
-        else_args: ValueVec,
+        targets: [BlockCall; 2], // [true_block, false_block]
     },
     /// 函数返回
     Return { returns: ValueVec },
@@ -427,135 +539,91 @@ pub enum Instruction {
     Unreachable,
 }
 
-/// 指令节点
+/// 指令辅助信息
 #[derive(Debug, Clone, Copy, Default)]
 pub struct InstNode {
     pub block: Block,
 }
 
-//==============================================================================
-// 核心模块结构
-//==============================================================================
-
-/// 全局符号
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct GlobalNode {
-    pub name: String,    // 符号名
-    pub ty: Type,        // 符号类型
-    pub dims: U32OptVec, // 维度信息 -- 全局标量视作 int a[1] 的特殊数组
-    pub init: ArrayInit, // 初始值 -- 将全局标量视作 int a[1] 的特殊数组
-    // 警告: Global ArrayInit::List 虽然使用ValueVecRef, 但是源代码保证所有Value均为编译期常量, 需要在编译期直接求值
-    pub is_const: bool,    // 是否为常量
-    pub span: SpanOptNode, // 源码位置
+/// 跳转表
+#[derive(Debug, Clone, PartialEq, Hash)]
+pub struct JumpTableData {
+    table: Vec<BlockCall>,
 }
 
-/// 基本块
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+impl JumpTableData {
+    pub fn all_branches(&self) -> &[BlockCall] {
+        self.table.as_slice()
+    }
+    pub fn all_branches_mut(&mut self) -> &mut [BlockCall] {
+        self.table.as_mut_slice()
+    }
+}
+
+pub type JumpTables = RefMap<JumpTable, JumpTableData>;
+
+//==============================================================================
+//  块数据
+//==============================================================================
+
+/// 块辅助信息
+/// 可能需要计算逆后序并填充所有的prev-next关系
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct BlockNode {
-    /// 块序号 -- 之所以不使用Block来当index是因为会出现作用域击穿的问题
-    pub index: u32,
-    /// 所属函数
-    pub func: Func,
-    /// 块参数 -- 用于PhiNode语义
-    pub params: Vec<Type>,
-    /// 指令列表 -- 终结指令已经合并
-    pub insts: Vec<Inst>,
-    /// 源码位置
-    pub span: Option<Span>,
+    pub prev: Option<Block>, // 前驱块
+    pub next: Option<Block>, // 后继块
+    pub insts: Vec<Inst>,    // 块内指令列表
+    pub is_terminated: bool, // 是否已经有终结指令
 }
 
-/// 简化的函数定义 - RefMap已移至RefMapPool统一管理
-/// SSA构造信息已移至RefMapPool.ssa_construction_info_map管理
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FuncNode {
-    /// 函数名
-    pub name: String,
-    /// 函数签名
-    pub signature: FunctionSignature,
-    /// 入口块
-    pub entry: Block,
-    /// 源码位置
-    pub span: Option<Span>,
-    /// 是否为外部函数（运行时库函数）
-    pub is_external: bool,
-    /// 函数读取的全局变量集合（包括全局标量和全局数组）
-    pub reads: HashSet<Global>,
-    /// 函数写入的全局变量集合（包括全局标量和全局数组）
-    pub writes: HashSet<Global>,
-    /// 函数修改的数组参数索引集合
-    pub modified_params: HashSet<usize>,
-    /// 每个函数的下一个块索引
-    pub next_index: u32,
-}
-
-/// 函数签名
-/// Call: 是潜在的状态修改操作, 消费其ptr参数对应的所有 MemToken, 并(在保守情况下)为它们各自产生一个新的 MemToken 作为返回值
-///         函数调用带有约定: 所有传入的指针必须紧随其后传入内存令牌，形成: ret_val, token1', token2', ..., tokenX' = Call @func(..., ptr1, token1, ptr2, token2, ...., ptrX, tokenX)
-///         而且在细化的内存分析中, Call 可能还会返回全局变量的内存令牌
+/// 块数据
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FunctionSignature {
-    /// 参数类型 -- 传入指针严格按照参数布局: ptr1, token1, ptr2, token2, ..., ptrN, tokenN 内存令牌紧随ptr
-    pub params: Vec<Type>,
-    /// 返回值 -- 允许有多个返回值, 使用 Value::Inst{InstRef -> Call, ids: N } 来表示第N个返回值
-    /// 返回值会出现内存令牌，代表 ret_val, token1', token2', ..., tokenX' 内存的使用
-    /// TODO: 不仅需要返回局部数组的token，还需要返回所修改的全局标量/全局数组的token
-    pub returns: Vec<Type>,
+pub struct BlockData {
+    pub params: ValueVec,
 }
 
-/// 模块 - 编译单元
-#[derive(Debug, Clone)]
-pub struct Module {
-    /// 模块名称
-    pub name: String,
-    /// 统一的RefMap管理池
-    pub pool: RefMapPool,
-    /// 常用类型缓存
-    pub unit_t: Type,
-    pub bool_t: Type,
-    pub int32_t: Type,
-    pub float32_t: Type,
-    pub mem_token_t: Type,
-    /// 入口函数
-    pub entry: Option<Func>,
-    /// 已使用的外部函数名称集合
-    pub used_extfuncs: HashSet<String>,
+impl BlockData {
+    fn new(pool: &mut ValueVecPool) -> Self {
+        let params = pool.insert(Vec::new());
+        BlockData { params }
+    }
 }
 
-//==============================================================================
-// 辅助构造信息 -- 这个结构只在函数PSSA -> SSA的转换阶段需要
-// 一旦被完全转换成SSA形式，这个信息就可以被丢弃
-//==============================================================================
+/// 块调用
+/// 用来包装 BlockParam
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BlockCall {
+    /// 调用的块
+    block: Block,
+    /// 块参数
+    args: ValueVec,
+}
 
-//==============================================================================
-// 统一RefMap管理池 -- 集中管理所有RefMap, 因为ISLE无法处理 Vec<_> 故只能增加 VecRef
-//==============================================================================
+impl BlockCall {
+    pub fn new(
+        block: Block,
+        args: impl IntoIterator<Item = Value>,
+        pool: &mut ValueVecPool,
+    ) -> Self {
+        let args = pool.insert(args.into_iter().collect());
+        Self { block, args }
+    }
 
-pub type ValueVecNode = Vec<Value>;
-pub type U32OptVecNode = Vec<Option<u32>>;
-pub type SpanOptNode = Option<Span>;
+    pub fn block(&self) -> Block {
+        self.block
+    }
 
-/// 值切片
-pub type ValueSlice = [Value];
+    pub fn set_block(&mut self, block: Block) {
+        self.block = block;
+    }
 
-/// (ptr, token) 绑定组
-pub type ValueToken = (Value, Option<Value>);
+    pub fn append_argument(&mut self, arg: Value, pool: &mut ValueVecPool) {
+        let args = pool.get_mut(self.args).unwrap();
+        args.push(arg);
+    }
 
-/// 统一引用映射池
-#[derive(Debug, Clone)]
-pub struct RefMapPool {
-    // === Type ===
-    pub types: RefMap<Type, TypeNode>,
-    pub type_dims: RefMap<U32OptVec, U32OptVecNode>,
-
-    // === Value ===
-    pub value_vecs: RefMap<ValueVec, ValueVecNode>,
-
-    // === Instruction ===
-    pub insts: RefMap<Inst, Instruction>,
-    pub inst_nodes: RefSecMap<Inst, InstNode>,
-
-    // === Core IR struct ===
-    pub blocks: RefMap<Block, BlockNode>,
-    pub functions: RefMap<Func, FuncNode>,
-    pub globals: RefMap<Global, GlobalNode>,
+    /// 块参数
+    pub fn args<'a>(&self, pool: &'a ValueVecPool) -> &'a [Value] {
+        &pool[self.args]
+    }
 }

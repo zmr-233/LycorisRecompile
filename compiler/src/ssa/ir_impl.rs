@@ -1,83 +1,73 @@
 //! SSA IR 方法实现
 use super::ir::*;
 use crate::prelude::*;
-use std::collections::HashSet;
 
 //==============================================================================
 // 值系统
 //==============================================================================
 
-impl Value {
+impl ValueData {
     /// 判断是否为常量
     pub fn is_const(&self) -> bool {
-        matches!(self, Value::Const { .. })
+        matches!(self, ValueData::Const { .. })
     }
 
     /// 判断是否为指令结果
     pub fn is_inst(&self) -> bool {
-        matches!(self, Value::Inst { .. })
+        matches!(self, ValueData::Inst { .. })
     }
 
     /// 获取指令引用 -- 如果是指令结果
     pub fn as_inst(&self) -> Option<(Inst, u32)> {
         match self {
-            Value::Inst { inst, idx, .. } => Some((*inst, *idx)),
+            ValueData::Inst { inst, idx, .. } => Some((*inst, *idx)),
             _ => None,
         }
     }
 
     /// 获取值的类型
+    #[inline(always)]
     pub fn ty(&self) -> Type {
         match self {
-            Value::Const { ty, .. } => *ty,
-            Value::Inst { ty, .. } => *ty,
-            Value::FnParam { ty, .. } => *ty,
-            Value::BlockParam { ty, .. } => *ty,
-            Value::GlobalSymbol { ty, .. } => *ty,
-            Value::Placeholder { ty, .. } => *ty,
+            ValueData::Const { ty, .. } => *ty,
+            ValueData::Inst { ty, .. } => *ty,
+            ValueData::BlockParam { ty, .. } => *ty,
+            ValueData::GlobalSymbol { ty, .. } => *ty,
+            ValueData::Alias { ty, .. } => *ty,
         }
     }
 
     /// 创建常量值的便捷方法
-    pub fn unit_val(ty: Type) -> Value {
-        Value::Const {
+    pub fn unit_val(ty: Type) -> ValueData {
+        ValueData::Const {
             ty,
             c: ConstValue::Unit,
         }
     }
 
-    pub fn bool_val(ty: Type, val: bool) -> Value {
-        Value::Const {
+    pub fn bool_val(ty: Type, val: bool) -> ValueData {
+        ValueData::Const {
             ty,
             c: ConstValue::Bool { val },
         }
     }
 
-    pub fn int32_val(ty: Type, val: i32) -> Value {
-        Value::Const {
+    pub fn int32_val(ty: Type, val: i32) -> ValueData {
+        ValueData::Const {
             ty,
             c: ConstValue::Int32 { val },
         }
     }
 
-    pub fn float32_val(ty: Type, val: f32) -> Value {
-        Value::Const {
+    pub fn float32_val(ty: Type, val: f32) -> ValueData {
+        ValueData::Const {
             ty,
             c: ConstValue::Float32 { val },
         }
     }
 
-    pub fn fnp_val(ty: Type, func: Func, idx: u32) -> Value {
-        Value::FnParam { ty, func, idx }
-    }
-
-    pub fn bbp_val(ty: Type, block: Block, idx: u32) -> Value {
-        Value::BlockParam { ty, block, idx }
-    }
-
-    /// 创建占位符值
-    pub fn placeholder(ty: Type, id: i32) -> Value {
-        Value::Placeholder { ty, id }
+    pub fn bbp_val(ty: Type, block: Block, idx: u32) -> ValueData {
+        ValueData::BlockParam { ty, block, idx }
     }
 }
 
@@ -144,148 +134,130 @@ impl std::hash::Hash for ConstValue {
 }
 
 //==============================================================================
-// 核心模块结构
+// 指令系统
 //==============================================================================
 
-impl BlockNode {
-    pub fn add_param(&mut self, ty: Type) -> u32 {
-        let idx = self.params.len() as u32;
-        self.params.push(ty);
-        idx
-    }
-}
-
-impl FuncNode {
-    /// 创建外部函数（没有函数体）
-    pub fn new_external(name: String, signature: FunctionSignature) -> Self {
-        Self {
-            name,
-            signature,
-            entry: Block::default(), // 没有入口块
-            span: None,
-            is_external: true,
-            reads: HashSet::new(),
-            writes: HashSet::new(),
-            modified_params: HashSet::new(),
-            next_index: 0,
-        }
-    }
-}
-
-impl Module {
-    /// 创建新的模块
-    pub fn new(name: String) -> Self {
-        let mut pool = RefMapPool {
-            types: RefMap::new(),
-            type_dims: RefMap::new(),
-            value_vecs: RefMap::new(),
-            insts: RefMap::new(),
-            inst_nodes: RefSecMap::new(),
-            blocks: RefMap::new(),
-            functions: RefMap::new(),
-            globals: RefMap::new(),
-        };
-
-        // 创建基础类型
-        let unit_t = pool.types.insert(TypeNode::Unit);
-        let bool_t = pool.types.insert(TypeNode::Bool);
-        let int32_t = pool.types.insert(TypeNode::Int32);
-        let float32_t = pool.types.insert(TypeNode::Float32);
-        let mem_token_t = pool.types.insert(TypeNode::MemToken);
-
-        Self {
-            name,
-            pool,
-            unit_t,
-            bool_t,
-            int32_t,
-            float32_t,
-            mem_token_t,
-            entry: None,
-            used_extfuncs: HashSet::new(),
+impl InstructionData {
+    pub fn branch_destination<'a>(&'a self, jump_tables: &'a JumpTables) -> &'a [BlockCall] {
+        match self {
+            Self::Jump { target } => std::slice::from_ref(target),
+            Self::Brif { targets, .. } => targets.as_slice(),
+            Self::BranchTable { table, .. } => jump_tables.get(*table).unwrap().all_branches(),
+            _ => &[],
         }
     }
 
-    /// 获取类型
-    pub fn get_ty(&self, ty: Type) -> &TypeNode {
-        &self.pool.types[ty]
-    }
-
-    pub fn get_block(&self, block: Block) -> &BlockNode {
-        &self.pool.blocks[block]
-    }
-
-    pub fn get_mut_block(&mut self, block: Block) -> &mut BlockNode {
-        &mut self.pool.blocks[block]
-    }
-    //==============================================================================
-    // 类型系统 -- 无
-    //==============================================================================
-
-    pub fn unit_ty(&self) -> Type {
-        self.unit_t
-    }
-
-    pub fn bool_ty(&self) -> Type {
-        self.bool_t
-    }
-
-    pub fn int32_ty(&self) -> Type {
-        self.int32_t
-    }
-
-    pub fn float32_ty(&self) -> Type {
-        self.float32_t
-    }
-
-    pub fn token_ty(&self) -> Type {
-        self.mem_token_t
-    }
-
-    /// 创建数组指针类型
-    pub fn arptr_ty(&mut self, elem: Type, dims: U32OptVec) -> Type {
-        let array_type = TypeNode::ArrayPtr { elem, dims };
-        self.pool.types.intern(&array_type)
-    }
-
-    pub fn inst_block(&self, inst: Inst) -> Block {
-        self.pool.inst_nodes[inst].block
-    }
-
-    pub fn block_params(&self, block: Block) -> &[Type] {
-        self.pool.blocks[block].params.as_slice()
-    }
-
-    pub fn append_block_param(&mut self, block: Block, ty: Type) -> ValueToken {
-        let tyd = self.get_ty(ty);
-        match *tyd {
-            TypeNode::ArrayPtr { .. } => {
-                let token_ty = self.token_ty();
-                let bb = self.get_mut_block(block);
-                let (idx0, idx1) = (bb.add_param(ty), bb.add_param(token_ty));
-                (
-                    Value::bbp_val(ty, block, idx0),
-                    Some(Value::bbp_val(token_ty, block, idx1)),
-                )
+    pub fn branch_destination_mut<'a>(
+        &'a mut self,
+        jump_tables: &'a mut JumpTables,
+    ) -> &'a mut [BlockCall] {
+        match self {
+            Self::Jump { target } => std::slice::from_mut(target),
+            Self::Brif { targets, .. } => targets.as_mut_slice(),
+            Self::BranchTable { table, .. } => {
+                jump_tables.get_mut(*table).unwrap().all_branches_mut()
             }
-            _ => {
-                let bb = self.get_mut_block(block);
-                let idx = bb.add_param(ty);
-                (Value::bbp_val(ty, block, idx), None)
-            }
+            _ => &mut [],
         }
     }
 
-    /// 移除块参数
-    /// 返回是否成功移除
-    pub fn remove_block_param(&mut self, block: Block, idx: u32) -> bool {
-        let bb = self.get_mut_block(block);
-        let idx = idx as usize;
-        if idx < bb.params.len() {
-            bb.params.remove(idx);
-            true
-        } else {
-            false
+    /// 获取指令的直接操作参数 (Instruction Arguments)
+    ///
+    /// 设计哲学: 采用分离设计，严格区分指令参数和控制流参数
+    /// - 指令参数: 指令本身直接操作/消费的值 (由此方法返回)
+    /// - 控制流参数: 传递给目标块的值 (应通过 branch_destination() 等方法访问)
+    ///
+    /// 这种设计遵循 Cranelift 的设计哲学，将数据流和控制流清晰分离:
+    /// - Jump/Brif 等控制流指令只返回条件值，不包含块参数
+    /// - 算术/内存指令返回其直接操作的所有值
+    /// - 有利于独立的数据流分析和控制流分析
+    ///
+    /// 注意: 受限于IR设计，很难使用：
+    /// pub fn arguments_mut<'a>(&'a mut self, pool: &'a mut ir::ValueListPool) -> &'a mut [Value ] 这样的方法
+    pub fn arguments(&self, pool: &ValueVecPool) -> Vec<Value> {
+        match self {
+            // === 算术运算 ===
+            // 二元运算直接操作左右操作数
+            Self::Binary { lhs, rhs, .. } => vec![*lhs, *rhs],
+            // 一元运算直接操作单个操作数
+            Self::Unary { val, .. } => vec![*val],
+
+            // === 控制流 ===
+            // 函数调用直接操作所有参数值
+            Self::Call { args, .. } => pool.get(*args).map(|v| v.clone()).unwrap_or_default(),
+
+            // === 类型转换 ===
+            // 类型转换直接操作被转换的值
+            Self::Cast { val, .. } => vec![*val],
+
+            // === 局部数组操作 ===
+            // 数组分配: 只有初始化列表时才有直接操作的值
+            Self::ArrayAlloc { init, .. } => match init {
+                ArrayInit::List { vals } => pool.get(*vals).map(|v| v.clone()).unwrap_or_default(),
+                _ => vec![], // 零初始化和未定义初始化不操作任何值
+            },
+            // 数组读取: 直接操作指针、索引和内存令牌
+            Self::ArrayGet {
+                ptr,
+                indices,
+                token,
+            } => {
+                let mut args = vec![*ptr];
+                if let Some(indices_vec) = pool.get(*indices) {
+                    args.extend_from_slice(indices_vec);
+                }
+                args.push(*token);
+                args
+            }
+            // 数组写入: 直接操作指针、索引、值和内存令牌
+            Self::ArrayPut {
+                ptr,
+                indices,
+                value,
+                token,
+            } => {
+                let mut args = vec![*ptr];
+                if let Some(indices_vec) = pool.get(*indices) {
+                    args.extend_from_slice(indices_vec);
+                }
+                args.extend([*value, *token]);
+                args
+            }
+            // 数组切片: 直接操作指针和切片维度
+            Self::ArraySlice { ptr, sdims } => {
+                let mut args = vec![*ptr];
+                if let Some(sdims_vec) = pool.get(*sdims) {
+                    args.extend_from_slice(sdims_vec);
+                }
+                args
+            }
+
+            // === 全局标量操作 ===
+            // 全局标量读取: 直接操作全局符号和内存令牌
+            Self::GlobalScalarGet { global, token } => vec![*global, *token],
+            // 全局标量写入: 直接操作全局符号、值和内存令牌
+            Self::GlobalScalarSet {
+                global,
+                value,
+                token,
+            } => vec![*global, *value, *token],
+
+            // === 终结指令 ===
+            // 无条件跳转: 纯控制流指令，不直接操作任何值
+            // 注意: 目标块的参数属于控制流参数，不在此返回
+            Self::Jump { .. } => vec![],
+
+            // 跳转表: 只直接操作条件值，跳转表本身是控制流信息
+            Self::BranchTable { cond, .. } => vec![*cond],
+
+            // 条件分支: 只直接操作条件值，目标块参数属于控制流参数
+            Self::Brif { cond, .. } => vec![*cond],
+
+            // 函数返回: 直接操作返回值
+            Self::Return { returns } => pool.get(*returns).map(|v| v.clone()).unwrap_or_default(),
+
+            // 不可达: 不操作任何值
+            Self::Unreachable => vec![],
         }
     }
 }

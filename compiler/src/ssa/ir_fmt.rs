@@ -1,523 +1,534 @@
-//! SSA IR 格式化输出
+//! SSA IR 格式化打印
+//!
+//! 带上下文的格式化打印，包括：
+//! - FunctionFormatter: 单个函数的格式化打印
+//! - BuilderContextFormatter: 全局变量和函数集合的打印
 
+use super::builder::BuilderContext;
+use super::function::Function;
+use super::globals::{GlobalData, GlobalInit};
 use super::ir::*;
 use crate::prelude::*;
 use std::fmt::{self, Write};
 
-//==============================================================================
-// Module Formatter
-//==============================================================================
+/// 从函数入口开始按逆后序收集所有块
+fn collect_blocks_in_reverse_postorder(entry: Block, func: &Function) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut current = Some(entry);
 
-impl Module {
-    /// 格式化整个模块
-    pub fn format_module(&self) -> String {
-        let mut result = String::new();
-        writeln!(&mut result, "Module '{}' {{", self.name).unwrap();
+    // 从入口块开始，沿着 next 链接收集所有块
+    while let Some(block) = current {
+        blocks.push(block);
+        current = func.block_nodes.get(block).and_then(|node| node.next);
+    }
 
-        // 输出所有全局变量
-        if !self.pool.globals.is_empty() {
-            writeln!(&mut result, "    # Global variables:").unwrap();
-            for (_global_ref, global) in self.pool.globals.iter() {
-                writeln!(
-                    &mut result,
-                    "    @{} : {} = {}",
-                    global.name,
-                    self.format_type(global.ty),
-                    self.format_global_init(&global.init)
-                )
-                .unwrap();
-            }
-            writeln!(&mut result).unwrap();
-        }
+    blocks
+}
 
-        // 分离函数定义和声明
-        let mut definitions = Vec::new();
-        let mut all_externals = Vec::new();
+/// 函数格式化器
+pub struct FunctionFormatter<'a> {
+    pub func: &'a Function,
+    pub ctx: &'a BuilderContext,
+}
 
-        for (func_ref, func) in self.pool.functions.iter() {
-            if func.is_external {
-                all_externals.push((func_ref, func));
+impl<'a> FunctionFormatter<'a> {
+    pub fn new(func: &'a Function, ctx: &'a BuilderContext) -> Self {
+        Self { func, ctx }
+    }
+
+    /// 格式化函数参数
+    fn format_params(&self) -> String {
+        let sig = &self.func.signature;
+        let mut params = Vec::new();
+
+        for (i, (ty, name)) in sig.params.iter().zip(&sig.param_names).enumerate() {
+            if let Some(name_ref) = name {
+                let name = self.ctx.ref_name(*name_ref);
+                if *ty == Type::MemToken {
+                    params.push(format!("${}:token", name));
+                } else {
+                    params.push(format!("%{}:{}", name, self.format_type(ty)));
+                }
             } else {
-                definitions.push((func_ref, func));
+                params.push(format!("%arg{}:{}", i, self.format_type(ty)));
             }
         }
 
-        // A. 有函数体的函数
-        for (i, (func_ref, func)) in definitions.iter().enumerate() {
-            if i > 0 {
-                writeln!(&mut result).unwrap();
-            }
-            write!(&mut result, "{}", self.format_function(*func_ref, func)).unwrap();
-        }
-
-        // B. 外部函数声明
-        let mut used_external_funcs: Vec<_> = all_externals
-            .into_iter()
-            .filter(|(_, func)| self.used_extfuncs.contains(&func.name))
-            .collect();
-        used_external_funcs.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
-
-        if !used_external_funcs.is_empty() {
-            if !definitions.is_empty() {
-                writeln!(&mut result).unwrap();
-            }
-            for (func_ref, func) in used_external_funcs {
-                write!(&mut result, "{}", self.format_function(func_ref, func)).unwrap();
-            }
-        }
-
-        writeln!(&mut result, "}}").unwrap();
-        result
+        params.join(", ")
     }
 
-    /// 格式化函数
-    pub fn format_function(&self, func_ref: Func, func: &FuncNode) -> String {
-        let mut result = String::new();
-
-        // 函数签名
-        write!(&mut result, "    function {}(", func.name).unwrap();
-
-        // 参数列表
-        let params: Vec<_> = func
-            .signature
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, ty)| format!("arg.{}: {}", i, self.format_type(*ty)))
-            .collect();
-        write!(&mut result, "{}", params.join(", ")).unwrap();
-
-        // 返回类型
-        write!(
-            &mut result,
-            ") -> ({})",
-            func.signature
-                .returns
-                .iter()
-                .map(|&ty| self.format_type(ty))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-        .unwrap();
-
-        // 外部函数只显示声明
-        if func.is_external {
-            writeln!(&mut result, ";").unwrap();
-            return result;
-        }
-
-        // 内部函数显示完整函数体
-        writeln!(&mut result, " {{").unwrap();
-
-        // 输出所有基本块
-        // 从函数的入口块开始，遍历所有可达的块
-        let mut visited = std::collections::HashSet::new();
-        let mut worklist = std::collections::VecDeque::new();
-
-        if let Some(_entry_block) = self.pool.blocks.get(func.entry) {
-            worklist.push_back(func.entry);
-            visited.insert(func.entry);
-
-            while let Some(block_ref) = worklist.pop_front() {
-                if let Some(block) = self.pool.blocks.get(block_ref) {
-                    write!(&mut result, "{}", self.format_block(block_ref, block, func)).unwrap();
-
-                    // 添加后继块到工作列表
-                    if let Some(&last_inst) = block.insts.last() {
-                        match &self.pool.insts[last_inst] {
-                            Instruction::Jump { target, .. } => {
-                                if visited.insert(*target) {
-                                    worklist.push_back(*target);
-                                }
-                            }
-                            Instruction::Branch {
-                                then_target,
-                                else_target,
-                                ..
-                            } => {
-                                if visited.insert(*then_target) {
-                                    worklist.push_back(*then_target);
-                                }
-                                if visited.insert(*else_target) {
-                                    worklist.push_back(*else_target);
-                                }
-                            }
-                            _ => {}
-                        }
+    /// 格式化返回类型
+    fn format_returns(&self) -> String {
+        let sig = &self.func.signature;
+        if sig.returns.is_empty() {
+            "()".to_string()
+        } else {
+            let mut returns = Vec::new();
+            for (_i, (ty, name)) in sig.returns.iter().zip(&sig.return_names).enumerate() {
+                if let Some(name_ref) = name {
+                    let name = self.ctx.ref_name(*name_ref);
+                    if *ty == Type::MemToken {
+                        returns.push(format!("${}:token", name));
+                    } else {
+                        returns.push(format!("%{}:{}", name, self.format_type(ty)));
                     }
-                }
-            }
-        }
-
-        writeln!(&mut result, "    }}").unwrap();
-        result
-    }
-
-    /// 格式化基本块
-    pub fn format_block(&self, block_ref: Block, block: &BlockNode, _func: &FuncNode) -> String {
-        let mut result = String::new();
-
-        // 块标签和参数
-        write!(&mut result, "    {}:", block_ref).unwrap();
-
-        // BlockParam（Phi 节点）
-        if !block.params.is_empty() {
-            write!(&mut result, "(").unwrap();
-            let params: Vec<_> = block
-                .params
-                .iter()
-                .enumerate()
-                .map(|(i, ty)| format!("p{}: {}", i, self.format_type(*ty)))
-                .collect();
-            write!(&mut result, "{}", params.join(", ")).unwrap();
-            write!(&mut result, ")").unwrap();
-        }
-
-        writeln!(&mut result).unwrap();
-
-        // 指令
-        for &inst_ref in &block.insts {
-            if let Some(inst_data) = self.pool.insts.get(inst_ref) {
-                writeln!(
-                    &mut result,
-                    "{}",
-                    self.format_instruction(inst_ref, inst_data)
-                )
-                .unwrap();
-            }
-        }
-
-        result
-    }
-
-    /// 格式化指令
-    pub fn format_instruction(&self, inst_ref: Inst, inst: &Instruction) -> String {
-        // 根据指令类型决定结果格式
-        let result_str = match inst {
-            Instruction::Call { func, .. } => {
-                // Call指令可能有多个返回值
-                let func_data = &self.pool.functions[*func];
-                let return_count = func_data.signature.returns.len();
-
-                if return_count <= 1 {
-                    format!("%inst.{}", inst_ref)
                 } else {
-                    // 多返回值格式: %inst.N:0, %inst.N:1, ...
-                    (0..return_count)
-                        .map(|idx| format!("%inst.{}:{}", inst_ref, idx))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    returns.push(format!("{}", self.format_type(ty)));
                 }
             }
-            Instruction::ArrayAlloc { .. } => {
-                // ArrayAlloc返回两个值: ptr和token
-                format!("%inst.{}:0, %inst.{}:1", inst_ref, inst_ref)
-            }
-            Instruction::ArrayPut { .. } | Instruction::GlobalScalarSet { .. } => {
-                // 这些指令返回新的token
-                format!("%inst.{}", inst_ref)
-            }
-            Instruction::Binary { .. }
-            | Instruction::Unary { .. }
-            | Instruction::Cast { .. }
-            | Instruction::ArrayGet { .. }
-            | Instruction::ArraySlice { .. }
-            | Instruction::GlobalScalarGet { .. } => {
-                // 单一返回值
-                format!("%inst.{}", inst_ref)
-            }
-            // 终结指令
-            Instruction::Jump { .. }
-            | Instruction::Branch { .. }
-            | Instruction::Return { .. }
-            | Instruction::Unreachable => {
-                // 终结指令没有返回值
-                String::new()
-            }
-        };
-
-        match inst {
-            Instruction::Binary { op, lhs, rhs } => {
-                format!(
-                    "        {} = {} {} {}",
-                    result_str,
-                    self.format_value(lhs),
-                    op,
-                    self.format_value(rhs)
-                )
-            }
-            Instruction::Unary { op, val } => {
-                format!("        {} = {} {}", result_str, op, self.format_value(val))
-            }
-            Instruction::Call { func, args } => {
-                let args_str: Vec<_> = self.pool.value_vecs[*args]
-                    .iter()
-                    .map(|arg| self.format_value(arg))
-                    .collect();
-                let func_name = self
-                    .pool
-                    .functions
-                    .get(*func)
-                    .map(|f| f.name.as_str())
-                    .unwrap_or("unknown");
-                format!(
-                    "        {} = call @{}({})",
-                    result_str,
-                    func_name,
-                    args_str.join(", ")
-                )
-            }
-            Instruction::Cast { val, to } => {
-                format!(
-                    "        {} = cast {} to {}",
-                    result_str,
-                    self.format_value(val),
-                    self.format_type(*to)
-                )
-            }
-            Instruction::GlobalScalarGet { global, token } => {
-                format!(
-                    "        {} = global.get {} ({})",
-                    result_str,
-                    self.format_value(global),
-                    self.format_value(token)
-                )
-            }
-            Instruction::GlobalScalarSet {
-                global,
-                value,
-                token,
-            } => {
-                format!(
-                    "        {} = global.set {} = {} ({})",
-                    result_str,
-                    self.format_value(global),
-                    self.format_value(value),
-                    self.format_value(token)
-                )
-            }
-            Instruction::ArrayAlloc {
-                elem,
-                dims,
-                is_const,
-                mem_loc,
-                init,
-            } => {
-                let dims_str = self.pool.type_dims[*dims]
-                    .iter()
-                    .map(|d| match d {
-                        Some(val) => val.to_string(),
-                        None => "?".to_string(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!(
-                    "        {} = array.alloc {}[{}] {} {:?} {}",
-                    result_str,
-                    self.format_type(*elem),
-                    dims_str,
-                    if *is_const { "const" } else { "mut" },
-                    mem_loc,
-                    self.format_array_init(init)
-                )
-            }
-            Instruction::ArrayGet {
-                ptr,
-                indices,
-                token,
-            } => {
-                let indices_str: Vec<_> = self.pool.value_vecs[*indices]
-                    .iter()
-                    .map(|idx| self.format_value(idx))
-                    .collect();
-                format!(
-                    "        {} = array.get {} [{}] ({})",
-                    result_str,
-                    self.format_value(ptr),
-                    indices_str.join(", "),
-                    self.format_value(token)
-                )
-            }
-            Instruction::ArrayPut {
-                ptr,
-                indices,
-                value,
-                token,
-            } => {
-                let indices_str: Vec<_> = self.pool.value_vecs[*indices]
-                    .iter()
-                    .map(|idx| self.format_value(idx))
-                    .collect();
-                format!(
-                    "        {} = array.put {} [{}] = {} ({})",
-                    result_str,
-                    self.format_value(ptr),
-                    indices_str.join(", "),
-                    self.format_value(value),
-                    self.format_value(token)
-                )
-            }
-            Instruction::ArraySlice { ptr, sdims } => {
-                let sdims_str = self.pool.value_vecs[*sdims]
-                    .iter()
-                    .map(|val| self.format_value(val))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!(
-                    "        {} = array.slice {} [{}]",
-                    result_str,
-                    self.format_value(ptr),
-                    sdims_str
-                )
-            }
-            // 终结指令
-            Instruction::Jump { target, args } => {
-                if self.pool.value_vecs[*args].is_empty() {
-                    format!("        jump {}", target)
-                } else {
-                    let args_str: Vec<_> = self.pool.value_vecs[*args]
-                        .iter()
-                        .map(|arg| self.format_value(arg))
-                        .collect();
-                    format!("        jump {}({})", target, args_str.join(", "))
-                }
-            }
-            Instruction::Branch {
-                cond,
-                then_target,
-                then_args,
-                else_target,
-                else_args,
-            } => {
-                let mut result = format!("        branch {} ", self.format_value(cond));
-
-                // then 分支
-                result.push_str("then ");
-                result.push_str(&then_target.to_string());
-                if !self.pool.value_vecs[*then_args].is_empty() {
-                    let args_str: Vec<_> = self.pool.value_vecs[*then_args]
-                        .iter()
-                        .map(|arg| self.format_value(arg))
-                        .collect();
-                    result.push_str(&format!("({})", args_str.join(", ")));
-                }
-
-                // else 分支
-                result.push_str(" else ");
-                result.push_str(&else_target.to_string());
-                if !self.pool.value_vecs[*else_args].is_empty() {
-                    let args_str: Vec<_> = self.pool.value_vecs[*else_args]
-                        .iter()
-                        .map(|arg| self.format_value(arg))
-                        .collect();
-                    result.push_str(&format!("({})", args_str.join(", ")));
-                }
-
-                result
-            }
-            Instruction::Return { returns } => {
-                let return_vals = &self.pool.value_vecs[*returns];
-                if return_vals.is_empty() {
-                    "        return".to_string()
-                } else {
-                    let vals_str = return_vals
-                        .iter()
-                        .map(|val| self.format_value(val))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!("        return ({})", vals_str)
-                }
-            }
-            Instruction::Unreachable => "        unreachable".to_string(),
-        }
-    }
-
-    /// 格式化值（带全局变量名称）
-    pub fn format_value(&self, val: &Value) -> String {
-        match val {
-            Value::GlobalSymbol { sym, .. } => {
-                if let Some(global) = self.pool.globals.get(*sym) {
-                    format!("@{}", global.name)
-                } else {
-                    format!("@{}", sym)
-                }
-            }
-            Value::Inst { inst, idx, .. } => {
-                if *idx == 0 {
-                    format!("%inst.{}", inst)
-                } else {
-                    format!("%inst.{}:{}", inst, idx)
-                }
-            }
-            Value::FnParam { idx, .. } => {
-                format!("%arg.{}", idx)
-            }
-            Value::BlockParam { block, idx, .. } => {
-                format!("%bb{}.{}", block, idx)
-            }
-            _ => val.to_string(),
+            format!("({})", returns.join(", "))
         }
     }
 
     /// 格式化类型
-    pub fn format_type(&self, ty: Type) -> String {
-        match self.get_ty(ty) {
-            TypeNode::Unit => "unit".to_string(),
-            TypeNode::Bool => "bool".to_string(),
-            TypeNode::Int32 => "i32".to_string(),
-            TypeNode::Float32 => "f32".to_string(),
-            TypeNode::ArrayPtr { elem, dims } => {
-                let dims_vec = &self.pool.type_dims[*dims];
-                let dims_str: Vec<_> = dims_vec
+    fn format_type(&self, ty: &Type) -> String {
+        match ty {
+            Type::Unit => "unit".to_string(),
+            Type::Bool => "bool".to_string(),
+            Type::Int32 => "i32".to_string(),
+            Type::Float32 => "f32".to_string(),
+            Type::ArrayPtr { elem, dims } => {
+                let dims_data = &self.ctx.type_dims[*dims];
+                let dims_str: Vec<String> = dims_data
                     .iter()
                     .map(|d| match d {
                         Some(size) => size.to_string(),
                         None => "?".to_string(),
                     })
                     .collect();
-                format!("ptr<{}[{}]>", self.format_type(*elem), dims_str.join(", "))
+                format!(
+                    "{}[{}]*",
+                    format!("{:?}", elem.to_type()),
+                    dims_str.join("][")
+                )
             }
-            TypeNode::MemToken => "token".to_string(),
+            Type::MemToken => "token".to_string(),
         }
     }
 
-    /// 格式化全局初始值
-    pub fn format_global_init(&self, init: &ArrayInit) -> String {
-        match init {
-            ArrayInit::Zero => "zeroinit".to_string(),
-            ArrayInit::Undef => "undef".to_string(),
-            ArrayInit::List { vals } => {
-                let vals_str: Vec<_> = self.pool.value_vecs[*vals]
-                    .iter()
-                    .map(|v| self.format_value(v))
-                    .collect();
-                format!("{{ {} }}", vals_str.join(", "))
+    /// 格式化值
+    fn format_value(&self, value: Value) -> String {
+        let data = self.func.dfg.valuedata(value);
+        match data {
+            ValueData::Const { c, .. } => format!("{}", c),
+            ValueData::Inst { inst, idx, .. } => {
+                if *idx == 0 {
+                    format!("%inst{}", inst.index())
+                } else {
+                    format!("%inst{}.{}", inst.index(), idx)
+                }
+            }
+            ValueData::BlockParam { block, idx, .. } => {
+                format!("%bb{}.{}", block.index(), idx)
+            }
+            ValueData::GlobalSymbol { sym, ty } => {
+                let name = self.ctx.ref_name(*sym);
+                if *ty == Type::MemToken {
+                    format!("@{}#mem", name)
+                } else {
+                    format!("@{}", name)
+                }
+            }
+            ValueData::Alias { original, .. } => {
+                format!("{} (alias)", self.format_value(*original))
             }
         }
     }
 
-    /// 格式化数组初始化
-    pub fn format_array_init(&self, init: &ArrayInit) -> String {
-        match init {
-            ArrayInit::Zero => "zeroinit".to_string(),
-            ArrayInit::Undef => "undef".to_string(),
-            ArrayInit::List { vals } => {
-                let vals_str: Vec<_> = self.pool.value_vecs[*vals]
-                    .iter()
-                    .map(|v| self.format_value(v))
-                    .collect();
-                format!("{{ {} }}", vals_str.join(", "))
+    /// 格式化指令
+    fn format_instruction(&self, inst: Inst) -> String {
+        let inst_data = &self.func.dfg.insts[inst];
+        let results = self.func.dfg.inst_results(inst);
+
+        let mut s = String::new();
+
+        // 格式化结果
+        if !results.is_empty() {
+            let result_strs: Vec<String> = results.iter().map(|v| self.format_value(*v)).collect();
+            write!(s, "{} = ", result_strs.join(", ")).unwrap();
+        }
+
+        // 格式化指令本身
+        match inst_data {
+            InstructionData::Binary { op, lhs, rhs } => {
+                write!(
+                    s,
+                    "{} {}, {}",
+                    op,
+                    self.format_value(*lhs),
+                    self.format_value(*rhs)
+                )
+                .unwrap();
             }
+            InstructionData::Unary { op, val } => {
+                write!(s, "{} {}", op, self.format_value(*val)).unwrap();
+            }
+            InstructionData::Call { func, args } => {
+                let func_name = self.ctx.ref_name(*func);
+                let args_vec = self.func.dfg.valuevec(*args);
+                let args_str: Vec<String> =
+                    args_vec.iter().map(|v| self.format_value(*v)).collect();
+                write!(s, "call @{}({})", func_name, args_str.join(", ")).unwrap();
+            }
+            InstructionData::Cast { val, to } => {
+                write!(
+                    s,
+                    "cast {} to {}",
+                    self.format_value(*val),
+                    self.format_type(to)
+                )
+                .unwrap();
+            }
+            InstructionData::ArrayAlloc {
+                elem,
+                dims,
+                is_const,
+                mem_loc,
+                init,
+            } => {
+                let elem_str = self.format_type(elem);
+                let dims_data = &self.ctx.type_dims[*dims];
+                let dims_str: Vec<String> = dims_data
+                    .iter()
+                    .map(|d| match d {
+                        Some(size) => size.to_string(),
+                        None => "?".to_string(),
+                    })
+                    .collect();
+                let const_str = if *is_const { "const " } else { "" };
+                let loc_str = format!("{:?}", mem_loc).to_lowercase();
+                write!(
+                    s,
+                    "array.alloc {}{}[{}] @ {}",
+                    const_str,
+                    elem_str,
+                    dims_str.join("]["),
+                    loc_str
+                )
+                .unwrap();
+
+                match init {
+                    ArrayInit::Zero => write!(s, " zero").unwrap(),
+                    ArrayInit::List { vals } => {
+                        let vals_vec = self.func.dfg.valuevec(*vals);
+                        if vals_vec.len() <= 8 {
+                            let vals_str: Vec<String> =
+                                vals_vec.iter().map(|v| self.format_value(*v)).collect();
+                            write!(s, " = [{}]", vals_str.join(", ")).unwrap();
+                        } else {
+                            write!(s, " = [{} values...]", vals_vec.len()).unwrap();
+                        }
+                    }
+                    ArrayInit::Undef => write!(s, " undef").unwrap(),
+                }
+            }
+            InstructionData::ArrayGet {
+                ptr,
+                indices,
+                token,
+            } => {
+                let indices_vec = self.func.dfg.valuevec(*indices);
+                let indices_str: Vec<String> =
+                    indices_vec.iter().map(|v| self.format_value(*v)).collect();
+                write!(
+                    s,
+                    "array.get {}[{}], ({})",
+                    self.format_value(*ptr),
+                    indices_str.join("]["),
+                    self.format_value(*token)
+                )
+                .unwrap();
+            }
+            InstructionData::ArrayPut {
+                ptr,
+                indices,
+                value,
+                token,
+            } => {
+                let indices_vec = self.func.dfg.valuevec(*indices);
+                let indices_str: Vec<String> =
+                    indices_vec.iter().map(|v| self.format_value(*v)).collect();
+                write!(
+                    s,
+                    "array.put {}[{}], {}, ({})",
+                    self.format_value(*ptr),
+                    indices_str.join("]["),
+                    self.format_value(*value),
+                    self.format_value(*token)
+                )
+                .unwrap();
+            }
+            InstructionData::ArraySlice { ptr, sdims } => {
+                let sdims_vec = self.func.dfg.valuevec(*sdims);
+                let sdims_str: Vec<String> =
+                    sdims_vec.iter().map(|v| self.format_value(*v)).collect();
+                write!(
+                    s,
+                    "array.slice {}[{}]",
+                    self.format_value(*ptr),
+                    sdims_str.join("][")
+                )
+                .unwrap();
+            }
+            InstructionData::GlobalScalarGet { global, token } => {
+                write!(
+                    s,
+                    "global.get {}, ({})",
+                    self.format_value(*global),
+                    self.format_value(*token)
+                )
+                .unwrap();
+            }
+            InstructionData::GlobalScalarSet {
+                global,
+                value,
+                token,
+            } => {
+                write!(
+                    s,
+                    "global.set {}, {}, ({})",
+                    self.format_value(*global),
+                    self.format_value(*value),
+                    self.format_value(*token)
+                )
+                .unwrap();
+            }
+            InstructionData::Jump { target } => {
+                let args = target.args(&self.func.dfg.value_vecs);
+                if args.is_empty() {
+                    write!(s, "jump bb{}", target.block().index()).unwrap();
+                } else {
+                    let args_str: Vec<String> =
+                        args.iter().map(|v| self.format_value(*v)).collect();
+                    write!(
+                        s,
+                        "jump bb{}({})",
+                        target.block().index(),
+                        args_str.join(", ")
+                    )
+                    .unwrap();
+                }
+            }
+            InstructionData::Brif { cond, targets } => {
+                let [then_target, else_target] = targets;
+                write!(s, "brif {}, ", self.format_value(*cond)).unwrap();
+
+                // Then branch
+                let then_args = then_target.args(&self.func.dfg.value_vecs);
+                if then_args.is_empty() {
+                    write!(s, "bb{}", then_target.block().index()).unwrap();
+                } else {
+                    let args_str: Vec<String> =
+                        then_args.iter().map(|v| self.format_value(*v)).collect();
+                    write!(
+                        s,
+                        "bb{}({})",
+                        then_target.block().index(),
+                        args_str.join(", ")
+                    )
+                    .unwrap();
+                }
+
+                write!(s, ", ").unwrap();
+
+                // Else branch
+                let else_args = else_target.args(&self.func.dfg.value_vecs);
+                if else_args.is_empty() {
+                    write!(s, "bb{}", else_target.block().index()).unwrap();
+                } else {
+                    let args_str: Vec<String> =
+                        else_args.iter().map(|v| self.format_value(*v)).collect();
+                    write!(
+                        s,
+                        "bb{}({})",
+                        else_target.block().index(),
+                        args_str.join(", ")
+                    )
+                    .unwrap();
+                }
+            }
+            InstructionData::Return { returns } => {
+                let returns_vec = self.func.dfg.valuevec(*returns);
+                if returns_vec.is_empty() {
+                    write!(s, "return").unwrap();
+                } else {
+                    let returns_str: Vec<String> =
+                        returns_vec.iter().map(|v| self.format_value(*v)).collect();
+                    write!(s, "return {}", returns_str.join(", ")).unwrap();
+                }
+            }
+            InstructionData::Unreachable => {
+                write!(s, "unreachable").unwrap();
+            }
+            InstructionData::BranchTable { .. } => {
+                write!(s, "br_table ...").unwrap(); // TODO: 实现跳转表格式化
+            }
+        }
+
+        s
+    }
+
+    /// 格式化块参数
+    fn format_block_params(&self, block: Block) -> String {
+        let params = self.func.dfg.block_params(block);
+        if params.is_empty() {
+            String::new()
+        } else {
+            let param_strs: Vec<String> = params
+                .iter()
+                .map(|v| {
+                    let ty = self.func.dfg.value_type(*v);
+                    format!("{}:{}", self.format_value(*v), self.format_type(&ty))
+                })
+                .collect();
+            format!("({})", param_strs.join(", "))
         }
     }
 }
 
-//==============================================================================
-// Display trait 实现
-//==============================================================================
+impl<'a> fmt::Display for FunctionFormatter<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        // 打印函数签名
+        writeln!(
+            f,
+            "function @{}({}) -> {} {{",
+            self.func.name,
+            self.format_params(),
+            self.format_returns()
+        )?;
 
-impl fmt::Display for Module {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.format_module())
+        // 收集逆后序块列表
+        let blocks_in_order = collect_blocks_in_reverse_postorder(self.func.entry, self.func);
+
+        // 打印每个块
+        for &block in &blocks_in_order {
+            // 打印块标签和参数
+            let block_params = self.format_block_params(block);
+            writeln!(f, "bb{}{}:", block.index(), block_params)?;
+
+            // 打印块中的指令（使用 BlockNode 中的指令列表）
+            if let Some(block_node) = self.func.block_nodes.get(block) {
+                for &inst in &block_node.insts {
+                    writeln!(f, "    {}", self.format_instruction(inst))?;
+                }
+            }
+        }
+
+        writeln!(f, "}}")
+    }
+}
+
+/// 构建器上下文格式化器
+pub struct BuilderContextFormatter<'a> {
+    pub ctx: &'a BuilderContext,
+}
+
+impl<'a> BuilderContextFormatter<'a> {
+    pub fn new(ctx: &'a BuilderContext) -> Self {
+        Self { ctx }
+    }
+
+    /// 格式化全局变量
+    fn format_global(&self, _name_ref: NameRef, global: &GlobalData) -> String {
+        let mut s = String::new();
+
+        // 格式化声明
+        let const_str = if global.is_const { "const " } else { "" };
+        write!(s, "{}global @{}: ", const_str, global.name).unwrap();
+
+        // 格式化类型
+        match global.ty {
+            Type::ArrayPtr { elem, dims } => {
+                let dims_data = &self.ctx.type_dims[dims];
+                let dims_str: Vec<String> = dims_data
+                    .iter()
+                    .map(|d| match d {
+                        Some(size) => size.to_string(),
+                        None => "?".to_string(),
+                    })
+                    .collect();
+                write!(
+                    s,
+                    "{}[{}]",
+                    format!("{:?}", elem.to_type()),
+                    dims_str.join("][")
+                )
+                .unwrap();
+            }
+            _ => {
+                write!(s, "{:?}", global.ty).unwrap();
+            }
+        }
+
+        // 格式化初始值
+        match &global.init {
+            GlobalInit::Zero => write!(s, " = zeroinitializer").unwrap(),
+            GlobalInit::Scalar(val) => write!(s, " = {}", val).unwrap(),
+            GlobalInit::Array(values) => {
+                if values.len() <= 8 {
+                    let vals_str: Vec<String> = values.iter().map(|v| format!("{}", v)).collect();
+                    write!(s, " = [{}]", vals_str.join(", ")).unwrap();
+                } else {
+                    write!(s, " = [{} values...]", values.len()).unwrap();
+                }
+            }
+        }
+
+        s
+    }
+}
+
+impl<'a> fmt::Display for BuilderContextFormatter<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        // 打印全局变量
+        if !self.ctx.globals.is_empty() {
+            writeln!(f, ";; Global Variables")?;
+            for (name_ref, global) in self.ctx.globals.iter() {
+                writeln!(f, "{}", self.format_global(name_ref, global))?;
+            }
+            writeln!(f)?;
+        }
+
+        // 打印外部函数声明
+        if !self.ctx.ext_funcs.is_empty() {
+            writeln!(f, ";; External Functions")?;
+            for (func_ref, ext_func) in self.ctx.ext_funcs.iter() {
+                write!(f, "declare @{}(", ext_func.name)?;
+
+                // 格式化参数
+                let mut params = Vec::new();
+                for (ty, name) in ext_func
+                    .signature
+                    .params
+                    .iter()
+                    .zip(&ext_func.signature.param_names)
+                {
+                    if let Some(name_ref) = name {
+                        let name = self.ctx.ref_name(*name_ref);
+                        params.push(format!("%{}:{:?}", name, ty));
+                    } else {
+                        params.push(format!("{:?}", ty));
+                    }
+                }
+                write!(f, "{}", params.join(", "))?;
+
+                // 格式化返回类型
+                write!(f, ") -> ")?;
+                if ext_func.signature.returns.is_empty() {
+                    writeln!(f, "()")?;
+                } else {
+                    let returns: Vec<String> = ext_func
+                        .signature
+                        .returns
+                        .iter()
+                        .map(|ty| format!("{:?}", ty))
+                        .collect();
+                    writeln!(f, "({})", returns.join(", "))?;
+                }
+            }
+            writeln!(f)?;
+        }
+
+        Ok(())
     }
 }
