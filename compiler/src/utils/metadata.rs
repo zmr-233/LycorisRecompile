@@ -4,22 +4,6 @@ use crate::prelude::*;
 use std::{collections::HashMap, io::Write, time::Instant};
 use strum::IntoEnumIterator;
 
-/// 源码位置信息
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Span {
-    /// 起始位置
-    pub start: usize,
-    /// 结束位置
-    pub end: usize,
-}
-
-impl Span {
-    /// 创建新的位置信息
-    pub fn new(start: usize, end: usize) -> Self {
-        Self { start, end }
-    }
-}
-
 /// 编译元数据记录
 #[derive(Debug, Default)]
 pub struct CompilerMetadata {

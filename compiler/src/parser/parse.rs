@@ -720,12 +720,12 @@ impl Parser {
         match &self.current_token().kind {
             TokenType::IntLit => {
                 let token = self.advance();
-                let value = token.text.parse::<i32>().unwrap_or(0);
+                let value = parse_int_literal(&token.text).unwrap_or(0);
                 Ok(Expr::new(ExprKind::Int(value)))
             }
             TokenType::FloatLit => {
                 let token = self.advance();
-                let value = token.text.parse::<f32>().unwrap_or(0.0);
+                let value = parse_float_literal(&token.text).unwrap_or(0.0);
                 Ok(Expr::new(ExprKind::Float(value)))
             }
             TokenType::Ident => {
