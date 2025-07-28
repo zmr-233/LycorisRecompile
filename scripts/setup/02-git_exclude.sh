@@ -47,6 +47,7 @@ cat > "$EXCLUDE_FILE" << 'EOF'
 *.ast
 *.ssa
 *.log
+*.interp
 CLAUDE.md
 
 # 保留的文件类型: .sy .in .out .pdf libsysy.a sylib.c sylib.h

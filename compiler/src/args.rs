@@ -28,7 +28,7 @@ pub struct CompilerArgs {
     #[arg(long)]
     pub target_stdin: Option<PathBuf>,
 
-    /// Used to validate whether the program’s output is correct
+    /// Used to validate whether the program's output is correct
     #[arg(long)]
     pub target_stdout: Option<PathBuf>,
 }

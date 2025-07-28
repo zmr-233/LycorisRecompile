@@ -1,6 +1,6 @@
 pub mod args;
 // pub mod asm;
-// pub mod interpreter;
+pub mod interpreter;
 pub mod lexer;
 pub mod parser;
 pub mod pipeline;
@@ -25,7 +25,7 @@ pub enum StageSettings {
     Interpreter {
         /// 重定向标准输入
         target_stdin: Option<PathBuf>,
-        /// 用于验证程序输出是否正确
+        /// 用于验证程序输出是否正确的.out文件
         target_stdout: Option<PathBuf>,
     },
     /// 其他阶段没有特定设置
@@ -87,8 +87,8 @@ impl TryFrom<CompilerArgs> for Settings {
 
         let stage_settings = match stage {
             CompilerStage::Interp => StageSettings::Interpreter {
-                target_stdin: args.target_stdin.clone(),
-                target_stdout: args.target_stdout.clone(),
+                target_stdin: args.target_stdin,
+                target_stdout: args.target_stdout,
             },
             _ => {
                 // 目标非解释器阶段 -- target_stdin 和 target_stdout 应该为 None

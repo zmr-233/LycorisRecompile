@@ -1,5 +1,5 @@
 use crate::utils::metadata::MetadataPass;
-use crate::{Settings, lexer, parser, ssa, utils::prelude::*}; //asm, interpreter,
+use crate::{Settings, interpreter, lexer, parser, ssa, utils::prelude::*}; //asm,
 use clap::ValueEnum;
 use enum_dispatch::enum_dispatch;
 use std::{fs::File, path::PathBuf};
@@ -52,7 +52,11 @@ pub struct CompilerContext {
     pub tokens: Option<Vec<lexer::Token>>,
     pub ast_context: Option<parser::ast::AstContext>,
     pub ast_root: Option<parser::ast::CompUnitRef>,
-    pub ssa_module: Option<ssa::ir::Module>,
+    // SSA IR 相关
+    pub ssa_builder_context: Option<ssa::builder::BuilderContext>,
+    pub ssa_functions: Option<Vec<ssa::function::Function>>,
+    // 解释器执行结果（包含所有输出和返回值的完整字符串）
+    pub interp_results: Option<String>,
     pub cur_stage: CompilerStage,
     pub metadata: CompilerMetadata,
 }
@@ -63,7 +67,9 @@ impl CompilerContext {
             tokens: None,
             ast_context: None,
             ast_root: None,
-            ssa_module: None,
+            ssa_builder_context: None,
+            ssa_functions: None,
+            interp_results: None,
             cur_stage: CompilerStage::None,
             metadata: CompilerMetadata::new(),
         }
@@ -90,7 +96,7 @@ pub enum MainPass {
     Lexer(lexer::LexerPass),
     Parser(parser::ParserPass),
     SSA(ssa::SSAPass),
-    // Interpreter(interpreter::InterpreterPass),
+    Interpreter(interpreter::InterpPass),
     // ASM(asm::AsmPass),
     // SSAOptimizer(SSAOptimizerPass),
     // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
@@ -113,7 +119,7 @@ impl CompilerPipeline {
             MainPass::Lexer(lexer::LexerPass::new()),
             MainPass::Parser(parser::ParserPass::new()),
             MainPass::SSA(ssa::SSAPass::new()),
-            // MainPass::Interpreter(interpreter::InterpreterPass::new()),
+            MainPass::Interpreter(interpreter::InterpPass::new()),
             // MainPass::ASM(asm::AsmPass::new()),
         ];
         Self {
@@ -139,8 +145,8 @@ impl CompilerPipeline {
                 Self::write_output(pass, &self.ctx, output_file.as_ref())?;
             }
 
-            // 跳过不需要计时
-            if stage == CompilerStage::None || stage == CompilerStage::Interp {
+            // 跳过不需要计时的阶段
+            if stage == CompilerStage::None {
                 continue;
             } else {
                 self.ctx.metadata.phase_end(stage, start_time);
