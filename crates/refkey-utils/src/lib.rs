@@ -19,7 +19,7 @@ pub fn derive_ref_utils(input: TokenStream) -> TokenStream {
     let expanded = quote! {
         impl std::fmt::Display for #name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                let (idx, version) = self.refkey_idx_ver();
+                let (idx, version) = self.index_ver();
                 // write!(f, "{}({}:{})", #prefix, idx, version)
                 if version == 1{
                     write!(f, "{}", idx)
@@ -31,21 +31,29 @@ pub fn derive_ref_utils(input: TokenStream) -> TokenStream {
 
         impl #name {
             /// 获取 RefKey 序号
-            pub fn refkey_idx(&self) -> u32 {
+            pub fn index(&self) -> u32 {
                 self.data().as_ffi() as u32
             }
 
             /// 获取 RefKey 版本
-            pub fn refkey_version(&self) -> u32 {
+            pub fn version(&self) -> u32 {
                 ((self.data().as_ffi() >> 32) | 1) as u32
             }
 
             /// 获取 RefKey 元组
-            pub fn refkey_idx_ver(&self) -> (u32, u32) {
+            pub fn index_ver(&self) -> (u32, u32) {
                 let value = self.data().as_ffi();
                 let idx = value & 0xffff_ffff;
                 let version = (value >> 32) | 1; // Ensure version is odd.
                 (idx as u32, version as u32)
+            }
+
+            pub fn as_ffi(&self) -> u64 {
+                self.data().as_ffi()
+            }
+
+            pub fn from_ffi(value: u64) -> Self {
+                Self::from_ffi(value)
             }
         }
     };
