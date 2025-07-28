@@ -1,0 +1,301 @@
+//! Data Flow Graph
+use super::ir::*;
+use crate::prelude::*;
+
+#[derive(Clone, Debug)]
+pub struct DataFlowGraph {
+    pub insts: Insts,
+    results: RefSecMap<Inst, ValueVec>, // 一条指令对应多个结果值
+    pub blocks: Blocks,
+    pub value_vecs: ValueVecPool,
+    values: RefMap<Value, ValueData>,
+    pub jump_tables: JumpTables,
+}
+
+impl DataFlowGraph {
+    pub fn new() -> Self {
+        DataFlowGraph {
+            insts: Insts(RefMap::new()),
+            results: RefSecMap::new(),
+            blocks: Blocks(RefMap::new()),
+            value_vecs: ValueVecPool::new(),
+            values: RefMap::new(),
+            jump_tables: RefMap::new(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.insts.0.clear();
+        self.results.clear();
+        self.blocks.0.clear();
+        self.value_vecs.clear();
+        self.values.clear();
+        self.jump_tables.clear();
+    }
+
+    pub fn block_call<'a>(
+        &mut self,
+        block: Block,
+        args: impl IntoIterator<Item = &'a Value>,
+    ) -> BlockCall {
+        BlockCall::new(block, args.into_iter().copied(), &mut self.value_vecs)
+    }
+
+    // 注意：U32OptVec和函数签名相关的方法已移至SharedContext中，通过Function访问
+}
+
+//==============================================================================
+// 值操作
+//==============================================================================
+
+impl DataFlowGraph {
+    // 警告: 该intern方法会进行去重，意味着可能会导致多个索引指向同一个Value
+    // 通常只能用于明确为常量的地方
+    // TODO: 应该分析源码考虑哪些地方能够用intern_value进行优化!
+    // 除非你非常明确地知道自己在做什么，否则请使用 make_value 方法
+    // pub fn intern_value(&mut self, data: ValueData) -> Value {
+    //     self.values.intern_owned(data)
+    // }
+
+    /// 此处非常激进，直接使用 intern 进行去重
+    /// 理由: SSA 单赋值，直接改值本身的情况可能没有
+    ///
+    /// 更新：由于BlockParam的idx会被更新，使用intern会导致值重复
+    /// 必须使用insert来确保每个值都有唯一的引用
+    pub fn make_value(&mut self, data: ValueData) -> Value {
+        // 对于BlockParam和Alias，必须使用insert避免引用重复
+        match &data {
+            ValueData::BlockParam { .. } | ValueData::Alias { .. } => self.values.insert(data),
+            // 其他类型可以安全地使用intern进行去重
+            _ => self.values.intern_owned(data),
+        }
+    }
+
+    pub fn value_type(&self, v: Value) -> Type {
+        self.values[v].ty()
+    }
+
+    pub fn resolve_aliases(&self, value: Value) -> Value {
+        resolve_aliases(&self.values, value)
+    }
+
+    pub fn valuedata(&self, value: Value) -> &ValueData {
+        &self.values[value]
+    }
+
+    pub fn valuedata_mut(&mut self, value: Value) -> &mut ValueData {
+        &mut self.values[value]
+    }
+
+    pub fn make_valuevec<'a>(&mut self, values: impl IntoIterator<Item = &'a Value>) -> ValueVec {
+        self.value_vecs
+            .insert(values.into_iter().copied().collect())
+    }
+
+    pub fn valuevec(&self, vec: ValueVec) -> &Vec<Value> {
+        &self.value_vecs[vec]
+    }
+
+    pub fn valuevec_mut(&mut self, vec: ValueVec) -> &mut Vec<Value> {
+        &mut self.value_vecs[vec]
+    }
+
+    /// 将一个值dest设置为另一个值src的别名
+    /// 执行后，任何使用 dest 的地方都会被视为使用 src
+    pub fn change_to_alias(&mut self, dest: Value, src: Value) {
+        let original = self.resolve_aliases(src);
+        // 检查是否会创建循环
+        debug_assert_ne!(
+            dest, original,
+            "Aliasing {dest} to {src} would create a loop"
+        );
+        let ty = self.value_type(original);
+        self.values[dest] = ValueData::Alias { original, ty };
+    }
+}
+
+//==============================================================================
+// 块参数操作
+//==============================================================================
+
+impl DataFlowGraph {
+    pub fn make_block(&mut self) -> Block {
+        self.blocks.add(&mut self.value_vecs)
+    }
+
+    pub fn block_params(&self, block: Block) -> &Vec<Value> {
+        let params_ref = self.blocks[block].params;
+        self.valuevec(params_ref)
+    }
+
+    pub fn block_params_mut(&mut self, block: Block) -> &mut Vec<Value> {
+        let params_ref = self.blocks[block].params;
+        self.valuevec_mut(params_ref)
+    }
+
+    pub fn append_block_param(&mut self, block: Block, ty: Type) -> Value {
+        let idx = self.block_params(block).len() as u32;
+        let value = self.make_value(ValueData::BlockParam { ty, block, idx });
+        self.block_params_mut(block).push(value);
+        value
+    }
+
+    pub fn remove_block_param(&mut self, val: Value) {
+        let (block, num) = if let ValueData::BlockParam { block, idx, .. } = self.values[val] {
+            (block, idx as usize)
+        } else {
+            panic!("Value {val} is not a block parameter");
+        };
+
+        // Collect the values that need updating
+        let params_to_update: Vec<Value> = {
+            let params = self.block_params_mut(block);
+            params.remove(num);
+            params[num..].to_vec()
+        };
+
+        // Update the indices after releasing the borrow
+        for (offset, param) in params_to_update.into_iter().enumerate() {
+            match self.valuedata_mut(param) {
+                ValueData::BlockParam { idx, .. } => *idx = (num + offset) as u32,
+                _ => panic!("Expected BlockParam data for value"),
+            }
+        }
+    }
+}
+
+//==============================================================================
+// 指令操作
+//==============================================================================
+
+impl DataFlowGraph {
+    pub fn make_inst(&mut self, data: InstructionData) -> Inst {
+        self.insts.0.insert(data)
+    }
+
+    /// 指令参数 -- 只包括指令参数，不包括块参数
+    pub fn inst_args(&self, inst: Inst) -> Vec<Value> {
+        self.insts[inst].arguments(&self.value_vecs)
+    }
+
+    /// 指令所用的所有值 -- 包括指令参数和块参数
+    pub fn inst_values(&self, inst: Inst) -> Vec<Value> {
+        self.inst_args(inst)
+            .iter()
+            .copied()
+            .chain(
+                self.insts[inst]
+                    .branch_destination(&self.jump_tables)
+                    .into_iter()
+                    .flat_map(|branch| branch.args(&self.value_vecs).iter().copied()),
+            )
+            .collect()
+    }
+
+    /// 获取指令的第一个结果值
+    pub fn first_result(&mut self, inst: Inst) -> Value {
+        self.inst_result(inst, 0)
+    }
+
+    /// 安全获取指令的结果向量引用
+    fn results(&self, inst: Inst) -> &Vec<Value> {
+        static EMPTY_VEC: Vec<Value> = Vec::new();
+        if let Some(value_vec) = self.results.get(inst) {
+            self.valuevec(*value_vec)
+        } else {
+            &EMPTY_VEC
+        }
+    }
+
+    /// 获取指令的特定索引的结果值
+    pub fn inst_result(&self, inst: Inst, idx: u32) -> Value {
+        *self
+            .results(inst)
+            .get(idx as usize)
+            .unwrap_or_else(|| panic!("No result found for instruction {inst} at index {idx}."))
+    }
+
+    pub fn has_results(&self, inst: Inst) -> bool {
+        self.results(inst).len() > 0
+    }
+
+    /// 获取指令的所有结果值
+    pub fn inst_results(&self, inst: Inst) -> &Vec<Value> {
+        self.results(inst)
+    }
+
+    /// 获取指令结果的类型 --注意是直接获取: 必须要先infer才有结果
+    pub fn inst_result_type(&self, inst: Inst, idx: u32) -> Type {
+        let value = self.inst_result(inst, idx);
+        self.value_type(value)
+    }
+
+    pub fn inst_result_types(&self, inst: Inst) -> Vec<Type> {
+        self.results(inst)
+            .iter()
+            .map(|v| self.value_type(*v))
+            .collect()
+    }
+
+    /// 获取或创建指令的结果向量引用
+    fn results_mut(&mut self, inst: Inst) -> &mut Vec<Value> {
+        if !self.results.contains_key(inst) {
+            let value_vec = self.value_vecs.insert_empty();
+            self.results.insert(inst, value_vec);
+        }
+        let value_vec = self.results[inst];
+        self.valuevec_mut(value_vec)
+    }
+
+    pub fn clear_results(&mut self, inst: Inst) {
+        self.results_mut(inst).clear();
+    }
+
+    /// 直接设置指令结果类型 & 并设置results数据
+    pub fn make_inst_results(&mut self, inst: Inst, types: Vec<Type>) -> usize {
+        self.clear_results(inst);
+        for (idx, ty) in types.iter().enumerate() {
+            let value_data = ValueData::Inst {
+                ty: *ty,
+                inst,
+                idx: idx as u32,
+            };
+            let value = self.make_value(value_data);
+            self.results_mut(inst).push(value);
+        }
+        types.len()
+    }
+}
+
+//==============================================================================
+// 别名解析
+//==============================================================================
+
+fn resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Value {
+    if let Some(v) = maybe_resolve_aliases(values, value) {
+        v
+    } else {
+        panic!("Value alias loop detected for {value}");
+    }
+}
+
+fn maybe_resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Option<Value> {
+    let mut v = value;
+    let mut visited = 0;
+    let max_iterations = values.len() + 1; // 防止无限循环
+
+    while visited < max_iterations {
+        match values.get(v) {
+            Some(ValueData::Alias { original, .. }) => {
+                if v == *original {
+                    return None; // 检测到自引用循环
+                }
+                v = *original;
+                visited += 1;
+            }
+            _ => return Some(v), // 找到非别名值，返回成功
+        }
+    }
+
+    None // 超过最大迭代次数，存在间接循环
+}
