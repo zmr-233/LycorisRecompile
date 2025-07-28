@@ -36,3 +36,6 @@ sync-with-main.sh
 *.ast
 *.log
 *.ssa
+*.interp
+
+docs/others/ISLE-RV64/
