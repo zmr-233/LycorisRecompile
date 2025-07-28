@@ -1,7 +1,8 @@
 //! 基于slotmap的双向映射 RefMap
+//!
+
 use refkey_utils::RefUtils;
-use serde::de;
-use slotmap::{Key, SecondaryMap, SlotMap, SparseSecondaryMap, new_key_type};
+use slotmap::{Key, SlotMap, new_key_type};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::{Index, IndexMut};
@@ -26,24 +27,24 @@ new_key_type! {
     pub struct ExprRef;
 
     // === SSA/IR引用 ===
-    /// 类型系统
-    #[derive(RefUtils)]
-    pub struct Type;
-    /// 全局符号引用
-    #[derive(RefUtils)]
-    pub struct Global;
-    /// 函数引用
-    #[derive(RefUtils)]
-    pub struct Func;
     /// 基本块引用
     #[derive(RefUtils)]
     pub struct Block;
     /// 指令引用
     #[derive(RefUtils)]
     pub struct Inst;
-    /// 值名
+    /// 值
     #[derive(RefUtils)]
-    pub struct VarName;
+    pub struct Value;
+    /// 名字
+    #[derive(RefUtils)]
+    pub struct NameRef;
+    /// 函数签名
+    #[derive(RefUtils)]
+    pub struct FuncSigRef;
+    /// 跳转表
+    #[derive(RefUtils)]
+    pub struct JumpTable;
 
     // === ISLE Copy trait ===
     #[derive(RefUtils)]
@@ -51,11 +52,6 @@ new_key_type! {
     #[derive(RefUtils)]
     pub struct U32OptVec;
 }
-
-/// 关联映射 -- 需要和主RefMap相同的内存
-pub type RefSecMap<K, V> = SecondaryMap<K, V>;
-/// 稀疏关联映射 -- 使用HashMap实现 只需要部分存储的数据
-pub type RefSparseMap<K, V> = SparseSecondaryMap<K, V>;
 
 #[derive(Debug, Clone)]
 pub struct RefMap<K: Key, V> {
@@ -74,6 +70,12 @@ impl<K: Key, V> RefMap<K, V> {
             backward: HashMap::new(),
             string_index: HashMap::new(),
         }
+    }
+
+    pub fn clear(&mut self) {
+        self.forward.clear();
+        self.backward.clear();
+        self.string_index.clear();
     }
 
     pub fn with_key() -> Self {
@@ -196,6 +198,11 @@ impl<K: Key, V> RefMap<K, V> {
     /// 获取所有键的迭代器
     pub fn keys(&self) -> impl Iterator<Item = K> + '_ {
         self.forward.keys()
+    }
+
+    /// Returns true if the slot map contains key.
+    pub fn contains_key(&self, key: K) -> bool {
+        self.forward.contains_key(key)
     }
 }
 
