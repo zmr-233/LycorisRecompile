@@ -1,0 +1,370 @@
+//! 指令构建器
+use super::dfg::*;
+use super::ir::*;
+use crate::prelude::*;
+
+pub trait InstBuilderBase<'f>: Sized {
+    fn data_flow_graph(&self) -> &DataFlowGraph;
+    fn data_flow_graph_mut(&mut self) -> &mut DataFlowGraph;
+
+    /// 插入一个新的指令，返回指令引用Inst
+    /// 它会消耗掉调用它的 builder 对象，这通常意味着这是一个构建过程的终结步骤
+    fn build(self, data: InstructionData) -> (Inst, &'f mut DataFlowGraph);
+}
+
+pub trait InstBuilder<'f>: InstBuilderBase<'f> {
+    // 控制流指令
+    fn jump<'a>(
+        mut self,
+        block_call_label: Block,
+        block_call_args: impl IntoIterator<Item = &'a Value>,
+    ) -> Inst {
+        let block_call = self
+            .data_flow_graph_mut()
+            .block_call(block_call_label, block_call_args);
+        let (inst, _dfg) = self.Jump(block_call);
+        inst
+    }
+
+    fn return_<'a>(mut self, returns: impl IntoIterator<Item = &'a Value>) -> Inst {
+        let returns = self.data_flow_graph_mut().make_valuevec(returns);
+        let (inst, _dfg) = self.Return_(returns);
+        inst
+    }
+
+    fn brif<'a>(
+        mut self,
+        cond: Value,
+        then_block: Block,
+        then_args: impl IntoIterator<Item = &'a Value>,
+        else_block: Block,
+        else_args: impl IntoIterator<Item = &'a Value>,
+    ) -> Inst {
+        let then_call = self.data_flow_graph_mut().block_call(then_block, then_args);
+        let else_call = self.data_flow_graph_mut().block_call(else_block, else_args);
+        let (inst, _dfg) = self.Brif(cond, [then_call, else_call]);
+        inst
+    }
+
+    // 整数算术指令
+    fn iadd(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::IAdd, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn isub(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::ISub, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn imul(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::IMul, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn idiv(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::IDiv, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn imod(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::IMod, x, y);
+        dfg.first_result(inst)
+    }
+
+    // 浮点算术
+    fn fadd(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::FAdd, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn fsub(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::FSub, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn fmul(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::FMul, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn fdiv(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::FDiv, x, y);
+        dfg.first_result(inst)
+    }
+
+    // 比较指令
+    fn eq(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::Eq, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn ne(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::Ne, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn lt(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::Lt, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn le(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::Le, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn gt(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::Gt, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn ge(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::Ge, x, y);
+        dfg.first_result(inst)
+    }
+
+    // 逻辑运算
+    fn and(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::And, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn or(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(Op::Or, x, y);
+        dfg.first_result(inst)
+    }
+
+    // 一元运算
+    fn ineg(self, val: Value) -> Value {
+        let (inst, dfg) = self.Unary(UnaryOp::INeg, val);
+        dfg.first_result(inst)
+    }
+
+    fn fneg(self, val: Value) -> Value {
+        let (inst, dfg) = self.Unary(UnaryOp::FNeg, val);
+        dfg.first_result(inst)
+    }
+
+    fn not(self, val: Value) -> Value {
+        let (inst, dfg) = self.Unary(UnaryOp::Not, val);
+        dfg.first_result(inst)
+    }
+
+    // 常量指令 - 直接创建常量值，不通过指令
+    fn iconst(mut self, val: i32) -> Value {
+        let const_val = ConstValue::Int32 { val };
+        let value_data = ValueData::Const {
+            ty: Type::Int32,
+            c: const_val,
+        };
+        self.data_flow_graph_mut().make_value(value_data)
+    }
+
+    fn fconst(mut self, val: f32) -> Value {
+        let const_val = ConstValue::Float32 { val };
+        let value_data = ValueData::Const {
+            ty: Type::Float32,
+            c: const_val,
+        };
+        self.data_flow_graph_mut().make_value(value_data)
+    }
+
+    fn bconst(mut self, val: bool) -> Value {
+        let const_val = ConstValue::Bool { val };
+        let value_data = ValueData::Const {
+            ty: Type::Bool,
+            c: const_val,
+        };
+        self.data_flow_graph_mut().make_value(value_data)
+    }
+
+    // 函数调用
+    fn call<'a>(mut self, func: FuncRef, args: impl IntoIterator<Item = &'a Value>) -> Inst {
+        let args = self.data_flow_graph_mut().make_valuevec(args);
+        let (inst, _dfg) = self.Call(func, args);
+        inst
+    }
+
+    // 类型转换
+    fn cast(self, val: Value, to: Type) -> Value {
+        let (inst, dfg) = self.Cast(val, to);
+        dfg.first_result(inst)
+    }
+
+    // 数组操作
+    fn array_alloc(
+        self,
+        elem_ty: Type,
+        dims: U32OptVec,
+        is_const: bool,
+        mem_loc: MemoryLocation,
+        init: ArrayInit,
+    ) -> Inst {
+        let (inst, _dfg) = self.ArrayAlloc(elem_ty, dims, is_const, mem_loc, init);
+        inst
+    }
+
+    fn array_get<'a>(
+        mut self,
+        ptr: Value,
+        indices: impl IntoIterator<Item = &'a Value>,
+        token: Value,
+    ) -> Value {
+        let indices = self.data_flow_graph_mut().make_valuevec(indices);
+        let (inst, dfg) = self.ArrayGet(ptr, indices, token);
+        dfg.first_result(inst)
+    }
+
+    fn array_put<'a>(
+        mut self,
+        ptr: Value,
+        indices: impl IntoIterator<Item = &'a Value>,
+        value: Value,
+        token: Value,
+    ) -> Value {
+        let indices = self.data_flow_graph_mut().make_valuevec(indices);
+        let (inst, dfg) = self.ArrayPut(ptr, indices, value, token);
+        dfg.first_result(inst)
+    }
+
+    fn array_slice<'a>(mut self, ptr: Value, sdims: impl IntoIterator<Item = &'a Value>) -> Value {
+        let sdims = self.data_flow_graph_mut().make_valuevec(sdims);
+        let (inst, dfg) = self.ArraySlice(ptr, sdims);
+        dfg.first_result(inst)
+    }
+
+    // 全局标量操作
+    fn global_scalar_get(self, global: Value, token: Value) -> Value {
+        let (inst, dfg) = self.GlobalScalarGet(global, token);
+        dfg.first_result(inst)
+    }
+
+    fn global_scalar_set(self, global: Value, value: Value, token: Value) -> Value {
+        let (inst, dfg) = self.GlobalScalarSet(global, value, token);
+        dfg.first_result(inst)
+    }
+
+    // 内部构建方法
+    #[allow(non_snake_case)]
+    fn Jump(self, block_call: BlockCall) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Jump { target: block_call };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn Return_(self, returns: ValueVec) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Return { returns };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn Brif(self, cond: Value, targets: [BlockCall; 2]) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Brif { cond, targets };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn Binary(self, op: Op, lhs: Value, rhs: Value) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Binary { op, lhs, rhs };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn Unary(self, op: UnaryOp, val: Value) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Unary { op, val };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn Call(self, func: FuncRef, args: ValueVec) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Call { func, args };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn Cast(self, val: Value, to: Type) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Cast { val, to };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn ArrayAlloc(
+        self,
+        elem: Type,
+        dims: U32OptVec,
+        is_const: bool,
+        mem_loc: MemoryLocation,
+        init: ArrayInit,
+    ) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::ArrayAlloc {
+            elem,
+            dims,
+            is_const,
+            mem_loc,
+            init,
+        };
+        // ArrayAlloc 返回两个值：ptr 和 token
+        // TODO: 检查是否能够确定正确的类型
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn ArrayGet(
+        self,
+        ptr: Value,
+        indices: ValueVec,
+        token: Value,
+    ) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::ArrayGet {
+            ptr,
+            indices,
+            token,
+        };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn ArrayPut(
+        self,
+        ptr: Value,
+        indices: ValueVec,
+        value: Value,
+        token: Value,
+    ) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::ArrayPut {
+            ptr,
+            indices,
+            value,
+            token,
+        };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn ArraySlice(self, ptr: Value, sdims: ValueVec) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::ArraySlice { ptr, sdims };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn GlobalScalarGet(self, global: Value, token: Value) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::GlobalScalarGet { global, token };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn GlobalScalarSet(
+        self,
+        global: Value,
+        value: Value,
+        token: Value,
+    ) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::GlobalScalarSet {
+            global,
+            value,
+            token,
+        };
+        self.build(data)
+    }
+}
