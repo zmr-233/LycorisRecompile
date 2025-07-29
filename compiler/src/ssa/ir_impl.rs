@@ -83,7 +83,9 @@ impl ConstValue {
             ConstValue::Unit => true,
             ConstValue::Bool { val } => !val,
             ConstValue::Int32 { val } => *val == 0,
+            ConstValue::Int64 { val } => *val == 0,
             ConstValue::Float32 { val } => val.abs() < Self::EPSILON,
+            ConstValue::Float64 { val } => (*val as f32).abs() < Self::EPSILON, // 临时使用f32精度
         }
     }
 }
@@ -94,8 +96,13 @@ impl PartialEq for ConstValue {
             (ConstValue::Unit, ConstValue::Unit) => true,
             (ConstValue::Bool { val: a }, ConstValue::Bool { val: b }) => a == b,
             (ConstValue::Int32 { val: a }, ConstValue::Int32 { val: b }) => a == b,
+            (ConstValue::Int64 { val: a }, ConstValue::Int64 { val: b }) => a == b,
             (ConstValue::Float32 { val: a }, ConstValue::Float32 { val: b }) => {
                 Self::float_eq(*a, *b)
+            }
+            (ConstValue::Float64 { val: a }, ConstValue::Float64 { val: b }) => {
+                // 临时使用f32精度进行比较
+                Self::float_eq(*a as f32, *b as f32)
             }
             _ => false,
         }
@@ -118,12 +125,27 @@ impl std::hash::Hash for ConstValue {
                 2u8.hash(state);
                 i.hash(state);
             }
+            ConstValue::Int64 { val: i } => {
+                4u8.hash(state);
+                i.hash(state);
+            }
             ConstValue::Float32 { val: f } => {
                 3u8.hash(state);
                 // 浮点数的hash需要特殊处理，因为NaN != NaN
                 if f.is_nan() {
                     // 所有NaN都映射到同一个hash值
                     0u32.hash(state);
+                } else {
+                    // 使用位表示进行hash，避免-0.0和+0.0的问题
+                    f.to_bits().hash(state);
+                }
+            }
+            ConstValue::Float64 { val: f } => {
+                5u8.hash(state);
+                // 浮点数的hash需要特殊处理，因为NaN != NaN
+                if f.is_nan() {
+                    // 所有NaN都映射到同一个hash值
+                    0u64.hash(state);
                 } else {
                     // 使用位表示进行hash，避免-0.0和+0.0的问题
                     f.to_bits().hash(state);

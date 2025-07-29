@@ -31,7 +31,7 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         let (inst, _dfg) = self.Return_(returns);
         inst
     }
-    
+
     fn return_call<'a>(mut self, func: FuncRef, args: impl IntoIterator<Item = &'a Value>) -> Inst {
         let args = self.data_flow_graph_mut().make_valuevec(args);
         let (inst, _dfg) = self.ReturnCall(func, args);
@@ -54,90 +54,90 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
 
     // 整数算术指令
     fn iadd(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::IAdd, x, y);
+        let (inst, dfg) = self.Binary(BinOp::IAdd, x, y);
         dfg.first_result(inst)
     }
 
     fn isub(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::ISub, x, y);
+        let (inst, dfg) = self.Binary(BinOp::ISub, x, y);
         dfg.first_result(inst)
     }
 
     fn imul(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::IMul, x, y);
+        let (inst, dfg) = self.Binary(BinOp::IMul, x, y);
         dfg.first_result(inst)
     }
 
     fn idiv(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::IDiv, x, y);
+        let (inst, dfg) = self.Binary(BinOp::IDiv, x, y);
         dfg.first_result(inst)
     }
 
     fn imod(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::IMod, x, y);
+        let (inst, dfg) = self.Binary(BinOp::IMod, x, y);
         dfg.first_result(inst)
     }
 
     // 浮点算术
     fn fadd(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::FAdd, x, y);
+        let (inst, dfg) = self.Binary(BinOp::FAdd, x, y);
         dfg.first_result(inst)
     }
 
     fn fsub(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::FSub, x, y);
+        let (inst, dfg) = self.Binary(BinOp::FSub, x, y);
         dfg.first_result(inst)
     }
 
     fn fmul(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::FMul, x, y);
+        let (inst, dfg) = self.Binary(BinOp::FMul, x, y);
         dfg.first_result(inst)
     }
 
     fn fdiv(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::FDiv, x, y);
+        let (inst, dfg) = self.Binary(BinOp::FDiv, x, y);
         dfg.first_result(inst)
     }
 
     // 比较指令
     fn eq(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::Eq, x, y);
+        let (inst, dfg) = self.Binary(BinOp::Eq, x, y);
         dfg.first_result(inst)
     }
 
     fn ne(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::Ne, x, y);
+        let (inst, dfg) = self.Binary(BinOp::Ne, x, y);
         dfg.first_result(inst)
     }
 
     fn lt(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::Lt, x, y);
+        let (inst, dfg) = self.Binary(BinOp::Lt, x, y);
         dfg.first_result(inst)
     }
 
     fn le(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::Le, x, y);
+        let (inst, dfg) = self.Binary(BinOp::Le, x, y);
         dfg.first_result(inst)
     }
 
     fn gt(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::Gt, x, y);
+        let (inst, dfg) = self.Binary(BinOp::Gt, x, y);
         dfg.first_result(inst)
     }
 
     fn ge(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::Ge, x, y);
+        let (inst, dfg) = self.Binary(BinOp::Ge, x, y);
         dfg.first_result(inst)
     }
 
     // 逻辑运算
     fn and(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::And, x, y);
+        let (inst, dfg) = self.Binary(BinOp::And, x, y);
         dfg.first_result(inst)
     }
 
     fn or(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(Op::Or, x, y);
+        let (inst, dfg) = self.Binary(BinOp::Or, x, y);
         dfg.first_result(inst)
     }
 
@@ -263,7 +263,7 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         let data = InstructionData::Return { returns };
         self.build(data)
     }
-    
+
     #[allow(non_snake_case)]
     fn ReturnCall(self, func: FuncRef, args: ValueVec) -> (Inst, &'f mut DataFlowGraph) {
         let data = InstructionData::ReturnCall { func, args };
@@ -277,7 +277,7 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
     }
 
     #[allow(non_snake_case)]
-    fn Binary(self, op: Op, lhs: Value, rhs: Value) -> (Inst, &'f mut DataFlowGraph) {
+    fn Binary(self, op: BinOp, lhs: Value, rhs: Value) -> (Inst, &'f mut DataFlowGraph) {
         let data = InstructionData::Binary { op, lhs, rhs };
         self.build(data)
     }

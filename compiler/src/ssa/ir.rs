@@ -128,7 +128,6 @@ use crate::prelude::*;
 use core::fmt;
 
 /// 别名
-
 pub type ValueVecData = Vec<ValueData>;
 pub type U32OptVecData = Vec<Option<u32>>;
 
@@ -350,9 +349,15 @@ pub enum ConstValue {
     /// 32位整数
     #[strum(serialize = "{val}")]
     Int32 { val: i32 },
+    /// 64位整数
+    #[strum(serialize = "{val}")]
+    Int64 { val: i64 },
     /// 32位浮点数
     #[strum(serialize = "{val}")]
     Float32 { val: f32 },
+    /// 64位浮点数
+    #[strum(serialize = "{val}")]
+    Float64 { val: f64 },
 }
 
 //==============================================================================
@@ -361,7 +366,7 @@ pub enum ConstValue {
 
 /// 二元运算符
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
-pub enum Op {
+pub enum BinOp {
     // 整数运算
     // INeg → 0 - val, FNeg → 0.0 - val, Not → val == false
     #[strum(to_string = "iadd")]
@@ -448,7 +453,7 @@ impl UnaryOp {
 pub enum InstructionData {
     // === 算术运算 ===
     /// 二元运算
-    Binary { op: Op, lhs: Value, rhs: Value },
+    Binary { op: BinOp, lhs: Value, rhs: Value },
     /// 一元运算
     Unary { op: UnaryOp, val: Value },
 

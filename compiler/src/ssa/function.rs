@@ -124,12 +124,12 @@ impl Function {
         if let Some(inst_data) = self.dfg.insts.get(inst) {
             match inst_data {
                 InstructionData::Binary { op, lhs, .. } => {
-                    use super::ir::Op;
+                    use super::ir::BinOp;
                     match op {
                         // 比较运算总是返回Bool类型
-                        Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => vec![Type::Bool],
+                        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => vec![Type::Bool],
                         // 逻辑运算返回Bool类型
-                        Op::And | Op::Or => vec![Type::Bool],
+                        BinOp::And | BinOp::Or => vec![Type::Bool],
                         // 算术运算结果类型与操作数相同
                         _ => vec![self.dfg.value_type(*lhs)],
                     }
@@ -150,9 +150,16 @@ impl Function {
                         vec![]
                     }
                 }
-                InstructionData::ReturnCall { .. } => {
-                    // 尾调用是终结指令，不返回任何值
-                    vec![]
+                InstructionData::ReturnCall { func, .. } => {
+                    // 尾调用返回被调用函数的返回类型
+                    if let Some(ext_func) = ctx.ext_funcs.get(*func) {
+                        ext_func.signature.returns.clone()
+                    } else {
+                        // 调试信息：记录哪个函数没有找到
+                        let func_name = &ctx.names[*func];
+                        eprintln!("Warning: ReturnCall function '{}' not found in ext_funcs during type inference", func_name);
+                        vec![]
+                    }
                 }
                 InstructionData::Cast { to, .. } => {
                     // 类型转换返回目标类型

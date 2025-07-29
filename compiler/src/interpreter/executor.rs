@@ -166,7 +166,7 @@ impl<'a> Executor<'a> {
                 let values = self.execute_return(function, returns)?;
                 Ok(ExecutionResult::Return(values))
             }
-            
+
             InstructionData::ReturnCall { func, args } => {
                 // 尾调用：执行函数调用并立即返回其结果
                 // 注意：这是一个简化的实现，真正的尾调用优化需要在汇编层面处理
@@ -248,7 +248,7 @@ impl<'a> Executor<'a> {
         &mut self,
         function: &Function,
         inst: Inst,
-        op: Op,
+        op: BinOp,
         lhs: Value,
         rhs: Value,
     ) -> CEResult<()> {
@@ -257,22 +257,22 @@ impl<'a> Executor<'a> {
 
         let result = match (op, &lhs_val, &rhs_val) {
             // 整数运算
-            (Op::IAdd, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+            (BinOp::IAdd, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 RuntimeValue::Int32(a.wrapping_add(*b))
             }
-            (Op::ISub, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+            (BinOp::ISub, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 RuntimeValue::Int32(a.wrapping_sub(*b))
             }
-            (Op::IMul, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+            (BinOp::IMul, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 RuntimeValue::Int32(a.wrapping_mul(*b))
             }
-            (Op::IDiv, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+            (BinOp::IDiv, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 if *b == 0 {
                     return Err(CompilerError::runtime_error("Division by zero"));
                 }
                 RuntimeValue::Int32(a / b)
             }
-            (Op::IMod, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+            (BinOp::IMod, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 if *b == 0 {
                     return Err(CompilerError::runtime_error("Division by zero"));
                 }
@@ -280,52 +280,68 @@ impl<'a> Executor<'a> {
             }
 
             // 浮点运算
-            (Op::FAdd, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+            (BinOp::FAdd, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
                 RuntimeValue::Float32(a + b)
             }
-            (Op::FSub, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+            (BinOp::FSub, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
                 RuntimeValue::Float32(a - b)
             }
-            (Op::FMul, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+            (BinOp::FMul, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
                 RuntimeValue::Float32(a * b)
             }
-            (Op::FDiv, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+            (BinOp::FDiv, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
                 RuntimeValue::Float32(a / b)
             }
 
             // 比较运算（整数）
-            (Op::Eq, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => RuntimeValue::Bool(a == b),
-            (Op::Ne, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => RuntimeValue::Bool(a != b),
-            (Op::Lt, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => RuntimeValue::Bool(a < b),
-            (Op::Le, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => RuntimeValue::Bool(a <= b),
-            (Op::Gt, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => RuntimeValue::Bool(a > b),
-            (Op::Ge, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => RuntimeValue::Bool(a >= b),
-
-            // 比较运算（浮点）
-            (Op::Eq, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
-                RuntimeValue::Bool((a - b).abs() < f32::EPSILON)
+            (BinOp::Eq, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool(a == b)
             }
-            (Op::Ne, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
-                RuntimeValue::Bool((a - b).abs() >= f32::EPSILON)
+            (BinOp::Ne, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool(a != b)
             }
-            (Op::Lt, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+            (BinOp::Lt, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 RuntimeValue::Bool(a < b)
             }
-            (Op::Le, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+            (BinOp::Le, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 RuntimeValue::Bool(a <= b)
             }
-            (Op::Gt, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+            (BinOp::Gt, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 RuntimeValue::Bool(a > b)
             }
-            (Op::Ge, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+            (BinOp::Ge, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool(a >= b)
+            }
+
+            // 比较运算（浮点）
+            (BinOp::Eq, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool((a - b).abs() < f32::EPSILON)
+            }
+            (BinOp::Ne, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool((a - b).abs() >= f32::EPSILON)
+            }
+            (BinOp::Lt, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool(a < b)
+            }
+            (BinOp::Le, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool(a <= b)
+            }
+            (BinOp::Gt, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool(a > b)
+            }
+            (BinOp::Ge, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
                 RuntimeValue::Bool(a >= b)
             }
 
             // 删除混合类型比较 - 现在由SSA层的显式cast处理
 
             // 逻辑运算 - 严格类型匹配（SSA层已处理类型转换）
-            (Op::And, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => RuntimeValue::Bool(*a && *b),
-            (Op::Or, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => RuntimeValue::Bool(*a || *b),
+            (BinOp::And, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => {
+                RuntimeValue::Bool(*a && *b)
+            }
+            (BinOp::Or, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => {
+                RuntimeValue::Bool(*a || *b)
+            }
             // 删除混合类型逻辑运算 - 现在由SSA层的显式cast处理
             _ => {
                 return Err(CompilerError::runtime_error(&format!(
@@ -651,9 +667,20 @@ impl<'a> Executor<'a> {
                     if results.len() == 1 && matches!(results[0], RuntimeValue::Unit) {
                         // Unit返回类型的函数不需要设置返回值
                     } else {
-                        for (idx, result_value) in results.into_iter().enumerate() {
+                        // 获取指令实际声明的结果数量
+                        let declared_results = function.dfg.inst_results(inst).len();
+                        let actual_results = results.len();
+                        
+                        // 只设置指令声明的结果数量，避免类型不匹配
+                        for (idx, result_value) in results.into_iter().take(declared_results).enumerate() {
                             let value_key = function.dfg.inst_result(inst, idx as u32);
                             self.env.set_value(value_key, result_value)?;
+                        }
+                        
+                        // 如果实际返回值多于声明的结果，发出警告但不crash
+                        if actual_results > declared_results {
+                            eprintln!("Warning: Function {} returned {} values but only {} were expected", 
+                                     func_name, actual_results, declared_results);
                         }
                     }
                 } else {
@@ -1569,13 +1596,13 @@ impl<'a> Executor<'a> {
         args: &ValueVec,
     ) -> CEResult<Vec<RuntimeValue>> {
         let func_name = &self.builder_context.names[func];
-        
+
         // 获取参数值
         let arg_values: Vec<RuntimeValue> = function.dfg.value_vecs[*args]
             .iter()
             .map(|arg| self.env.get_value(*arg, &function.dfg))
             .collect::<Result<Vec<_>, _>>()?;
-        
+
         // 处理运行时函数
         match func_name.as_str() {
             "getint" => {
@@ -1623,10 +1650,14 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![RuntimeValue::Int32(n), new_token])
                     } else {
-                        Err(CompilerError::runtime_error("Invalid arguments for getarray"))
+                        Err(CompilerError::runtime_error(
+                            "Invalid arguments for getarray",
+                        ))
                     }
                 } else {
-                    Err(CompilerError::runtime_error("Not enough arguments for getarray"))
+                    Err(CompilerError::runtime_error(
+                        "Not enough arguments for getarray",
+                    ))
                 }
             }
             "getfarray" => {
@@ -1644,10 +1675,14 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![RuntimeValue::Int32(n), new_token])
                     } else {
-                        Err(CompilerError::runtime_error("Invalid arguments for getfarray"))
+                        Err(CompilerError::runtime_error(
+                            "Invalid arguments for getfarray",
+                        ))
                     }
                 } else {
-                    Err(CompilerError::runtime_error("Not enough arguments for getfarray"))
+                    Err(CompilerError::runtime_error(
+                        "Not enough arguments for getfarray",
+                    ))
                 }
             }
             "putarray" => {
@@ -1666,10 +1701,14 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![new_token])
                     } else {
-                        Err(CompilerError::runtime_error("Invalid arguments for putarray"))
+                        Err(CompilerError::runtime_error(
+                            "Invalid arguments for putarray",
+                        ))
                     }
                 } else {
-                    Err(CompilerError::runtime_error("Not enough arguments for putarray"))
+                    Err(CompilerError::runtime_error(
+                        "Not enough arguments for putarray",
+                    ))
                 }
             }
             "putfarray" => {
@@ -1688,10 +1727,14 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![new_token])
                     } else {
-                        Err(CompilerError::runtime_error("Invalid arguments for putfarray"))
+                        Err(CompilerError::runtime_error(
+                            "Invalid arguments for putfarray",
+                        ))
                     }
                 } else {
-                    Err(CompilerError::runtime_error("Not enough arguments for putfarray"))
+                    Err(CompilerError::runtime_error(
+                        "Not enough arguments for putfarray",
+                    ))
                 }
             }
             "putf" => {
@@ -1712,7 +1755,9 @@ impl<'a> Executor<'a> {
                         Err(CompilerError::runtime_error("Invalid arguments for putf"))
                     }
                 } else {
-                    Err(CompilerError::runtime_error("Not enough arguments for putf"))
+                    Err(CompilerError::runtime_error(
+                        "Not enough arguments for putf",
+                    ))
                 }
             }
             "starttime" => {
@@ -1743,11 +1788,11 @@ impl<'a> Executor<'a> {
                     // 尾调用：直接执行函数并返回其结果
                     // 压入新的调用栈帧
                     self.env.push_frame(target_func.clone());
-                    
+
                     // 设置函数参数（作为入口块的块参数）
                     let entry_block = target_func.entry;
                     let entry_params = target_func.dfg.block_params(entry_block);
-                    
+
                     // 验证参数数量匹配
                     if arg_values.len() != entry_params.len() {
                         return Err(CompilerError::runtime_error(&format!(
@@ -1757,22 +1802,24 @@ impl<'a> Executor<'a> {
                             arg_values.len()
                         )));
                     }
-                    
+
                     // 设置入口块参数值
-                    for (idx, (param_value, arg_value)) in entry_params.iter().zip(arg_values.iter()).enumerate() {
+                    for (idx, (param_value, arg_value)) in
+                        entry_params.iter().zip(arg_values.iter()).enumerate()
+                    {
                         self.env
                             .current_frame_mut()
                             .unwrap()
                             .block_params
                             .insert((entry_block, idx as u32), arg_value.clone());
                     }
-                    
+
                     // 执行函数
                     let results = self.execute_function_recursive(target_func)?;
-                    
+
                     // 弹出调用栈帧
                     self.env.pop_frame();
-                    
+
                     Ok(results)
                 } else {
                     Err(CompilerError::runtime_error(&format!(

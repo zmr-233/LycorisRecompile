@@ -385,7 +385,9 @@ impl Environment {
             ConstValue::Unit => RuntimeValue::Unit,
             ConstValue::Bool { val } => RuntimeValue::Bool(*val),
             ConstValue::Int32 { val } => RuntimeValue::Int32(*val),
+            ConstValue::Int64 { val } => RuntimeValue::Int32(*val as i32), // 临时转换，可能溢出
             ConstValue::Float32 { val } => RuntimeValue::Float32(*val),
+            ConstValue::Float64 { val } => RuntimeValue::Float32(*val as f32), // 临时转换，可能丢失精度
         }
     }
 
