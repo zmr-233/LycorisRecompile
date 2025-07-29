@@ -51,7 +51,7 @@ impl CompilerPass for MemorySSAAnalysis {
             // 步骤 1: 运行别名分析
             let alias_sets = {
                 let func = &ssa_ctx.functions[func_ref];
-                if func.blocks.is_empty() {
+                 if func.block_list.is_empty() {
                     compiler_log!(
                         info,
                         self.stage(),
@@ -60,7 +60,7 @@ impl CompilerPass for MemorySSAAnalysis {
                     );
                     continue;
                 }
-                let mut alias_analysis = alias::AliasAnalysis::new(func);
+                 let mut alias_analysis = alias::AliasAnalysis::new(func, ssa_ctx);
                 alias_analysis.run()
             };
 
@@ -83,7 +83,7 @@ impl CompilerPass for MemorySSAAnalysis {
             // 步骤 2: 计算支配树
             let dom_tree = {
                 let func = &ssa_ctx.functions[func_ref];
-                DominatorTree::new(func)
+                DominatorTree::new(func, ssa_ctx)
             };
             compiler_log!(info, self.stage(), "  - Step 2/3: Dominator tree computed.");
 
@@ -96,7 +96,7 @@ impl CompilerPass for MemorySSAAnalysis {
                 self.stage(),
                 "  - Step 3/3: Running MemorySSABuilder..."
             );
-            let mut builder = builder::MemorySSABuilder::new(func, &dom_tree);
+          let mut builder = builder::MemorySSABuilder::new(ssa_ctx, func_ref, &dom_tree);
             builder.run();
             compiler_log!(
                 info,

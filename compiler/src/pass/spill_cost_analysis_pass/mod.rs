@@ -38,19 +38,25 @@ impl CompilerPass for SpillCostAnalysisPass {
             CompilerError::pipeline_error("在溢出成本分析阶段未找到 SSA 上下文。")
         })?;
 
-        // 遍历所有函数，并对每个函数进行分析
-        for func in ssa_ctx.functions.values_mut() {
+        // FIX: 遍历函数键的集合以避免借用冲突
+        let func_refs: Vec<FnRef> = ssa_ctx.functions.keys().collect();
+        for func_ref in func_refs {
+            // 先获取不可变引用进行分析
+            let func = &ssa_ctx.functions[func_ref];
+
             // 只分析有函数体的函数
-            if func.blocks.is_empty() {
+            if func.block_list.is_empty() {
                 continue;
             }
 
             compiler_log!(trace, stage, "Analyzing function '{}'...", func.name);
-            let mut analyzer = SpillCostAnalyzer::new(func);
+            // FIX: 将 ssa_ctx 传递给分析器
+            let mut analyzer = SpillCostAnalyzer::new(func, ssa_ctx);
             let costs = analyzer.analyze();
 
-            // 将计算出的成本写回函数结构体中
-            func.spill_costs = costs;
+            // 分析完成后，再获取可变引用来写入结果
+            let func_mut = ssa_ctx.functions.get_mut(func_ref).unwrap();
+            func_mut.spill_costs = costs;
         }
 
         compiler_log!(info, stage, "--- Finished Spill Cost Analysis Pass ---");

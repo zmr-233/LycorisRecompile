@@ -3,7 +3,7 @@ use crate::{
     compiler_log, // 导入 compiler_log 宏
     prelude::*,
     ssa::ir::{self as ssa, *},
-    utils::refmap::{BlockParamRef, InstRef},
+    utils::refmap::InstRef, // 移除了未使用的 BlockParamRef
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -46,7 +46,8 @@ impl CompilerPass for Mem2RegPass {
         // 对每个函数独立运行优化
         let func_refs: Vec<FnRef> = ssa_ctx.functions.keys().collect();
         for func_ref in func_refs {
-            if !ssa_ctx.functions[func_ref].blocks.is_empty() {
+            // FIX: 检查 block_list 而不是 blocks
+            if !ssa_ctx.functions[func_ref].block_list.is_empty() {
                 compiler_log!(
                     info,
                     self.stage(),
@@ -85,7 +86,8 @@ struct Mem2RegRunner<'a> {
 
 impl<'a> Mem2RegRunner<'a> {
     fn new(ssa_ctx: &'a mut SSAContext, func_ref: FnRef) -> Self {
-        let dom_tree = DominatorTree::new(&ssa_ctx.functions[func_ref]);
+        // FIX: DominatorTree::new 需要 ssa_ctx
+        let dom_tree = DominatorTree::new(&ssa_ctx.functions[func_ref], ssa_ctx);
         Self {
             ssa_ctx,
             func_ref,
@@ -93,11 +95,6 @@ impl<'a> Mem2RegRunner<'a> {
             promotable_allocs: HashMap::new(),
             block_params: HashMap::new(),
         }
-    }
-
-    // Helper to get a mutable reference to the current function
-    fn func_mut(&mut self) -> &mut Function {
-        &mut self.ssa_ctx.functions[self.func_ref]
     }
 
     // Helper to get an immutable reference to the current function
@@ -143,8 +140,9 @@ impl<'a> Mem2RegRunner<'a> {
         let mut promotable = Vec::new();
         let func = self.func();
 
-        // ：遍历函数中的所有块和所有指令，而不仅仅是入口块。
-        for (_block_ref, block_data) in &func.blocks {
+        // FIX: 遍历函数的 block_list，然后从全局上下文中获取块数据
+        for &block_ref in &func.block_list {
+            let block_data = &self.ssa_ctx.blocks[block_ref];
             if let Some(bb) = block_data.as_basic() {
                 for &inst_ref in &bb.inst {
                     // 只关心 Alloc 指令
@@ -176,12 +174,15 @@ impl<'a> Mem2RegRunner<'a> {
 
     /// 步骤 2: 为每个可提升的变量计算需要插入 Phi 节点的位置，并创建块参数。
     fn insert_block_params(&mut self) {
-        let dom_frontier = DominanceFrontier::new(self.func(), &self.dom_tree);
+        // FIX: DominanceFrontier::new 需要 ssa_ctx
+        let dom_frontier = DominanceFrontier::new(self.func(), &self.dom_tree, self.ssa_ctx);
 
         // --- 性能优化：一次性找到所有变量的定义块 ---
         let mut all_defining_blocks: HashMap<InstRef, HashSet<BlockRef>> = HashMap::new();
         let func = self.func();
-        for (block_ref, block_data) in &func.blocks {
+        // FIX: 遍历 block_list
+        for &block_ref in &func.block_list {
+            let block_data = &self.ssa_ctx.blocks[block_ref];
             if let Some(bb) = block_data.as_basic() {
                 for &inst_ref in &bb.inst {
                     if let Instruction::Store { ptr, .. } = &func.instructions[inst_ref] {
@@ -198,8 +199,7 @@ impl<'a> Mem2RegRunner<'a> {
             }
         }
 
-        // --- 阶段 A: 基于支配边界的标准 Phi 插入 ---
-        let mut initial_phi_blocks = HashSet::new();
+        // --- 基于迭代支配边界的标准 Phi 插入 ---
         let promotable_allocs_clone = self.promotable_allocs.clone();
         for (&alloc_ref, &alloc_ty) in &promotable_allocs_clone {
             let defining_blocks = match all_defining_blocks.get(&alloc_ref) {
@@ -222,9 +222,14 @@ impl<'a> Mem2RegRunner<'a> {
                             .get(&f)
                             .map_or(false, |p| p.contains_key(&alloc_ref))
                         {
-                            // 在此块为 alloc_ref 插入一个新的块参数
-                            let func = self.func_mut();
-                            let block = func.blocks.get_mut(f).unwrap().as_basic_mut().unwrap();
+                            // FIX: 从全局 ssa_ctx.blocks 获取块进行修改
+                            let block = self
+                                .ssa_ctx
+                                .blocks
+                                .get_mut(f)
+                                .unwrap()
+                                .as_basic_mut()
+                                .unwrap();
                             let param_index = block.params.len();
                             block.params.push(alloc_ty);
 
@@ -232,8 +237,6 @@ impl<'a> Mem2RegRunner<'a> {
                                 .entry(f)
                                 .or_default()
                                 .insert(alloc_ref, param_index);
-
-                            initial_phi_blocks.insert(f);
 
                             if !processed.contains(&f) {
                                 worklist.push_back(f);
@@ -244,68 +247,12 @@ impl<'a> Mem2RegRunner<'a> {
                 }
             }
         }
-
-        // --- 阶段 B: Phi 传播，确保数据流出循环和分支 ---
-        // 这一步是 BUG 的关键。
-        // 我们需要确保，如果一个块有 Phi，它的后继也必须有 Phi 来接收值。
-        let mut propagation_worklist: VecDeque<BlockRef> = initial_phi_blocks.into_iter().collect();
-        let mut visited_for_prop = HashSet::new();
-
-        while let Some(block_ref) = propagation_worklist.pop_front() {
-            if !visited_for_prop.insert(block_ref) {
-                continue;
-            }
-
-            // 获取此块中所有需要 Phi 的变量
-            let phis_in_block = match self.block_params.get(&block_ref) {
-                Some(params) => params.clone(),
-                None => continue,
-            };
-
-            // 获取此块的所有后继
-            let successors = self.func().blocks[block_ref]
-                .as_basic()
-                .and_then(|bb| bb.term.as_ref())
-                .map_or(Vec::new(), |term| term.get_successors());
-
-            for succ_ref in successors {
-                for (&alloc_ref, _) in &phis_in_block {
-                    // 如果后继块还没有为这个变量设置 Phi，就给它添加一个
-                    if !self
-                        .block_params
-                        .get(&succ_ref)
-                        .map_or(false, |p| p.contains_key(&alloc_ref))
-                    {
-                        let alloc_ty = self.promotable_allocs[&alloc_ref];
-                        let func = self.func_mut();
-                        let block = func
-                            .blocks
-                            .get_mut(succ_ref)
-                            .unwrap()
-                            .as_basic_mut()
-                            .unwrap();
-                        let param_index = block.params.len();
-                        block.params.push(alloc_ty);
-
-                        self.block_params
-                            .entry(succ_ref)
-                            .or_default()
-                            .insert(alloc_ref, param_index);
-
-                        // 将这个后继块也加入工作列表，以继续传播
-                        propagation_worklist.push_back(succ_ref);
-                    }
-                }
-            }
-        }
     }
 
     /// 步骤 3: 遍历支配树，重命名所有对可提升变量的 Load/Store。
     fn rename_vars(&mut self) {
         let mut renaming_stack: HashMap<InstRef, Vec<Value>> = HashMap::new();
         for (alloc_ref, alloc_ty) in &self.promotable_allocs {
-            // ：使用类型化的“未定义”值（零）代替 Value::Unit。
-            // 这可以防止在处理未初始化变量读取时将 Value::Unit 泄漏到 IR 中。
             let undef_val = self.get_undef_for_type(*alloc_ty);
             renaming_stack.insert(*alloc_ref, vec![undef_val]);
         }
@@ -325,7 +272,6 @@ impl<'a> Mem2RegRunner<'a> {
         // 1. 处理块参数 (Phi 节点)
         if let Some(params_for_block) = self.block_params.get(&block_ref).cloned() {
             for (&alloc_ref, &param_idx) in &params_for_block {
-                // ：Value::BlockParam 现在接受一个 usize 索引。
                 let new_val = Value::BlockParam(block_ref, param_idx);
                 renaming_stack.get_mut(&alloc_ref).unwrap().push(new_val);
                 *pushed_counts.entry(alloc_ref).or_default() += 1;
@@ -333,7 +279,8 @@ impl<'a> Mem2RegRunner<'a> {
         }
 
         // 2. 遍历指令，替换 Load/Store
-        let block = self.func().blocks[block_ref].as_basic().unwrap().clone();
+        // FIX: 从全局 ssa_ctx.blocks 获取块
+        let block = self.ssa_ctx.blocks[block_ref].as_basic().unwrap().clone();
         for &inst_ref in &block.inst {
             let inst = self.func().instructions[inst_ref].clone();
             let mut is_dead = false;
@@ -374,8 +321,9 @@ impl<'a> Mem2RegRunner<'a> {
         }
 
         // 从块的指令列表中移除死指令
+        // FIX: 从全局 ssa_ctx.blocks 获取块
         let current_block = self
-            .func_mut()
+            .ssa_ctx
             .blocks
             .get_mut(block_ref)
             .unwrap()
@@ -384,10 +332,9 @@ impl<'a> Mem2RegRunner<'a> {
         current_block.inst.retain(|inst| !dead_insts.contains(inst));
 
         // 3. 更新后继块的块参数
-        // 为了解决借用冲突，我们先收集需要更新的信息，然后再进行修改。
-        // ：将这里的类型从 BlockParamRef 改为 usize，以匹配 self.block_params
         let mut updates_by_block: HashMap<BlockRef, HashMap<InstRef, usize>> = HashMap::new();
-        if let Some(term) = self.func().blocks[block_ref]
+        // FIX: 从全局 ssa_ctx.blocks 获取块
+        if let Some(term) = self.ssa_ctx.blocks[block_ref]
             .as_basic()
             .unwrap()
             .term
@@ -411,10 +358,9 @@ impl<'a> Mem2RegRunner<'a> {
         }
 
         if !updates_by_block.is_empty() {
-            // --- 读取阶段 ---
-            // 先收集所有需要的后继块参数数量，避免在持有可变借用时进行不可变借用。
             let mut successor_param_counts: HashMap<BlockRef, usize> = HashMap::new();
-            if let Some(term) = self.func().blocks[block_ref]
+            // FIX: 从全局 ssa_ctx.blocks 获取块
+            if let Some(term) = self.ssa_ctx.blocks[block_ref]
                 .as_basic()
                 .unwrap()
                 .term
@@ -423,8 +369,12 @@ impl<'a> Mem2RegRunner<'a> {
                 match term {
                     Control::Jump { target, .. } => {
                         if updates_by_block.contains_key(target) {
-                            let count =
-                                self.func().blocks[*target].as_basic().unwrap().params.len();
+                            // FIX: 从全局 ssa_ctx.blocks 获取块
+                            let count = self.ssa_ctx.blocks[*target]
+                                .as_basic()
+                                .unwrap()
+                                .params
+                                .len();
                             successor_param_counts.insert(*target, count);
                         }
                     }
@@ -434,7 +384,8 @@ impl<'a> Mem2RegRunner<'a> {
                         ..
                     } => {
                         if updates_by_block.contains_key(then_block) {
-                            let count = self.func().blocks[*then_block]
+                            // FIX: 从全局 ssa_ctx.blocks 获取块
+                            let count = self.ssa_ctx.blocks[*then_block]
                                 .as_basic()
                                 .unwrap()
                                 .params
@@ -442,7 +393,8 @@ impl<'a> Mem2RegRunner<'a> {
                             successor_param_counts.insert(*then_block, count);
                         }
                         if updates_by_block.contains_key(else_block) {
-                            let count = self.func().blocks[*else_block]
+                            // FIX: 从全局 ssa_ctx.blocks 获取块
+                            let count = self.ssa_ctx.blocks[*else_block]
                                 .as_basic()
                                 .unwrap()
                                 .params
@@ -455,9 +407,9 @@ impl<'a> Mem2RegRunner<'a> {
             }
 
             // --- 写入阶段 ---
-            // 现在可以安全地获取可变借用并执行修改。
+            // FIX: 从全局 ssa_ctx.blocks 获取块
             let term_mut = self
-                .func_mut()
+                .ssa_ctx
                 .blocks
                 .get_mut(block_ref)
                 .unwrap()
@@ -495,7 +447,6 @@ impl<'a> Mem2RegRunner<'a> {
         }
 
         // 4. 递归到支配树的子节点
-        // 克隆子节点列表以避免在迭代时可变借用 self
         let children = self.dom_tree.children_of(block_ref).to_vec();
         for child_block in children {
             self.rename_recursive(child_block, renaming_stack);
@@ -512,7 +463,6 @@ impl<'a> Mem2RegRunner<'a> {
 
     // --- 辅助函数 ---
 
-    /// 为给定类型创建一个代表“未定义”的默认值（通常是零）。
     fn get_undef_for_type(&self, ty: TypeRef) -> Value {
         let type_data = &self.ssa_ctx.types[ty];
         match type_data {
@@ -520,15 +470,10 @@ impl<'a> Mem2RegRunner<'a> {
             TypeData::UInt32 => Value::UInt32(0),
             TypeData::Float32 => Value::Float32(0.0),
             TypeData::Bool => Value::Bool(false),
-            // 指针类型的 "undef" 是 null，可以用整数 0 表示。
             TypeData::Ptr { .. } => Value::Int32(0),
-            // 对于其他类型，我们暂时用 Unit，但这不应该发生在可提升的变量上。
             _ => Value::Unit,
         }
     }
-
-    // 移除旧的、低效的 find_defining_blocks 函数
-    // fn find_defining_blocks(&self, alloc_ref: InstRef) -> HashSet<BlockRef> { ... }
 
     fn get_alloc_ref_from_ptr(&self, ptr: &Value) -> Option<InstRef> {
         if let Value::InstValue(inst_ref) = ptr {
@@ -541,16 +486,28 @@ impl<'a> Mem2RegRunner<'a> {
 
     fn replace_all_uses_with(&mut self, old_inst_ref: InstRef, new_val: Value) {
         let old_val = Value::InstValue(old_inst_ref);
-        let func = self.func_mut();
-        for block_data in func.blocks.values_mut() {
-            if let Some(bb) = block_data.as_basic_mut() {
-                for &inst_ref in &bb.inst {
-                    let inst = func.instructions.get_mut(inst_ref).unwrap();
-                    replace_uses_in_inst(inst, &old_val, &new_val);
-                }
-                if let Some(term) = &mut bb.term {
-                    replace_uses_in_control(term, &old_val, &new_val);
-                }
+
+        // FIX: 重写以避免借用冲突
+        // 阶段 1: 更新所有指令中的 uses
+        let func = self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
+        let inst_refs: Vec<InstRef> = func.instructions.keys().collect();
+        for inst_ref in inst_refs {
+            let inst = func.instructions.get_mut(inst_ref).unwrap();
+            replace_uses_in_inst(inst, &old_val, &new_val);
+        }
+
+        // 阶段 2: 更新所有终止指令中的 uses
+        let block_list = self.ssa_ctx.functions[self.func_ref].block_list.clone();
+        for block_ref in block_list {
+            let block = self
+                .ssa_ctx
+                .blocks
+                .get_mut(block_ref)
+                .unwrap()
+                .as_basic_mut()
+                .unwrap();
+            if let Some(term) = &mut block.term {
+                replace_uses_in_control(term, &old_val, &new_val);
             }
         }
     }
@@ -563,26 +520,14 @@ fn fill_args(
     args: &mut Values,
     num_total_params: usize,
 ) {
-    // ：不完全重写参数列表，而是保留现有参数并追加新参数。
-    // 这可以防止破坏由其他 Pass（如用于短路求值的 IR 构建器）创建的参数。
-
-    // 1. 复制现有参数。
     let mut new_args = args.0.clone();
-
-    // 2. 将列表大小调整为新的总参数数量，用 Unit 作为临时占位符。
-    //    由于 mem2reg 添加的参数索引总是在现有参数之后，所以这能保留旧参数。
     new_args.resize(num_total_params, Value::Unit);
 
-    // 3. 在正确的位置填入 mem2reg 管理的变量值。
     for (&alloc_ref, &param_idx) in target_params {
-        // 断言确保索引不会越界。
         assert!(param_idx < new_args.len(), "参数索引越界！");
-
         let val = renaming_stack[&alloc_ref].last().unwrap().clone();
         new_args[param_idx] = val;
     }
-
-    // 4. 用构建好的、包含新旧所有参数的列表替换旧列表。
     args.0 = new_args;
 }
 

@@ -5,21 +5,25 @@ use std::hash::{Hash, Hasher}; // 1. 添加这个导入
 
 impl SSAContext {
     pub fn new() -> Self {
-        let mut types = RefMap::with_key();
+        let mut types = RefMap::with_key(); // 修正：使用 with_key() 来创建具有特定键类型(TypeRef)的 RefMap
         let unit_ty = types.insert(TypeData::Unit);
         let bool_ty = types.insert(TypeData::Bool);
         let int32_ty = types.insert(TypeData::Int32);
+        let uint32_ty = types.insert(TypeData::UInt32);
         let f32_ty = types.insert(TypeData::Float32);
 
         Self {
             types,
             functions: RefMap::with_key(),
+            blocks: RefMap::with_key(), // 初始化全局块存储
             globals: RefMap::with_key(),
             mem_regions: RefMap::with_key(),
             pointer_cache: HashMap::new(),
+            block_owner: HashMap::new(), // 初始化新的 block_owner 映射
             unit_ty,
             bool_ty,
             int32_ty,
+            uint32_ty,
             f32_ty,
         }
     }
@@ -96,21 +100,24 @@ impl SSAContext {
         for (fn_ref, function) in &self.functions {
             output.push_str(&format!("fn {} ({:?}) {{\n", function.name, fn_ref));
 
-            // 输出基本块
-            for (block_ref, block) in &function.blocks {
-                if let Some(basic_block) = block.as_basic() {
-                    output.push_str(&format!("  {:?}:\n", block_ref));
+            // FIX: 遍历函数拥有的块列表，然后从全局上下文中查找块数据
+            for &block_ref in &function.block_list {
+                if let Some(block) = self.blocks.get(block_ref) {
+                    if let Some(basic_block) = block.as_basic() {
+                        output.push_str(&format!("  {:?}:\n", block_ref));
 
-                    // 输出指令
-                    for &inst_ref in &basic_block.inst {
-                        if let Some(instruction) = function.instructions.get(inst_ref) {
-                            output.push_str(&format!("    {:?}: {:?}\n", inst_ref, instruction));
+                        // 输出指令
+                        for &inst_ref in &basic_block.inst {
+                            if let Some(instruction) = function.instructions.get(inst_ref) {
+                                output
+                                    .push_str(&format!("    {:?}: {:?}\n", inst_ref, instruction));
+                            }
                         }
-                    }
 
-                    // 输出终止指令
-                    if let Some(term) = &basic_block.term {
-                        output.push_str(&format!("    term: {:?}\n", term));
+                        // 输出终止指令
+                        if let Some(term) = &basic_block.term {
+                            output.push_str(&format!("    term: {:?}\n", term));
+                        }
                     }
                 }
             }
@@ -119,6 +126,13 @@ impl SSAContext {
         }
 
         output
+    }
+
+
+        pub fn find_block_func(&self, block_ref: BlockRef) -> Option<&Function> {
+        self.block_owner
+            .get(&block_ref)
+            .map(|fn_ref| &self.functions[*fn_ref])
     }
 }
 
@@ -129,9 +143,9 @@ impl Function {
             id: FnRef::default(), // 临时值，稍后会被正确设置
             name,
             ty,
-            free_vars: Vec::new(),      // 添加这个字段
+            free_vars: Vec::new(),
             entry: BlockRef::default(), // 临时值
-            blocks: RefMap::with_key(),
+            block_list: Vec::new(),     // FIX: 初始化为 Vec
             instructions: RefMap::with_key(),
             spill_costs: RefSecMap::new(),
             memory_layout: MemoryLayout {

@@ -96,6 +96,39 @@ impl<'a> Lowerer<'a> {
         let type_info = &ssa_ctx.types[ty];
 
         match (type_info, value) {
+
+
+                   // (新) Case 0: 处理用单个标量值初始化整个数组的情况。
+            // 这对应于 C 语言中的 `int arr[10] = {1};` 或 `int arr[10] = 0;` 等语法。
+            // 其语义是：用给定值初始化第一个元素，其余元素用零填充。
+            (
+                ssa::TypeData::Aggregate(ssa::AggType {
+                    kind: ssa::AggKind::Array(ssa::ArrayLen::Const(_)),
+                    fields,
+                }),
+                // 匹配任何可以作为初始化器的非聚合值
+                val @ (ssa::Value::Int32(_) | ssa::Value::Float32(_)),
+            ) => {
+                // 获取数组的基类型。
+                let base_ty = *fields.get(0).ok_or_else(|| {
+                    CompilerError::lower_error("SSA 中的数组类型没有基类型".to_string())
+                })?;
+
+                // 1. 用提供的标量值初始化第一个元素。
+                let first_elem_size = self.lower_initializer(val, base_ty)?;
+
+                // 2. 用零填充数组的剩余部分。
+                let total_size = ssa_ctx.get_type_size(ty);
+                if first_elem_size < total_size {
+                    let padding_bytes = total_size - first_elem_size;
+                    if padding_bytes > 0 {
+                        self.asm_prog
+                            .add_directive(AsmDirective::Space(padding_bytes));
+                    }
+                }
+                // 返回整个数组的总大小。
+                Ok(total_size)
+            }
             // Case 1: 数组初始化
             (
                 ssa::TypeData::Aggregate(ssa::AggType {

@@ -4,3 +4,8 @@ pub mod mem2reg_pass;
 pub mod memoryssa_pass;
 pub mod spill_cost_analysis_pass;
 pub mod ssa_optimizer_pass;
+pub mod inst_combine_pass;
+pub mod CFG_simplification_pass;
+pub mod function_simplification_pass;
+pub mod CSE_pass;
+pub mod reassociation_pass;

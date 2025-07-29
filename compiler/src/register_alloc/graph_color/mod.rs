@@ -19,6 +19,9 @@ use std::collections::{HashMap, HashSet};
 
 pub use rewriter::Rewriter;
 
+/// 为防止内部着色循环卡死而设置的最大迭代次数。
+const MAX_IRC_MAIN_LOOP_ITERATIONS: u32 = 10_000;
+
 /// 分配器运行后的结果。
 pub struct AllocatorResult {
     // 优化：使用 Vec 存储分配结果
@@ -102,11 +105,26 @@ impl<'a> Allocator<'a> {
             self.func.name
         );
         // 主循环逻辑保持不变
+        let mut main_loop_iter = 0;
+        let mut timed_out = false;
         while !self.simplify_worklist.is_empty()
             || !self.worklist_moves.is_empty()
             || !self.freeze_worklist.is_empty()
             || !self.spill_worklist.is_empty()
         {
+            if main_loop_iter > MAX_IRC_MAIN_LOOP_ITERATIONS {
+                compiler_log!(
+                    warn,
+                    stage,
+                    "IRC main loop for '{}' exceeded {} iterations. Switching to simplified fallback allocator.",
+                    self.func.name,
+                    MAX_IRC_MAIN_LOOP_ITERATIONS
+                );
+                timed_out = true;
+                break;
+            }
+            main_loop_iter += 1;
+
             if !self.simplify_worklist.is_empty() {
                 self.simplify();
             } else if !self.worklist_moves.is_empty() {
@@ -117,6 +135,27 @@ impl<'a> Allocator<'a> {
                 self.select_spill();
             }
         }
+
+        if timed_out {
+            // --- 快速收敛的后备策略 ---
+            // 放弃合并，只进行简化和溢出。
+            // 1. 将所有仍在 freeze_worklist 中的节点移到 spill_worklist，因为我们不再处理移动指令。
+            for reg in self.freeze_worklist.iter() {
+                self.spill_worklist.insert(reg);
+            }
+            self.freeze_worklist.clear(); // 清空 freeze_worklist
+
+            // 2. 运行一个只包含 simplify 和 select_spill 的简化循环。
+            // 这个循环保证会终止，因为它在每一步都从图中移除一个节点。
+            while !self.simplify_worklist.is_empty() || !self.spill_worklist.is_empty() {
+                if !self.simplify_worklist.is_empty() {
+                    self.simplify();
+                } else {
+                    self.select_spill();
+                }
+            }
+        }
+
         compiler_log!(trace, stage, "Finished IRC main loop, assigning colors.");
         self.assign_colors()
     }

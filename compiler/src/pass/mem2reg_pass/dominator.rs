@@ -14,7 +14,6 @@ fn get_successors(term: &Control) -> Vec<BlockRef> {
             targets, fallback, ..
         } => {
             let mut succs = targets.clone();
-            // : fallback 是 BlockRef, 不是 Option<BlockRef>
             succs.push(*fallback);
             succs
         }
@@ -23,13 +22,18 @@ fn get_successors(term: &Control) -> Vec<BlockRef> {
 }
 
 /// 为一个函数构建前驱图。
-fn get_predecessors(func: &Function) -> HashMap<BlockRef, Vec<BlockRef>> {
+// FIX: 此函数现在需要 SSAContext 来访问块数据。
+fn get_predecessors(func: &Function, ssa_ctx: &SSAContext) -> HashMap<BlockRef, Vec<BlockRef>> {
     let mut predecessors = HashMap::<BlockRef, Vec<BlockRef>>::new();
-    for (block_ref, block_data) in &func.blocks {
-        if let Some(bb) = block_data.as_basic() {
-            if let Some(term) = &bb.term {
-                for succ in get_successors(term) {
-                    predecessors.entry(succ).or_default().push(block_ref);
+    // FIX: 遍历函数的 block_list，而不是它自己的 blocks 映射。
+    for &block_ref in &func.block_list {
+        // FIX: 从全局上下文中获取块数据。
+        if let Some(block_data) = ssa_ctx.blocks.get(block_ref) {
+            if let Some(bb) = block_data.as_basic() {
+                if let Some(term) = &bb.term {
+                    for succ in get_successors(term) {
+                        predecessors.entry(succ).or_default().push(block_ref);
+                    }
                 }
             }
         }
@@ -38,7 +42,7 @@ fn get_predecessors(func: &Function) -> HashMap<BlockRef, Vec<BlockRef>> {
 }
 
 /// 存储一个函数内所有基本块的支配关系。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DominatorTree {
     /// 映射一个块到其直接支配者 (immediate dominator)。
     idoms: HashMap<BlockRef, BlockRef>,
@@ -50,11 +54,10 @@ pub struct DominatorTree {
 
 impl DominatorTree {
     /// 为给定函数计算支配树。
-    ///
-    /// 此实现基于 Cooper, Harvey, Kennedy 的 "A Simple, Fast Dominance Algorithm"。
-    /// 它在反向后序（RPO）上迭代，直到不动点。
-    pub fn new(func: &Function) -> Self {
-        if func.blocks.is_empty() {
+    // FIX: 需要 SSAContext 来访问块数据。
+    pub fn new(func: &Function, ssa_ctx: &SSAContext) -> Self {
+        // FIX: 检查 block_list 而不是 blocks。
+        if func.block_list.is_empty() {
             return Self {
                 idoms: HashMap::new(),
                 tree: HashMap::new(),
@@ -67,18 +70,20 @@ impl DominatorTree {
         let mut post_order = Vec::new();
 
         // 1. 执行后序遍历 (DFS) 以获得反向后序 (RPO)
+        // FIX: 此辅助函数也需要上下文。
         fn post_order_traverse(
             block_ref: BlockRef,
-            func: &Function,
+            ssa_ctx: &SSAContext, // 添加上下文用于访问块
             visited: &mut HashSet<BlockRef>,
             post_order: &mut Vec<BlockRef>,
         ) {
             visited.insert(block_ref);
-            if let Some(block) = func.blocks.get(block_ref).and_then(|b| b.as_basic()) {
+            // FIX: 从全局上下文中获取块。
+            if let Some(block) = ssa_ctx.blocks.get(block_ref).and_then(|b| b.as_basic()) {
                 if let Some(term) = &block.term {
                     for succ in get_successors(term) {
                         if !visited.contains(&succ) {
-                            post_order_traverse(succ, func, visited, post_order);
+                            post_order_traverse(succ, ssa_ctx, visited, post_order);
                         }
                     }
                 }
@@ -86,13 +91,14 @@ impl DominatorTree {
             post_order.push(block_ref);
         }
 
-        post_order_traverse(entry, func, &mut visited, &mut post_order);
+        post_order_traverse(entry, ssa_ctx, &mut visited, &mut post_order);
         let rpo: Vec<BlockRef> = post_order.into_iter().rev().collect();
         let block_to_rpo_idx: HashMap<BlockRef, usize> =
             rpo.iter().enumerate().map(|(i, &b)| (b, i)).collect();
 
         // 2. 构建前驱图
-        let predecessors = get_predecessors(func);
+        // FIX: 将上下文传递给 get_predecessors。
+        let predecessors = get_predecessors(func, ssa_ctx);
 
         // 3. 计算直接支配者 (idoms)
         let mut idoms: HashMap<BlockRef, BlockRef> = HashMap::new();
@@ -111,9 +117,11 @@ impl DominatorTree {
 
                 if let Some(mut new_idom) = new_idom_opt {
                     // 与其他已处理的前驱的支配者求交集
-                    for &p in predecessors.get(&b).unwrap() {
-                        if idoms.contains_key(&p) {
-                            new_idom = intersect(p, new_idom, &idoms, &block_to_rpo_idx);
+                    if let Some(preds) = predecessors.get(&b) {
+                        for &p in preds {
+                            if p != new_idom && idoms.contains_key(&p) {
+                                new_idom = intersect(p, new_idom, &idoms, &block_to_rpo_idx);
+                            }
                         }
                     }
 
@@ -133,8 +141,6 @@ impl DominatorTree {
             rpo_map: &HashMap<BlockRef, usize>,
         ) -> BlockRef {
             while b1 != b2 {
-                // 支配者的 RPO 索引总是小于被支配者。
-                // 我们需要移动 RPO 索引较大的那个（即在支配树中更深的那个）。
                 if rpo_map[&b1] > rpo_map[&b2] {
                     b1 = idoms[&b1];
                 } else {
@@ -195,16 +201,20 @@ pub struct DominanceFrontier {
 
 impl DominanceFrontier {
     /// 基于支配树计算支配边界。
-    pub fn new(func: &Function, dom_tree: &DominatorTree) -> Self {
+    // FIX: 需要 SSAContext。
+    pub fn new(func: &Function, dom_tree: &DominatorTree, ssa_ctx: &SSAContext) -> Self {
         let mut frontiers = HashMap::new();
-        if func.blocks.is_empty() {
+        // FIX: 检查 block_list。
+        if func.block_list.is_empty() {
             return Self { frontiers };
         }
 
-        let predecessors = get_predecessors(func);
+        // FIX: 传递上下文。
+        let predecessors = get_predecessors(func, ssa_ctx);
 
         // 遍历所有块来计算支配边界
-        for b in func.blocks.keys() {
+        // FIX: 遍历 block_list。
+        for &b in &func.block_list {
             let preds = match predecessors.get(&b) {
                 Some(p) if p.len() >= 2 => p,
                 _ => continue, // 只关心有多个前驱的“汇合点”

@@ -1,10 +1,15 @@
 use crate::{
     compiler_log,
     pass::{
+        CFG_simplification_pass::CFGSimplificationPass,
         dce_pass::DcePass,
+        function_simplification_pass::FunctionSimplificationPass,
+        inst_combine_pass::InstCombinePass,
         mem2reg_pass::Mem2RegPass,
+        reassociation_pass::ReassociationPass,
         memoryssa_pass::{MemorySSAAnalysis, MemorySSAOptimizer},
-        spill_cost_analysis_pass::SpillCostAnalysisPass, // 1. 导入新的 Pass
+        spill_cost_analysis_pass::SpillCostAnalysisPass,
+        CSE_pass::CsePass,
     },
     prelude::*,
 };
@@ -46,19 +51,28 @@ impl SSAOptimizerPass {
         Self {
             passes: vec![
                 // 阶段 1: 将栈变量提升为 SSA 寄存器。这是几乎所有其他优化的基础。
+                // --- 1. 规范化 ---
                 Box::new(Mem2RegPass::new()),
-                // 阶段 2: 清理 Mem2Reg 产生的死代码（无用的 Alloc/Load/Store）。
-                // 这为后续 Pass 提供了更干净的 IR，提高了效率。
-               Box::new(DcePass::new()),
-                // 阶段 3: 构建内存依赖图，为内存优化做准备。
-              Box::new(MemorySSAAnalysis::new()),
-                // 阶段 4: 利用内存依赖图进行优化（如 RLE, DSE）。
-               Box::new(MemorySSAOptimizer::new()),
-                // 阶段 5: 再次运行 DCE，清理内存优化可能产生的死代码。
-                // 这是确保最终 IR 干净的关键一步。
                 Box::new(DcePass::new()),
-                // 新增阶段 6: 在所有优化之后，为寄存器分配准备溢出成本信息。
-            Box::new(SpillCostAnalysisPass::new()),
+
+                // --- 2. 表达式优化 ---
+                Box::new(InstCombinePass::new()),
+                Box::new(ReassociationPass::new()),
+                Box::new(CsePass::new()),
+            //    Box::new(DcePass::new()),
+
+                // --- 3. 控制流图优化 ---
+              //  Box::new(FunctionSimplificationPass::new()),
+                //Box::new(CFGSimplificationPass::new()), // 建议启用
+
+                // --- 4. 内存优化 ---
+                Box::new(MemorySSAAnalysis::new()),
+                Box::new(MemorySSAOptimizer::new()),
+             //   Box::new(InstCombinePass::new()),
+            //    Box::new(DcePass::new()),
+
+                // --- 5. 代码生成准备 ---
+                Box::new(SpillCostAnalysisPass::new()),
             ],
         }
     }

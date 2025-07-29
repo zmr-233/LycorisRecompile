@@ -28,22 +28,26 @@ fn get_successors(term: &ssa::Control) -> Vec<BlockRef> {
 /// Computes a Reverse Post-Order (RPO) traversal of the function's CFG.
 /// This ensures that we translate blocks in an order where definitions are likely
 /// to precede uses, which is crucial for our single-pass translation.
-fn compute_rpo(func: &ssa::Function) -> Vec<BlockRef> {
+// FIX: Pass ssa_ctx to access global block storage
+fn compute_rpo(func: &ssa::Function, ssa_ctx: &ssa::SSAContext) -> Vec<BlockRef> {
     let mut visited = HashSet::new();
     let mut post_order = Vec::new();
 
+    // FIX: Pass ssa_ctx to inner function
     fn post_order_traverse(
         block_ref: BlockRef,
-        func: &ssa::Function,
+        ssa_ctx: &ssa::SSAContext,
         visited: &mut HashSet<BlockRef>,
         post_order: &mut Vec<BlockRef>,
     ) {
         visited.insert(block_ref);
-        if let Some(block) = func.blocks.get(block_ref).and_then(|b| b.as_basic()) {
+        // FIX: Use ssa_ctx to get block data
+        if let Some(block) = ssa_ctx.blocks.get(block_ref).and_then(|b| b.as_basic()) {
             if let Some(term) = &block.term {
                 for succ in get_successors(term) {
                     if !visited.contains(&succ) {
-                        post_order_traverse(succ, func, visited, post_order);
+                        // FIX: Pass ssa_ctx in recursive call
+                        post_order_traverse(succ, ssa_ctx, visited, post_order);
                     }
                 }
             }
@@ -51,8 +55,9 @@ fn compute_rpo(func: &ssa::Function) -> Vec<BlockRef> {
         post_order.push(block_ref);
     }
 
-    if !func.blocks.is_empty() {
-        post_order_traverse(func.entry, func, &mut visited, &mut post_order);
+    // FIX: Check block_list instead of blocks
+    if !func.block_list.is_empty() {
+        post_order_traverse(func.entry, ssa_ctx, &mut visited, &mut post_order);
     }
 
     post_order.into_iter().rev().collect()
@@ -113,7 +118,8 @@ impl<'a> Translator<'a> {
         // 2. Translate each function
         for (_, ssa_func) in &self.ssa_ctx.functions {
             // Only translate functions that have a body
-            if !ssa_func.blocks.is_empty() {
+            // FIX: Check block_list instead of blocks
+            if !ssa_func.block_list.is_empty() {
                 // 5. 将全局计数器的可变引用传递下去
                 let mut func_translator =
                     FunctionTranslator::new(self.ssa_ctx, ssa_func, &mut self.next_block_label_id);
@@ -166,11 +172,13 @@ impl<'a> FunctionTranslator<'a> {
         // --- Phase 1: Instruction Selection ---
         // We must iterate in Reverse Post-Order (RPO) to ensure that definitions
         // are translated before their uses, especially across basic blocks.
-        let rpo = compute_rpo(self.ssa_func);
+        // FIX: Pass ssa_ctx to compute_rpo
+        let rpo = compute_rpo(self.ssa_func, self.ssa_ctx);
         for block_ref in rpo {
             // We need to clone the instruction list to work around the borrow checker,
             // as translate_instruction needs mutable access to self.
-            let inst_list = self.ssa_func.blocks[block_ref]
+            // FIX: Get block from ssa_ctx
+            let inst_list = self.ssa_ctx.blocks[block_ref]
                 .as_basic()
                 .unwrap()
                 .inst
@@ -198,10 +206,12 @@ impl<'a> FunctionTranslator<'a> {
 
         // --- Phase 2: Terminator Translation & Phi Node Elimination ---
         // The order here is less critical, but using RPO is consistent.
-        let rpo_for_term = compute_rpo(self.ssa_func);
+        // FIX: Pass ssa_ctx to compute_rpo
+        let rpo_for_term = compute_rpo(self.ssa_func, self.ssa_ctx);
         for block_ref in rpo_for_term {
             // We need to clone the terminator to avoid borrow checker issues.
-            let term_opt = self.ssa_func.blocks[block_ref]
+            // FIX: Get block from ssa_ctx
+            let term_opt = self.ssa_ctx.blocks[block_ref]
                 .as_basic()
                 .unwrap()
                 .term
@@ -221,7 +231,8 @@ impl<'a> FunctionTranslator<'a> {
     /// Phase 0: Pre-create all blocks and allocate virtual registers for all function/block parameters.
     fn init_blocks_and_params(&mut self) -> CEResult<()> {
         // Pre-create all virtual blocks
-        for (block_ref, _) in &self.ssa_func.blocks {
+        // FIX: Iterate over block_list
+        for &block_ref in &self.ssa_func.block_list {
             let vr_label = vr::VirtRvBlockLabel(*self.next_block_label_id);
             *self.next_block_label_id += 1;
 
@@ -296,8 +307,9 @@ impl<'a> FunctionTranslator<'a> {
         }
 
         // 为所有块参数(Phi节点)分配虚拟寄存器
-        for (block_ref, block) in &self.ssa_func.blocks {
-            if let Some(bb) = block.as_basic() {
+        // FIX: Iterate over block_list and get block from ssa_ctx
+        for &block_ref in &self.ssa_func.block_list {
+            if let Some(bb) = self.ssa_ctx.blocks[block_ref].as_basic() {
                 for (i, &param_ty) in bb.params.iter().enumerate() {
                     let ssa_val = Value::BlockParam(block_ref, i);
                     if self.ssa_ctx.types[param_ty].is_float() {
@@ -458,6 +470,40 @@ impl<'a> FunctionTranslator<'a> {
                 };
                 insts.push(inst);
             }
+            // --- 新增：实现移位指令的翻译 ---
+            Op::Shl => {
+                let s1 = self.materialize_int_operand(&vals[0], insts)?;
+                let s2 = self.materialize_int_operand(&vals[1], insts)?;
+                let inst = if is_word_op {
+                    vr::VirtRvInst::Sllw(dest.as_slot(), s1, s2)
+                } else {
+                    vr::VirtRvInst::Sll(dest.as_slot(), s1, s2)
+                };
+                insts.push(inst);
+            }
+            Op::ShrI => {
+                // Arithmetic Right Shift
+                let s1 = self.materialize_int_operand(&vals[0], insts)?;
+                let s2 = self.materialize_int_operand(&vals[1], insts)?;
+                let inst = if is_word_op {
+                    vr::VirtRvInst::Sraw(dest.as_slot(), s1, s2)
+                } else {
+                    vr::VirtRvInst::Sra(dest.as_slot(), s1, s2)
+                };
+                insts.push(inst);
+            }
+            Op::ShrU => {
+                // Logical Right Shift
+                let s1 = self.materialize_int_operand(&vals[0], insts)?;
+                let s2 = self.materialize_int_operand(&vals[1], insts)?;
+                let inst = if is_word_op {
+                    vr::VirtRvInst::Srlw(dest.as_slot(), s1, s2)
+                } else {
+                    vr::VirtRvInst::Srl(dest.as_slot(), s1, s2)
+                };
+                insts.push(inst);
+            }
+            // ------------------------------------
             Op::AddF => {
                 let s1 = self.materialize_float_operand(&vals[0], insts)?;
                 let s2 = self.materialize_float_operand(&vals[1], insts)?;
@@ -753,7 +799,8 @@ impl<'a> FunctionTranslator<'a> {
             return Ok(());
         }
 
-        let successor_block_data = self.ssa_func.blocks[successor_ref].as_basic().unwrap();
+        // FIX: Get block from ssa_ctx
+        let successor_block_data = self.ssa_ctx.blocks[successor_ref].as_basic().unwrap();
         let predecessor_vr_label = self.block_map[&predecessor_ref];
 
         // 创建一个临时的指令列表，以避免在循环中可变地借用 self。
@@ -1043,7 +1090,8 @@ impl<'a> FunctionTranslator<'a> {
                 .unwrap()
                 .0[*idx]),
             Value::BlockParam(block_ref, idx) => {
-                Ok(self.ssa_func.blocks[*block_ref].as_basic().unwrap().params[*idx])
+                // FIX: Get block from ssa_ctx
+                Ok(self.ssa_ctx.blocks[*block_ref].as_basic().unwrap().params[*idx])
             }
             Value::Symbol(symbol_ref) => Ok(self.ssa_ctx.globals[*symbol_ref].ty),
             _ => Err(CompilerError::lower_error(format!(

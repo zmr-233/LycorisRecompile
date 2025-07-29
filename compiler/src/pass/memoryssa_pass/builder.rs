@@ -11,29 +11,38 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// 负责在一个函数上构建完整的 Memory SSA 结构。它将填充 Function 结构中的
 /// `memory_inst_meta`, `memory_block_meta`, 和 `memory_tokens` 字段。
 pub struct MemorySSABuilder<'a> {
-    // ：直接持有对 Function 的可变引用，简化生命周期和借用
-    func: &'a mut Function,
+    // FIX: 持有对整个上下文的可变引用和当前函数的引用
+    ssa_ctx: &'a mut SSAContext,
+    func_ref: FnRef,
     dom_tree: &'a DominatorTree,
 }
 
 /// Memory SSA 重命名过程中的状态。
 ///
 /// 这个结构体被独立出来，以简化 `rename_walker` 的递归调用和生命周期管理。
-struct Renamer<'a, 'b> {
-    builder: &'a mut MemorySSABuilder<'b>,
+struct Renamer<'a> {
+    // FIX: Renamer 也需要访问 ssa_ctx
+    ssa_ctx: &'a mut SSAContext,
+    func_ref: FnRef,
+    dom_tree: &'a DominatorTree,
     /// 映射：别名集 -> 该别名集的当前内存状态栈。
     renaming_stacks: HashMap<AliasSetId, Vec<MTRef>>,
 }
 
 impl<'a> MemorySSABuilder<'a> {
-    // ：更新构造函数签名
-    pub fn new(func: &'a mut Function, dom_tree: &'a DominatorTree) -> Self {
-        Self { func, dom_tree }
+    // FIX: 更新构造函数签名
+    pub fn new(ssa_ctx: &'a mut SSAContext, func_ref: FnRef, dom_tree: &'a DominatorTree) -> Self {
+        Self {
+            ssa_ctx,
+            func_ref,
+            dom_tree,
+        }
     }
 
     /// 运行完整的 Memory SSA 构建流程。
     pub fn run(&mut self) {
-        if self.func.alias_sets.is_empty() {
+        let func = &self.ssa_ctx.functions[self.func_ref];
+        if func.alias_sets.is_empty() {
             return; // 没有内存访问，无需构建
         }
 
@@ -41,7 +50,7 @@ impl<'a> MemorySSABuilder<'a> {
             info,
             CompilerStage::SSAOpt,
             "MemorySSABuilder: Starting for function '{}'.",
-            self.func.name
+            func.name
         );
 
         // 1. 插入内存 Phi 节点
@@ -54,7 +63,7 @@ impl<'a> MemorySSABuilder<'a> {
             info,
             CompilerStage::SSAOpt,
             "MemorySSABuilder: Finished for function '{}'.",
-            self.func.name
+            self.ssa_ctx.functions[self.func_ref].name
         );
     }
 
@@ -65,21 +74,22 @@ impl<'a> MemorySSABuilder<'a> {
             CompilerStage::SSAOpt,
             "  - Phase 1: Inserting PHIs..."
         );
-        // ：预先计算指令到块的反向映射
+        let func = &self.ssa_ctx.functions[self.func_ref];
         let mut inst_to_block = HashMap::new();
-        for (block_ref, block_data) in &self.func.blocks {
-            if let Some(bb) = block_data.as_basic() {
+        // FIX: 遍历 block_list
+        for &block_ref in &func.block_list {
+            // FIX: 从全局 ssa_ctx.blocks 获取块
+            if let Some(bb) = self.ssa_ctx.blocks[block_ref].as_basic() {
                 for &inst_ref in &bb.inst {
                     inst_to_block.insert(inst_ref, block_ref);
                 }
             }
         }
 
-        let dom_frontier = DominanceFrontier::new(self.func, self.dom_tree);
+        // FIX: 传递 ssa_ctx
+        let dom_frontier = DominanceFrontier::new(func, self.dom_tree, self.ssa_ctx);
 
-        // 对每个别名集独立进行处理
-        // 克隆 alias_sets 以避免在循环中同时持有对 self.func 的可变和不可变引用
-        let alias_sets = self.func.alias_sets.clone();
+        let alias_sets = func.alias_sets.clone();
         for (&alias_set_id, insts_in_set) in &alias_sets {
             compiler_log!(
                 info,
@@ -87,12 +97,17 @@ impl<'a> MemorySSABuilder<'a> {
                 "    - Processing Alias Set {:?}",
                 alias_set_id
             );
-            // 找到所有定义此别名集内存状态的块
             let mut defining_blocks = HashSet::new();
             for &inst_ref in insts_in_set {
-                let inst = &self.func.instructions[inst_ref];
-                if self.is_memory_def(inst) {
-                    // ：使用预先计算的映射
+                let inst = &self.ssa_ctx.functions[self.func_ref].instructions[inst_ref];
+                // FIX: Inlined logic to avoid method borrowing issues.
+                if matches!(
+                    inst,
+                    Instruction::Store { .. }
+                        | Instruction::CallDirect { .. }
+                        | Instruction::CallClosure { .. }
+                        | Instruction::CallExtern { .. }
+                ) {
                     let block = *inst_to_block
                         .get(&inst_ref)
                         .expect("Instruction must be in a block");
@@ -111,11 +126,9 @@ impl<'a> MemorySSABuilder<'a> {
                 continue;
             }
 
-            // 使用支配边界计算需要插入 Phi 的块
             let mut phi_blocks = HashSet::new();
             let mut worklist: VecDeque<BlockRef> = defining_blocks.into_iter().collect();
 
-            // ：修正 while let 语法
             while let Some(b) = worklist.pop_front() {
                 if let Some(frontier) = dom_frontier.frontiers.get(&b) {
                     for &f in frontier {
@@ -133,15 +146,14 @@ impl<'a> MemorySSABuilder<'a> {
                 phi_blocks
             );
 
-            // 在计算出的块中创建内存 Phi 节点 (即 MemoryToken::BlockParam)
+            let func = self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
             for block_ref in phi_blocks {
-                // 创建一个临时的 Phi Token
                 let temp_token = MemoryToken::BlockParam {
                     block: block_ref,
-                    id: MTRef::default(), // 临时 ID
+                    id: MTRef::default(),
                     uses: Vec::new(),
                 };
-                let mt_ref = self.func.memory_tokens.insert(temp_token);
+                let mt_ref = func.memory_tokens.insert(temp_token);
 
                 compiler_log!(
                     info,
@@ -151,17 +163,12 @@ impl<'a> MemorySSABuilder<'a> {
                     block_ref
                 );
 
-                // 回填正确的 ID
-                if let MemoryToken::BlockParam { id, .. } = &mut self.func.memory_tokens[mt_ref] {
+                if let MemoryToken::BlockParam { id, .. } = &mut func.memory_tokens[mt_ref] {
                     *id = mt_ref;
                 }
 
-                // 将 Phi 节点注册到块的元数据中
-                self.func
-                    .memory_block_meta
+                func.memory_block_meta
                     .entry(block_ref)
-                    // ：SecondaryMap::entry 返回 Option<Entry>，必须先解包。
-                    // 在此上下文中，block_ref 总是有效的，所以 unwrap 是安全的。
                     .unwrap()
                     .or_insert_with(MemoryBlockMeta::default)
                     .memory_params
@@ -177,70 +184,36 @@ impl<'a> MemorySSABuilder<'a> {
             CompilerStage::SSAOpt,
             "  - Phase 2: Renaming memory states..."
         );
-        // ：在 self 被可变借用之前，先获取 entry_block
-        let entry_block = self.func.entry;
-        let mut renamer = Renamer::new(self);
+        let entry_block = self.ssa_ctx.functions[self.func_ref].entry;
+        let mut renamer = Renamer::new(self.ssa_ctx, self.func_ref, self.dom_tree);
         renamer.rename_walker(entry_block);
-    }
-
-    // --- 辅助函数 ---
-
-    /// 检查指令是否定义了一个新的内存状态 (e.g., Store, Call)。
-    fn is_memory_def(&self, inst: &Instruction) -> bool {
-        matches!(
-            inst,
-            Instruction::Store { .. }
-                | Instruction::CallDirect { .. }
-                | Instruction::CallClosure { .. }
-                | Instruction::CallExtern { .. }
-        )
-    }
-
-    /// 检查指令是否使用了内存状态 (e.g., Load, Store, Call)。
-    fn is_memory_use(&self, inst: &Instruction) -> bool {
-        matches!(
-            inst,
-            Instruction::Load { .. }
-                | Instruction::Store { .. }
-                | Instruction::CallDirect { .. }
-                | Instruction::CallClosure { .. }
-                | Instruction::CallExtern { .. }
-        )
-    }
-
-    /// 根据指令引用查找其所属的别名集 ID。
-    fn get_alias_set_for_inst(&self, inst_ref: InstRef) -> Option<AliasSetId> {
-        // 使用 self.func.alias_sets
-        for (&id, insts) in &self.func.alias_sets {
-            if insts.contains(&inst_ref) {
-                return Some(id);
-            }
-        }
-        None
     }
 }
 
-impl<'a, 'b> Renamer<'a, 'b> {
-    fn new(builder: &'a mut MemorySSABuilder<'b>) -> Self {
+impl<'a> Renamer<'a> {
+    fn new(ssa_ctx: &'a mut SSAContext, func_ref: FnRef, dom_tree: &'a DominatorTree) -> Self {
+        let func = &ssa_ctx.functions[func_ref];
         compiler_log!(
             info,
             CompilerStage::SSAOpt,
             "    - Initializing renamer. Creating Entry tokens for {} alias sets.",
-            builder.func.alias_sets.len()
+            func.alias_sets.len()
         );
         let mut renaming_stacks = HashMap::new();
-        // 初始化每个别名集的重命名栈
-        // 克隆以避免借用冲突
-        let alias_set_keys: Vec<AliasSetId> = builder.func.alias_sets.keys().cloned().collect();
+        let alias_set_keys: Vec<AliasSetId> = func.alias_sets.keys().cloned().collect();
+
+        // Need mutable access to func here, so get it from ssa_ctx
+        let func_mut = ssa_ctx.functions.get_mut(func_ref).unwrap();
         for alias_set_id in alias_set_keys {
-            // 每个别名集的初始状态都是函数入口的 "LiveOnEntry" 状态。
-            // 我们为每个别名集创建一个独立的入口令牌。
-            let entry_token = MemoryToken::Entry(builder.func.id);
-            let mt_ref = builder.func.memory_tokens.insert(entry_token);
+            let entry_token = MemoryToken::Entry(func_ref);
+            let mt_ref = func_mut.memory_tokens.insert(entry_token);
             renaming_stacks.insert(alias_set_id, vec![mt_ref]);
         }
+
         Self {
-            builder,
+            ssa_ctx,
+            func_ref,
+            dom_tree,
             renaming_stacks,
         }
     }
@@ -255,11 +228,7 @@ impl<'a, 'b> Renamer<'a, 'b> {
         );
         let mut pushed_counts: HashMap<AliasSetId, usize> = HashMap::new();
 
-        // 1. 处理当前块的内存 Phi 节点
-        // 克隆以避免借用冲突
-        let memory_params = self
-            .builder
-            .func
+        let memory_params = self.ssa_ctx.functions[self.func_ref]
             .memory_block_meta
             .get(block_ref)
             .map(|meta| meta.memory_params.clone())
@@ -280,21 +249,22 @@ impl<'a, 'b> Renamer<'a, 'b> {
             *pushed_counts.entry(alias_set_id).or_default() += 1;
         }
 
-        // 2. 遍历块中的指令
-        let inst_refs = self.builder.func.blocks[block_ref]
+        // FIX: 从全局 ssa_ctx.blocks 获取块
+        let inst_refs = self.ssa_ctx.blocks[block_ref]
             .as_basic()
             .unwrap()
             .inst
             .clone();
 
         for inst_ref in inst_refs {
-            if let Some(alias_set_id) = self.builder.get_alias_set_for_inst(inst_ref) {
-                let inst = &self.builder.func.instructions[inst_ref];
+            if let Some(alias_set_id) = self.get_alias_set_for_inst(inst_ref) {
+                // FIX: 克隆指令以解决借用冲突。
+                let inst = self.ssa_ctx.functions[self.func_ref].instructions[inst_ref].clone();
+
                 let mut meta = MemoryInstMeta::default();
                 meta.alias_set = Some(alias_set_id);
 
-                // 处理内存使用 (Use)
-                if self.builder.is_memory_use(inst) {
+                if self.is_memory_use(&inst) {
                     let current_token = *self.renaming_stacks[&alias_set_id].last().unwrap();
                     compiler_log!(
                         info,
@@ -307,11 +277,14 @@ impl<'a, 'b> Renamer<'a, 'b> {
                     meta.uses.push(current_token);
                 }
 
-                // 处理内存定义 (Def)
-                if self.builder.is_memory_def(inst) {
+                // FIX: 先调用 is_memory_def，再获取可变借用，以解决借用冲突。
+                let is_def = self.is_memory_def(&inst);
+
+                let func = self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
+                if is_def {
                     meta.may_modify_memory = true;
                     let new_token = MemoryToken::Inst(inst_ref);
-                    let new_mt_ref = self.builder.func.memory_tokens.insert(new_token);
+                    let new_mt_ref = func.memory_tokens.insert(new_token);
                     compiler_log!(
                         info,
                         CompilerStage::SSAOpt,
@@ -322,21 +295,18 @@ impl<'a, 'b> Renamer<'a, 'b> {
                     );
                     meta.def = Some(new_mt_ref);
 
-                    // 更新重命名栈
                     self.renaming_stacks
                         .get_mut(&alias_set_id)
                         .unwrap()
                         .push(new_mt_ref);
                     *pushed_counts.entry(alias_set_id).or_default() += 1;
                 }
-
-                // 存储元数据
-                self.builder.func.memory_inst_meta.insert(inst_ref, meta);
+                func.memory_inst_meta.insert(inst_ref, meta);
             }
         }
 
-        // 3. 填充后继块的内存 Phi 节点的 `uses`
-        let term = self.builder.func.blocks[block_ref]
+        // FIX: 从全局 ssa_ctx.blocks 获取块
+        let term = self.ssa_ctx.blocks[block_ref]
             .as_basic()
             .unwrap()
             .term
@@ -344,7 +314,8 @@ impl<'a, 'b> Renamer<'a, 'b> {
         if let Some(term) = term {
             let successors = get_successors(&term);
             for succ_ref in successors {
-                let succ_meta = self.builder.func.memory_block_meta.get(succ_ref).cloned();
+                let func = &self.ssa_ctx.functions[self.func_ref];
+                let succ_meta = func.memory_block_meta.get(succ_ref).cloned();
                 if let Some(succ_meta) = succ_meta {
                     for (alias_set_id, phi_mt_ref) in &succ_meta.memory_params {
                         let incoming_token = *self.renaming_stacks[alias_set_id].last().unwrap();
@@ -356,8 +327,9 @@ impl<'a, 'b> Renamer<'a, 'b> {
                             succ_ref,
                             incoming_token
                         );
+                        let func_mut = self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
                         if let Some(MemoryToken::BlockParam { uses, .. }) =
-                            self.builder.func.memory_tokens.get_mut(*phi_mt_ref)
+                            func_mut.memory_tokens.get_mut(*phi_mt_ref)
                         {
                             uses.push(incoming_token);
                         }
@@ -366,13 +338,12 @@ impl<'a, 'b> Renamer<'a, 'b> {
             }
         }
 
-        // 4. 递归到支配树的子节点
-        let children = self.builder.dom_tree.children_of(block_ref).to_vec();
+        // FIX: Use self.dom_tree which is available on Renamer.
+        let children = self.dom_tree.children_of(block_ref).to_vec();
         for child_block in children {
             self.rename_walker(child_block);
         }
 
-        // 5. 回溯：弹出在此块中压入的值
         let total_pops: usize = pushed_counts.values().sum();
         if total_pops > 0 {
             compiler_log!(
@@ -389,6 +360,40 @@ impl<'a, 'b> Renamer<'a, 'b> {
                 stack.pop();
             }
         }
+    }
+
+    /// 检查指令是否使用了内存状态 (e.g., Load, Store, Call)。
+    fn is_memory_use(&self, inst: &Instruction) -> bool {
+        matches!(
+            inst,
+            Instruction::Load { .. }
+                | Instruction::Store { .. }
+                | Instruction::CallDirect { .. }
+                | Instruction::CallClosure { .. }
+                | Instruction::CallExtern { .. }
+        )
+    }
+
+    /// 检查指令是否定义了一个新的内存状态 (e.g., Store, Call)。
+    fn is_memory_def(&self, inst: &Instruction) -> bool {
+        matches!(
+            inst,
+            Instruction::Store { .. }
+                | Instruction::CallDirect { .. }
+                | Instruction::CallClosure { .. }
+                | Instruction::CallExtern { .. }
+        )
+    }
+
+    /// 根据指令引用查找其所属的别名集 ID。
+    fn get_alias_set_for_inst(&self, inst_ref: InstRef) -> Option<AliasSetId> {
+        let func = &self.ssa_ctx.functions[self.func_ref];
+        for (&id, insts) in &func.alias_sets {
+            if insts.contains(&inst_ref) {
+                return Some(id);
+            }
+        }
+        None
     }
 }
 

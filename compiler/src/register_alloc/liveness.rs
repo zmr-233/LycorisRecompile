@@ -85,6 +85,12 @@ impl SimpleBitSet {
         }
     }
 
+    pub fn clear(&mut self) {
+        for chunk in &mut self.chunks {
+            *chunk = 0;
+        }
+    }
+
     pub fn is_clear(&self) -> bool {
         self.chunks.iter().all(|&chunk| chunk == 0)
     }
@@ -157,6 +163,11 @@ impl LiveRegSet {
     pub fn difference_with(&mut self, other: &Self) {
         self.int_regs.difference_with(&other.int_regs);
         self.float_regs.difference_with(&other.float_regs);
+    }
+
+    pub fn clear(&mut self) {
+        self.int_regs.clear();
+        self.float_regs.clear();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = LiveReg> + '_ {

@@ -35,7 +35,7 @@ impl CompilerPass for MemorySSAOptimizer {
 
         let func_refs: Vec<FnRef> = ssa_ctx.functions.keys().collect();
         for func_ref in func_refs {
-            if ssa_ctx.functions[func_ref].blocks.is_empty() {
+             if ssa_ctx.functions[func_ref].block_list.is_empty() {
                 continue;
             }
             compiler_log!(
@@ -86,41 +86,33 @@ impl<'a> OptimizerWalker<'a> {
 
     /// 运行所有优化，并应用更改。
     fn run(&mut self) {
-        let mut iteration = 1;
-        loop {
-            compiler_log!(
-                info,
-                CompilerStage::SSAOpt,
-                "OptimizerWalker: Starting optimization iteration {}.",
-                iteration
-            );
-            let rle_changed = self.run_rle();
-            let dse_changed = self.run_dse();
+        // 移除外部的 loop 和迭代计数器
+        // let mut iteration = 1;
+        // loop {
+        compiler_log!(
+            info,
+            CompilerStage::SSAOpt,
+            "OptimizerWalker: Starting optimization pass." // 更新日志信息
+        );
+        let rle_changed = self.run_rle();
+        let dse_changed = self.run_dse();
 
-            compiler_log!(
-                info,
-                CompilerStage::SSAOpt,
-                "  - Iteration {} results: RLE changed: {}, DSE changed: {}",
-                iteration,
-                rle_changed,
-                dse_changed
-            );
+        compiler_log!(
+            info,
+            CompilerStage::SSAOpt,
+            "  - Pass results: RLE changed: {}, DSE changed: {}",
+            rle_changed,
+            dse_changed
+        );
 
-            if rle_changed || dse_changed {
-                self.apply_changes();
-                self.insts_to_remove.clear();
-                self.vals_to_replace.clear();
-                iteration += 1;
-            } else {
-                compiler_log!(
-                    info,
-                    CompilerStage::SSAOpt,
-                    "OptimizerWalker: Reached fixed point after {} iterations. No more changes.",
-                    iteration - 1
-                );
-                break;
-            }
+        if rle_changed || dse_changed {
+            self.apply_changes();
+            // 清理是好的，但现在不是必需的，因为 walker 的生命周期很短
+            self.insts_to_remove.clear();
+            self.vals_to_replace.clear();
         }
+        // 移除 else 块和 break
+        // }
     }
 
     /// 执行冗余加载消除 (RLE)。
@@ -129,10 +121,9 @@ impl<'a> OptimizerWalker<'a> {
         let func = &self.ssa_ctx.functions[self.func_ref];
 
         let all_insts: Vec<InstRef> = func
-            .blocks
-            .values()
-            .filter_map(|b| b.as_basic())
-            .flat_map(|bb| bb.inst.iter().copied())
+            .block_list
+            .iter()
+            .flat_map(|br| self.ssa_ctx.blocks[*br].as_basic().unwrap().inst.iter().copied())
             .collect();
 
         for inst_ref in all_insts {
@@ -181,7 +172,7 @@ impl<'a> OptimizerWalker<'a> {
     }
 
     /// 将收集到的更改应用到 IR。
-    fn apply_changes(&mut self) {
+     fn apply_changes(&mut self) {
         if self.vals_to_replace.is_empty() && self.insts_to_remove.is_empty() {
             return;
         }
@@ -192,31 +183,35 @@ impl<'a> OptimizerWalker<'a> {
             self.vals_to_replace.len(),
             self.insts_to_remove.len()
         );
-        let func = self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
+        
         let replacements = self.vals_to_replace.clone();
+        // FIX: 克隆 block_list 以避免借用冲突
+        let block_list = self.ssa_ctx.functions[self.func_ref].block_list.clone();
 
         // 阶段 1: 替换所有值的使用
-        for block in func.blocks.values_mut() {
-            if let Some(bb) = block.as_basic_mut() {
-                for &inst_ref in &bb.inst {
-                    if self.insts_to_remove.contains(&inst_ref) {
-                        continue;
-                    }
-                    let inst = func.instructions.get_mut(inst_ref).unwrap();
-                    Self::replace_uses_in_inst(inst, &replacements);
-                }
-                if let Some(term) = &mut bb.term {
-                    Self::replace_uses_in_control(term, &replacements);
-                }
+        // 1a: 指令
+        let func = self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
+        let inst_keys: Vec<InstRef> = func.instructions.keys().collect();
+        for inst_ref in inst_keys {
+            if self.insts_to_remove.contains(&inst_ref) {
+                continue;
+            }
+            let inst = func.instructions.get_mut(inst_ref).unwrap();
+            Self::replace_uses_in_inst(inst, &replacements);
+        }
+        // 1b: 终止符
+        for &block_ref in &block_list {
+            let bb = self.ssa_ctx.blocks.get_mut(block_ref).unwrap().as_basic_mut().unwrap();
+            if let Some(term) = &mut bb.term {
+                Self::replace_uses_in_control(term, &replacements);
             }
         }
 
         // 阶段 2: 从基本块中移除死指令
-        for block in func.blocks.values_mut() {
-            if let Some(bb) = block.as_basic_mut() {
-                bb.inst
-                    .retain(|inst_ref| !self.insts_to_remove.contains(inst_ref));
-            }
+        for block_ref in block_list {
+            let bb = self.ssa_ctx.blocks.get_mut(block_ref).unwrap().as_basic_mut().unwrap();
+            bb.inst
+                .retain(|inst_ref| !self.insts_to_remove.contains(inst_ref));
         }
     }
 

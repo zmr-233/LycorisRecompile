@@ -12,6 +12,8 @@ const CALL_LIVE_BONUS: u32 = 50;
 /// 对单个函数执行溢出成本分析。
 pub struct SpillCostAnalyzer<'a> {
     func: &'a ssa::Function,
+    // FIX: 添加 ssa_ctx 以访问全局块存储和创建支配树
+    ssa_ctx: &'a ssa::SSAContext,
     // --- CFG and Dominator Tree Analysis Results ---
     successors: RefSecMap<BlockRef, Vec<BlockRef>>,
     predecessors: RefSecMap<BlockRef, Vec<BlockRef>>,
@@ -22,12 +24,16 @@ pub struct SpillCostAnalyzer<'a> {
 }
 
 impl<'a> SpillCostAnalyzer<'a> {
-    pub fn new(func: &'a ssa::Function) -> Self {
+    // FIX: 接收 ssa_ctx
+    pub fn new(func: &'a ssa::Function, ssa_ctx: &'a ssa::SSAContext) -> Self {
         Self {
             func,
+            // FIX: 存储 ssa_ctx
+            ssa_ctx,
             successors: RefSecMap::new(),
             predecessors: RefSecMap::new(),
-            dom_tree: DominatorTree::new(func), // 在构造时直接计算
+            // FIX: 将 ssa_ctx 传递给 DominatorTree::new
+            dom_tree: DominatorTree::new(func, ssa_ctx),
             block_loop_depth: RefSecMap::new(),
             live_in: RefSecMap::new(),
         }
@@ -49,8 +55,9 @@ impl<'a> SpillCostAnalyzer<'a> {
     // --- 阶段 1: 循环分析 ---
 
     fn compute_cfg(&mut self) {
-        for (block_ref, block) in &self.func.blocks {
-            if let Some(basic_block) = block.as_basic() {
+        // FIX: 遍历 block_list 并从全局 ssa_ctx.blocks 获取块
+        for &block_ref in &self.func.block_list {
+            if let Some(basic_block) = self.ssa_ctx.blocks[block_ref].as_basic() {
                 if let Some(term) = &basic_block.term {
                     let successors = term.get_successors();
                     self.successors.insert(block_ref, successors.clone());
@@ -121,8 +128,9 @@ impl<'a> SpillCostAnalyzer<'a> {
         let mut def_sets: RefSecMap<BlockRef, HashSet<InstRef>> = RefSecMap::new();
 
         // 1. 计算每个块的 use 和 def 集合
-        for (block_ref, block) in &self.func.blocks {
-            if let Some(bb) = block.as_basic() {
+        // FIX: 遍历 block_list 并从全局 ssa_ctx.blocks 获取块
+        for &block_ref in &self.func.block_list {
+            if let Some(bb) = self.ssa_ctx.blocks[block_ref].as_basic() {
                 let mut uses = HashSet::new();
                 let mut defs = HashSet::new();
                 let all_insts = bb
@@ -180,8 +188,9 @@ impl<'a> SpillCostAnalyzer<'a> {
     fn calculate_costs(&self) -> RefSecMap<InstRef, u32> {
         let mut costs: RefSecMap<InstRef, u32> = RefSecMap::new();
 
-        for (block_ref, block) in &self.func.blocks {
-            if let Some(basic_block) = block.as_basic() {
+        // FIX: 遍历 block_list 并从全局 ssa_ctx.blocks 获取块
+        for &block_ref in &self.func.block_list {
+            if let Some(basic_block) = self.ssa_ctx.blocks[block_ref].as_basic() {
                 let depth = self.block_loop_depth.get(block_ref).copied().unwrap_or(0);
 
                 let base_weight = if depth > 0 {

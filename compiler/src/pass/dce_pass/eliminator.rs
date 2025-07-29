@@ -34,7 +34,8 @@ impl CompilerPass for DcePass {
 
         let func_refs: Vec<FnRef> = ssa_ctx.functions.keys().collect();
         for func_ref in func_refs {
-            if ssa_ctx.functions[func_ref].blocks.is_empty() {
+            // FIX: 检查 block_list 而不是 blocks
+            if ssa_ctx.functions[func_ref].block_list.is_empty() {
                 continue;
             }
             compiler_log!(
@@ -43,7 +44,8 @@ impl CompilerPass for DcePass {
                 "Running DCE for function: '{}'",
                 ssa_ctx.functions[func_ref].name
             );
-            let mut eliminator = DceEliminator::new(&mut ssa_ctx.functions[func_ref]);
+            // FIX: 传递整个上下文和函数引用
+            let mut eliminator = DceEliminator::new(ssa_ctx, func_ref);
             eliminator.run();
         }
 
@@ -67,15 +69,19 @@ impl CompilerPass for DcePass {
 
 /// 封装了在单个函数上执行 DCE 的核心逻辑和状态。
 struct DceEliminator<'a> {
-    func: &'a mut Function,
+    // FIX: 存储对整个上下文的可变引用和当前函数的引用
+    ssa_ctx: &'a mut SSAContext,
+    func_ref: FnRef,
     live_insts: HashSet<InstRef>,
     worklist: VecDeque<InstRef>,
 }
 
 impl<'a> DceEliminator<'a> {
-    fn new(func: &'a mut Function) -> Self {
+    // FIX: 更新构造函数签名
+    fn new(ssa_ctx: &'a mut SSAContext, func_ref: FnRef) -> Self {
         Self {
-            func,
+            ssa_ctx,
+            func_ref,
             live_insts: HashSet::new(),
             worklist: VecDeque::new(),
         }
@@ -101,15 +107,18 @@ impl<'a> DceEliminator<'a> {
         // 优化：避免克隆终结符，直接收集使用的值
         let mut terminator_uses = Vec::new();
 
-        for (block_ref, block) in &self.func.blocks {
-            if let Some(bb) = block.as_basic() {
+        // FIX: 从上下文中不可变地获取函数，并遍历其 block_list
+        let func = &self.ssa_ctx.functions[self.func_ref];
+        for &block_ref in &func.block_list {
+            // FIX: 从全局上下文中获取块数据
+            if let Some(bb) = self.ssa_ctx.blocks[block_ref].as_basic() {
                 if let Some(term) = &bb.term {
                     // 直接收集使用的值，而不是克隆整个终结符
                     terminator_uses.extend(get_control_uses(term));
                 }
 
                 for &inst_ref in &bb.inst {
-                    let inst = &self.func.instructions[inst_ref];
+                    let inst = &func.instructions[inst_ref];
                     if self.is_essential(inst) {
                         compiler_log!(
                             trace,
@@ -152,7 +161,9 @@ impl<'a> DceEliminator<'a> {
             // 优化：避免在循环中克隆指令。
             // 1. 在一个独立的、受限的作用域中，不可变地借用 `self.func` 来获取指令的用例。
             let used_values = {
-                let inst = &self.func.instructions[inst_ref];
+                // FIX: 从上下文中获取函数
+                let func = &self.ssa_ctx.functions[self.func_ref];
+                let inst = &func.instructions[inst_ref];
                 get_inst_uses(inst)
             };
 
@@ -171,8 +182,17 @@ impl<'a> DceEliminator<'a> {
             "    Phase 3: Sweeping dead instructions..."
         );
         let mut removed_count = 0;
-        for (block_ref, block) in self.func.blocks.iter_mut() {
-            if let Some(bb) = block.as_basic_mut() {
+        // FIX: 从函数中获取块列表，以避免借用冲突
+        let block_list = self.ssa_ctx.functions[self.func_ref].block_list.clone();
+        for block_ref in block_list {
+            // FIX: 从全局上下文中获取可变的块
+            if let Some(bb) = self
+                .ssa_ctx
+                .blocks
+                .get_mut(block_ref)
+                .unwrap()
+                .as_basic_mut()
+            {
                 bb.inst.retain(|inst_ref| {
                     let is_live = self.live_insts.contains(inst_ref);
                     if !is_live {

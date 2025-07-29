@@ -7,8 +7,8 @@ use std::time::Duration;
 fn main() {
     // init_logger(); // 不要在这里初始化
     thread::spawn(|| {
-        thread::sleep(Duration::from_secs(10));
-        eprintln!("错误：编译时间超过10秒，已超时。");
+        thread::sleep(Duration::from_secs(120));
+        eprintln!("错误：编译时间超过120秒，已超时。");
         std::process::exit(1);
     });
     

@@ -128,8 +128,8 @@ impl<'a> FunctionBuilder<'a> {
 
         // 5. 确保最后一个基本块被正确终止。
         if let Some(block_ref) = self.cur_block {
-            let block = self
-                .get_current_function()
+                 let block = self
+                .ssa_ctx // FIX: 从全局上下文查找块
                 .blocks
                 .get(block_ref)
                 .unwrap()
@@ -143,7 +143,7 @@ impl<'a> FunctionBuilder<'a> {
                 } else {
                     ssa::Control::Unreachable
                 };
-                self.get_current_function_mut()
+                 self.ssa_ctx // FIX: 从全局上下文修改块
                     .blocks
                     .get_mut(block_ref)
                     .unwrap()
@@ -333,7 +333,7 @@ impl<'a> FunctionBuilder<'a> {
 
         // 1.3 构建循环头 (带PHI节点)
         self.switch_to_block(header_block);
-        self.get_current_function_mut().blocks.get_mut(header_block).unwrap().as_basic_mut().unwrap().params.push(i32_ptr_ty);
+        self.ssa_ctx.blocks.get_mut(header_block).unwrap().as_basic_mut().unwrap().params.push(i32_ptr_ty);
         let current_ptr_phi = ssa::Value::BlockParam(header_block, 0);
         let is_less = self.append_inst(ssa::Instruction::Op {
             ty: self.ssa_ctx.bool_ty,
@@ -1453,7 +1453,7 @@ impl<'a> FunctionBuilder<'a> {
 
         let rhs_block = self.create_block();
         let merge_block = self.create_block();
-        self.get_current_function_mut()
+        self.ssa_ctx
             .blocks
             .get_mut(merge_block)
             .unwrap()
@@ -1582,9 +1582,7 @@ impl<'a> FunctionBuilder<'a> {
             }
             // ：param_idx 现在直接是 usize，不再是 Ref 类型。
             ssa::Value::BlockParam(block_ref, param_idx) => {
-                let block = self.get_current_function().blocks[*block_ref]
-                    .as_basic()
-                    .unwrap();
+                      let block = self.ssa_ctx.blocks[*block_ref].as_basic().unwrap();
                 Ok(block.params[*param_idx])
             }
             _ => Err(CompilerError::ssa_gen_error(format!(
@@ -1595,23 +1593,29 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     fn create_block(&mut self) -> BlockRef {
+        // FIX: 在全局上下文中创建块以保证 ID 唯一
         let block_data = ssa::BasicBlock {
-            id: BlockRef::default(),
+            id: BlockRef::default(), // 临时 ID
             params: Vec::new(),
             inst: Vec::new(),
             term: None,
         };
-        let block_ref = self
-            .get_current_function_mut()
-            .blocks
-            .insert(ssa::Block::BasicBlock(block_data));
-        self.get_current_function_mut()
-            .blocks
-            .get_mut(block_ref)
-            .unwrap()
-            .as_basic_mut()
-            .unwrap()
-            .id = block_ref;
+
+        // 1. 在全局 ssa_ctx.blocks 中插入，获取唯一 block_ref
+        let block_ref = self.ssa_ctx.blocks.insert(ssa::Block::BasicBlock(block_data));
+        
+        // 2. 回填正确的 ID
+        if let Some(block) = self.ssa_ctx.blocks.get_mut(block_ref) {
+            if let Some(bb) = block.as_basic_mut() {
+                bb.id = block_ref;
+            }
+        }
+
+        // 3. 将新块的引用注册到当前函数
+        self.get_current_function_mut().block_list.push(block_ref);
+        // 4. 仍然更新 block_owner，因为它对于快速查找很有用
+        self.ssa_ctx.block_owner.insert(block_ref, self.func_ref);
+
         block_ref
     }
 
@@ -1621,7 +1625,8 @@ impl<'a> FunctionBuilder<'a> {
 
     fn terminate_block(&mut self, term: ssa::Control) {
         if let Some(block_ref) = self.cur_block {
-            self.get_current_function_mut()
+            // FIX: 从全局 ssa_ctx.blocks 获取块
+            self.ssa_ctx
                 .blocks
                 .get_mut(block_ref)
                 .unwrap()
@@ -1634,8 +1639,9 @@ impl<'a> FunctionBuilder<'a> {
 
     fn append_inst(&mut self, inst: ssa::Instruction) -> InstRef {
         let inst_ref = self.get_current_function_mut().instructions.insert(inst);
+        
         if let Some(block_ref) = self.cur_block {
-            self.get_current_function_mut()
+                   self.ssa_ctx
                 .blocks
                 .get_mut(block_ref)
                 .unwrap()

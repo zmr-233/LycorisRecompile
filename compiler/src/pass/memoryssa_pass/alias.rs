@@ -42,6 +42,8 @@ enum PointerOrigin {
 ///    所有这些对应的别名集中。
 pub struct AliasAnalysis<'a> {
     func: &'a Function,
+    // FIX: 需要 ssa_ctx 来访问全局块存储
+    ssa_ctx: &'a SSAContext,
     /// 缓存已计算的指针来源，避免重复计算。
     origin_cache: HashMap<Value, PointerOrigin>,
     /// 在递归追踪指针来源时，用于检测环路。
@@ -71,10 +73,13 @@ fn get_successors(term: &Control) -> Vec<BlockRef> {
 }
 
 /// 为一个函数构建前驱图。
-fn get_predecessors(func: &Function) -> HashMap<BlockRef, Vec<BlockRef>> {
+/// FIX: 需要 ssa_ctx
+fn get_predecessors(func: &Function, ssa_ctx: &SSAContext) -> HashMap<BlockRef, Vec<BlockRef>> {
     let mut predecessors = HashMap::<BlockRef, Vec<BlockRef>>::new();
-    for (block_ref, block_data) in &func.blocks {
-        if let Some(bb) = block_data.as_basic() {
+    // FIX: 遍历 block_list
+    for &block_ref in &func.block_list {
+        // FIX: 从全局 ssa_ctx.blocks 获取块
+        if let Some(bb) = ssa_ctx.blocks[block_ref].as_basic() {
             if let Some(term) = &bb.term {
                 for succ in get_successors(term) {
                     predecessors.entry(succ).or_default().push(block_ref);
@@ -87,10 +92,13 @@ fn get_predecessors(func: &Function) -> HashMap<BlockRef, Vec<BlockRef>> {
 
 impl<'a> AliasAnalysis<'a> {
     /// 创建一个新的别名分析器实例。
-    pub fn new(func: &'a Function) -> Self {
-        let predecessors = get_predecessors(func);
+    // FIX: 接收 ssa_ctx
+    pub fn new(func: &'a Function, ssa_ctx: &'a SSAContext) -> Self {
+        // FIX: 传递 ssa_ctx
+        let predecessors = get_predecessors(func, ssa_ctx);
         Self {
             func,
+            ssa_ctx,
             origin_cache: HashMap::new(),
             visited_in_path: HashSet::new(),
             predecessors,
@@ -131,8 +139,10 @@ impl<'a> AliasAnalysis<'a> {
         let mut call_insts = Vec::new();
 
         // --- 阶段 1: 收集所有内存访问指令 ---
-        for (_block_ref, block) in &self.func.blocks {
-            if let Some(bb) = block.as_basic() {
+        // FIX: 遍历 block_list
+        for &block_ref in &self.func.block_list {
+            // FIX: 从全局 ssa_ctx.blocks 获取块
+            if let Some(bb) = self.ssa_ctx.blocks[block_ref].as_basic() {
                 for &inst_ref in &bb.inst {
                     let inst = &self.func.instructions[inst_ref];
                     match inst {
@@ -298,7 +308,8 @@ impl<'a> AliasAnalysis<'a> {
         let mut common_origin: Option<PointerOrigin> = None;
 
         for &pred_ref in &predecessors {
-            let pred_block = self.func.blocks[pred_ref].as_basic().unwrap();
+            // FIX: 从全局 ssa_ctx.blocks 获取块
+            let pred_block = self.ssa_ctx.blocks[pred_ref].as_basic().unwrap();
             let term = pred_block.term.as_ref().unwrap();
 
             let incoming_args = match term {
