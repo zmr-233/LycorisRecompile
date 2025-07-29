@@ -136,7 +136,7 @@ pub enum Value {
 }
 
 /// 值列表
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Values(pub Vec<Value>);
 
 //==============================================================================
@@ -411,7 +411,7 @@ pub struct AllocMeta {
 
 /// GetElementPtr 地址计算
 /// TODO: 向量化分析
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GepStep {
     /// 编译时已知的字段偏移
     Field { offset: u32 },
@@ -608,6 +608,8 @@ pub struct SSAContext {
     pub types: RefMap<TypeRef, TypeData>,
     /// 函数数据
     pub functions: RefMap<FnRef, Function>,
+    /// 全局块存储，确保 BlockRef 全局唯一
+    pub blocks: RefMap<BlockRef, Block>,
     /// 全局符号
     pub globals: RefMap<SymbolRef, Symbol>,
     /// 内存模型
@@ -615,10 +617,14 @@ pub struct SSAContext {
     /// 指针类型缓存
     pub(super) pointer_cache: std::collections::HashMap<(TypeRef, AddressSpace), TypeRef>,
 
+    // --- 新增：块所有者缓存，用于快速查找 ---
+    pub block_owner: HashMap<BlockRef, FnRef>,
+
     // 缓存最常见类型
     pub unit_ty: TypeRef,
     pub bool_ty: TypeRef,
     pub int32_ty: TypeRef,
+    pub uint32_ty: TypeRef, // 新增
     pub f32_ty: TypeRef,
 }
 
@@ -634,8 +640,8 @@ pub struct Function {
     /// 函数入口块
     pub entry: BlockRef,
 
-    /// 所有块存储
-    pub blocks: RefMap<BlockRef, Block>,
+    /// 所有块的引用列表 (不再是所有者)
+    pub block_list: Vec<BlockRef>,
     /// 所有指令的存储
     pub instructions: RefMap<InstRef, Instruction>,
 

@@ -165,6 +165,7 @@ impl<'a> ReassociationRunner<'a> {
     }
 
     /// 递归地将一个可结合操作链扁平化为操作数叶子节点列表。
+    /// FIX: 只有当一个中间指令只有一个使用者时，才将其吸收到链中。
     fn flatten_chain(&self, val: &Value, op: ssa::Op, leaves: &mut Vec<Value>) {
         if let Value::InstValue(inst_ref) = val {
             let func = &self.ssa_ctx.functions[self.func_ref];
@@ -172,7 +173,8 @@ impl<'a> ReassociationRunner<'a> {
                 op: inst_op, vals, ..
             }) = func.instructions.get(*inst_ref)
             {
-                if *inst_op == op {
+                // 检查操作码是否匹配，并且此中间指令是否只有一个使用者。
+                if *inst_op == op && self.get_use_count(val) == 1 {
                     self.flatten_chain(&vals.0[0], op, leaves);
                     self.flatten_chain(&vals.0[1], op, leaves);
                     return;
@@ -194,7 +196,7 @@ impl<'a> ReassociationRunner<'a> {
                 op: inst_op, vals, ..
             }) = func.instructions.get(*inst_ref)
             {
-                if *inst_op == op {
+                if *inst_op == op && self.get_use_count(val) == 1 {
                     rewritten.insert(*inst_ref);
                     self.mark_chain_rewritten(&vals.0[0], op, rewritten);
                     self.mark_chain_rewritten(&vals.0[1], op, rewritten);
@@ -229,6 +231,27 @@ impl<'a> ReassociationRunner<'a> {
             queue.push_back(Value::InstValue(new_inst_ref));
         }
         queue.pop_front().unwrap()
+    }
+
+    /// 计算一个值的用户数量。
+    /// 注意：这是一个昂贵的操作。在更成熟的编译器中，这会由预先计算的 use-def 链提供。
+    fn get_use_count(&self, val: &Value) -> usize {
+        let mut count = 0;
+        let func = &self.ssa_ctx.functions[self.func_ref];
+
+        // 检查指令中的使用
+        for instruction in func.instructions.values() {
+            count += crate::pass::CSE_pass::cse::count_uses_in_inst(instruction, val);
+        }
+
+        // 检查所有块的终止指令中的使用
+        for &block_ref in &func.block_list {
+            let block = self.ssa_ctx.blocks[block_ref].as_basic().unwrap();
+            if let Some(term) = &block.term {
+                count += crate::pass::CSE_pass::cse::count_uses_in_control(term, val);
+            }
+        }
+        count
     }
 
     /// 替换一个指令的所有使用。

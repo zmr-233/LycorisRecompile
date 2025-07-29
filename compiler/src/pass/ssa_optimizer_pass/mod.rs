@@ -56,20 +56,20 @@ impl SSAOptimizerPass {
                 Box::new(DcePass::new()),
 
                 // --- 2. 表达式优化 ---
-                Box::new(InstCombinePass::new()),
+               // Box::new(InstCombinePass::new()),
                 Box::new(ReassociationPass::new()),
                 Box::new(CsePass::new()),
-            //    Box::new(DcePass::new()),
+                Box::new(DcePass::new()),
 
                 // --- 3. 控制流图优化 ---
-              //  Box::new(FunctionSimplificationPass::new()),
+              Box::new(FunctionSimplificationPass::new()),
                 //Box::new(CFGSimplificationPass::new()), // 建议启用
 
                 // --- 4. 内存优化 ---
                 Box::new(MemorySSAAnalysis::new()),
                 Box::new(MemorySSAOptimizer::new()),
-             //   Box::new(InstCombinePass::new()),
-            //    Box::new(DcePass::new()),
+                Box::new(InstCombinePass::new()),
+                Box::new(DcePass::new()),
 
                 // --- 5. 代码生成准备 ---
                 Box::new(SpillCostAnalysisPass::new()),

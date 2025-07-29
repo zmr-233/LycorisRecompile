@@ -452,6 +452,89 @@ pub fn replace_uses_in_inst(inst: &mut Instruction, old_val: &Value, new_val: &V
     }
 }
 
+/// 计算一个值在指令中被使用的次数。
+pub fn count_uses_in_inst(inst: &Instruction, val_to_find: &Value) -> usize {
+    let mut count = 0;
+    
+    // 定义一个辅助闭包来检查单个值。
+    // 它会可变地捕获 `count`。
+    let mut count_in_val = |v: &Value| {
+        if v == val_to_find {
+            count += 1;
+        }
+    };
+
+    // FIX: 移除嵌套的 `count_in_vals` 闭包，直接在 match 臂中循环。
+    // 这可以避免对 `count_in_val` 的重叠可变借用。
+    match inst {
+        Instruction::Op { vals, .. } => {
+            for v in &vals.0 { count_in_val(v); }
+        }
+        Instruction::CallDirect { args, .. } => {
+            for v in &args.0 { count_in_val(v); }
+        }
+        Instruction::CallClosure { func, args, .. } => {
+            count_in_val(func);
+            for v in &args.0 { count_in_val(v); }
+        }
+        Instruction::CallExtern { args, .. } => {
+            for v in &args.0 { count_in_val(v); }
+        }
+        Instruction::GetElemPtr { base, path, .. } => {
+            count_in_val(base);
+            for step in path {
+                // 必须处理所有包含 Value 的 GepStep 变体
+                match step {
+                    GepStep::Index { idx, .. } => count_in_val(idx),
+                    GepStep::Offset { offset } => count_in_val(offset),
+                    _ => {} // Field 变体不包含 Value
+                }
+            }
+        }
+        Instruction::Store { ptr, val, .. } => {
+            count_in_val(ptr);
+            count_in_val(val);
+        }
+        Instruction::Load { ptr, .. } => count_in_val(ptr),
+        _ => {} // Alloc, LoadSymbol 等没有值输入
+    }
+    count
+}
+
+/// 计算一个值在终止指令中被使用的次数。
+pub fn count_uses_in_control(term: &Control, val_to_find: &Value) -> usize {
+    let mut count = 0;
+    let mut count_in_val = |v: &Value| {
+        if v == val_to_find {
+            count += 1;
+        }
+    };
+    
+    // FIX: 移除嵌套的 `count_in_vals` 闭包，直接在 match 臂中循环。
+    match term {
+        Control::Jump { args, .. } => {
+            for v in &args.0 { count_in_val(v); }
+        }
+        Control::Branch {
+            cond,
+            then_args,
+            else_args,
+            ..
+        } => {
+            count_in_val(cond);
+            for v in &then_args.0 { count_in_val(v); }
+            for v in &else_args.0 { count_in_val(v); }
+        }
+        Control::Return { val } => {
+            if let Some(v) = val {
+                count_in_val(v);
+            }
+        }
+        Control::Select { cond, .. } => count_in_val(cond),
+        Control::Unreachable => {}
+    }
+    count
+}
 /// 在终止指令内部替换对某个旧值的所有使用。
 pub fn replace_uses_in_control(term: &mut Control, old_val: &Value, new_val: &Value) {
     let mut replace_in_values = |vals: &mut Values| {

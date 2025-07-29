@@ -96,9 +96,7 @@ impl<'a> Lowerer<'a> {
         let type_info = &ssa_ctx.types[ty];
 
         match (type_info, value) {
-
-
-                   // (新) Case 0: 处理用单个标量值初始化整个数组的情况。
+            // (新) Case 0: 处理用单个标量值初始化整个数组的情况。
             // 这对应于 C 语言中的 `int arr[10] = {1};` 或 `int arr[10] = 0;` 等语法。
             // 其语义是：用给定值初始化第一个元素，其余元素用零填充。
             (
@@ -244,6 +242,7 @@ impl<'a> Lowerer<'a> {
         if (-2048..=2047).contains(&imm) {
             self.asm_prog.add_inst(AsmInst::Addi(rd, rs, imm));
         } else {
+            // 正确做法：生成 li 伪指令，把展开工作留给 writer
             let temp_reg = PhysicalReg::T6;
             self.asm_prog.add_inst(AsmInst::Li(temp_reg, imm as i64));
             self.asm_prog.add_inst(AsmInst::Add(rd, rs, temp_reg));
@@ -265,14 +264,10 @@ impl<'a> Lowerer<'a> {
                 "sw" => self.asm_prog.add_inst(AsmInst::Sw(reg, base, offset)),
                 "ld" => self.asm_prog.add_inst(AsmInst::Ld(reg, base, offset)),
                 "sd" => self.asm_prog.add_inst(AsmInst::Sd(reg, base, offset)),
-                _ => {
-                    return Err(CompilerError::lower_error(format!(
-                        "不支持的内存操作: {}",
-                        op
-                    )));
-                }
+                _ => unreachable!(), // 假设 op 总是合法的
             }
         } else {
+            // 正确做法：生成 li 伪指令加载偏移量，然后 add 到基地址
             let temp_reg = PhysicalReg::T6;
             self.asm_prog.add_inst(AsmInst::Li(temp_reg, offset as i64));
             self.asm_prog
@@ -282,12 +277,7 @@ impl<'a> Lowerer<'a> {
                 "sw" => self.asm_prog.add_inst(AsmInst::Sw(reg, temp_reg, 0)),
                 "ld" => self.asm_prog.add_inst(AsmInst::Ld(reg, temp_reg, 0)),
                 "sd" => self.asm_prog.add_inst(AsmInst::Sd(reg, temp_reg, 0)),
-                _ => {
-                    return Err(CompilerError::lower_error(format!(
-                        "不支持的内存操作: {}",
-                        op
-                    )));
-                }
+                _ => unreachable!(), // 假设 op 总是合法的
             }
         }
         Ok(())
