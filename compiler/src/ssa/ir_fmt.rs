@@ -357,6 +357,11 @@ impl<'a> FunctionFormatter<'a> {
                     write!(s, "return {}", returns_str.join(", ")).unwrap();
                 }
             }
+            InstructionData::ReturnCall { func, args } => {
+                let args_vec = self.func.dfg.valuevec(*args);
+                let args_str: Vec<String> = args_vec.iter().map(|v| self.format_value(*v)).collect();
+                write!(s, "return_call @{}({})", func, args_str.join(", ")).unwrap();
+            }
             InstructionData::Unreachable => {
                 write!(s, "unreachable").unwrap();
             }

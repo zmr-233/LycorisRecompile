@@ -31,6 +31,12 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         let (inst, _dfg) = self.Return_(returns);
         inst
     }
+    
+    fn return_call<'a>(mut self, func: FuncRef, args: impl IntoIterator<Item = &'a Value>) -> Inst {
+        let args = self.data_flow_graph_mut().make_valuevec(args);
+        let (inst, _dfg) = self.ReturnCall(func, args);
+        inst
+    }
 
     fn brif<'a>(
         mut self,
@@ -255,6 +261,12 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
     #[allow(non_snake_case)]
     fn Return_(self, returns: ValueVec) -> (Inst, &'f mut DataFlowGraph) {
         let data = InstructionData::Return { returns };
+        self.build(data)
+    }
+    
+    #[allow(non_snake_case)]
+    fn ReturnCall(self, func: FuncRef, args: ValueVec) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::ReturnCall { func, args };
         self.build(data)
     }
 

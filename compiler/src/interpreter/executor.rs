@@ -166,6 +166,13 @@ impl<'a> Executor<'a> {
                 let values = self.execute_return(function, returns)?;
                 Ok(ExecutionResult::Return(values))
             }
+            
+            InstructionData::ReturnCall { func, args } => {
+                // 尾调用：执行函数调用并立即返回其结果
+                // 注意：这是一个简化的实现，真正的尾调用优化需要在汇编层面处理
+                let values = self.execute_return_call(function, *func, args)?;
+                Ok(ExecutionResult::Return(values))
+            }
 
             InstructionData::Unreachable => Err(CompilerError::runtime_error(
                 "Unreachable instruction executed",
@@ -1552,6 +1559,229 @@ impl<'a> Executor<'a> {
     fn runtime_sysy_stoptime(&mut self, _lineno: i32) -> CEResult<()> {
         // 暂时空实现，实际需要计算时间差并输出
         Ok(())
+    }
+
+    /// 执行尾调用
+    fn execute_return_call(
+        &mut self,
+        function: &Function,
+        func: FuncRef,
+        args: &ValueVec,
+    ) -> CEResult<Vec<RuntimeValue>> {
+        let func_name = &self.builder_context.names[func];
+        
+        // 获取参数值
+        let arg_values: Vec<RuntimeValue> = function.dfg.value_vecs[*args]
+            .iter()
+            .map(|arg| self.env.get_value(*arg, &function.dfg))
+            .collect::<Result<Vec<_>, _>>()?;
+        
+        // 处理运行时函数
+        match func_name.as_str() {
+            "getint" => {
+                let value = self.runtime_getint()?;
+                Ok(vec![RuntimeValue::Int32(value)])
+            }
+            "putint" => {
+                if let RuntimeValue::Int32(n) = &arg_values[0] {
+                    self.runtime_putint(*n)?;
+                }
+                Ok(vec![RuntimeValue::Unit])
+            }
+            "putch" => {
+                if let RuntimeValue::Int32(n) = &arg_values[0] {
+                    self.runtime_putch(*n)?;
+                }
+                Ok(vec![RuntimeValue::Unit])
+            }
+            "getfloat" => {
+                let value = self.runtime_getfloat()?;
+                Ok(vec![RuntimeValue::Float32(value)])
+            }
+            "putfloat" => {
+                if let RuntimeValue::Float32(f) = &arg_values[0] {
+                    self.runtime_putfloat(*f)?;
+                }
+                Ok(vec![RuntimeValue::Unit])
+            }
+            "getch" => {
+                let value = self.runtime_getch()?;
+                Ok(vec![RuntimeValue::Int32(value)])
+            }
+            "getarray" => {
+                // getarray(int a[]) -> int: 读取数组元素，返回数组大小和新的内存令牌
+                if arg_values.len() >= 2 {
+                    if let (
+                        ptr_data @ RuntimeValue::ArrayPtr { .. },
+                        RuntimeValue::MemToken { object, version },
+                    ) = (&arg_values[0], &arg_values[1])
+                    {
+                        let n = self.runtime_getarray(ptr_data)?;
+                        let new_token = RuntimeValue::MemToken {
+                            object: object.clone(),
+                            version: version + 1,
+                        };
+                        Ok(vec![RuntimeValue::Int32(n), new_token])
+                    } else {
+                        Err(CompilerError::runtime_error("Invalid arguments for getarray"))
+                    }
+                } else {
+                    Err(CompilerError::runtime_error("Not enough arguments for getarray"))
+                }
+            }
+            "getfarray" => {
+                // getfarray(float a[]) -> int: 读取浮点数组元素，返回数组大小和新的内存令牌
+                if arg_values.len() >= 2 {
+                    if let (
+                        ptr_data @ RuntimeValue::ArrayPtr { .. },
+                        RuntimeValue::MemToken { object, version },
+                    ) = (&arg_values[0], &arg_values[1])
+                    {
+                        let n = self.runtime_getfarray(ptr_data)?;
+                        let new_token = RuntimeValue::MemToken {
+                            object: object.clone(),
+                            version: version + 1,
+                        };
+                        Ok(vec![RuntimeValue::Int32(n), new_token])
+                    } else {
+                        Err(CompilerError::runtime_error("Invalid arguments for getfarray"))
+                    }
+                } else {
+                    Err(CompilerError::runtime_error("Not enough arguments for getfarray"))
+                }
+            }
+            "putarray" => {
+                // putarray(int n, int a[]): 输出数组，返回内存令牌
+                if arg_values.len() >= 3 {
+                    if let (
+                        RuntimeValue::Int32(n),
+                        ptr_data @ RuntimeValue::ArrayPtr { .. },
+                        RuntimeValue::MemToken { object, version },
+                    ) = (&arg_values[0], &arg_values[1], &arg_values[2])
+                    {
+                        self.runtime_putarray(*n, ptr_data)?;
+                        let new_token = RuntimeValue::MemToken {
+                            object: object.clone(),
+                            version: *version, // putarray是只读操作，不增加版本
+                        };
+                        Ok(vec![new_token])
+                    } else {
+                        Err(CompilerError::runtime_error("Invalid arguments for putarray"))
+                    }
+                } else {
+                    Err(CompilerError::runtime_error("Not enough arguments for putarray"))
+                }
+            }
+            "putfarray" => {
+                // putfarray(int n, float a[]): 输出浮点数组，返回内存令牌
+                if arg_values.len() >= 3 {
+                    if let (
+                        RuntimeValue::Int32(n),
+                        ptr_data @ RuntimeValue::ArrayPtr { .. },
+                        RuntimeValue::MemToken { object, version },
+                    ) = (&arg_values[0], &arg_values[1], &arg_values[2])
+                    {
+                        self.runtime_putfarray(*n, ptr_data)?;
+                        let new_token = RuntimeValue::MemToken {
+                            object: object.clone(),
+                            version: *version, // putfarray是只读操作，不增加版本
+                        };
+                        Ok(vec![new_token])
+                    } else {
+                        Err(CompilerError::runtime_error("Invalid arguments for putfarray"))
+                    }
+                } else {
+                    Err(CompilerError::runtime_error("Not enough arguments for putfarray"))
+                }
+            }
+            "putf" => {
+                // putf(char a[], ...): 格式化输出，返回内存令牌
+                if arg_values.len() >= 2 {
+                    if let (
+                        ptr_data @ RuntimeValue::ArrayPtr { .. },
+                        RuntimeValue::MemToken { object, version },
+                    ) = (&arg_values[0], &arg_values[1])
+                    {
+                        self.runtime_putf(ptr_data)?;
+                        let new_token = RuntimeValue::MemToken {
+                            object: object.clone(),
+                            version: *version, // putf是只读操作，不增加版本
+                        };
+                        Ok(vec![new_token])
+                    } else {
+                        Err(CompilerError::runtime_error("Invalid arguments for putf"))
+                    }
+                } else {
+                    Err(CompilerError::runtime_error("Not enough arguments for putf"))
+                }
+            }
+            "starttime" => {
+                self.runtime_starttime()?;
+                Ok(vec![RuntimeValue::Unit])
+            }
+            "stoptime" => {
+                self.runtime_stoptime()?;
+                Ok(vec![RuntimeValue::Unit])
+            }
+            "_sysy_starttime" => {
+                if let RuntimeValue::Int32(lineno) = &arg_values[0] {
+                    self.runtime_sysy_starttime(*lineno)?;
+                }
+                Ok(vec![RuntimeValue::Unit])
+            }
+            "_sysy_stoptime" => {
+                if let RuntimeValue::Int32(lineno) = &arg_values[0] {
+                    self.runtime_sysy_stoptime(*lineno)?;
+                }
+                Ok(vec![RuntimeValue::Unit])
+            }
+            _ => {
+                // 查找用户定义函数
+                if let Some(target_func) =
+                    self.functions.iter().find(|f| f.name == func_name.as_str())
+                {
+                    // 尾调用：直接执行函数并返回其结果
+                    // 压入新的调用栈帧
+                    self.env.push_frame(target_func.clone());
+                    
+                    // 设置函数参数（作为入口块的块参数）
+                    let entry_block = target_func.entry;
+                    let entry_params = target_func.dfg.block_params(entry_block);
+                    
+                    // 验证参数数量匹配
+                    if arg_values.len() != entry_params.len() {
+                        return Err(CompilerError::runtime_error(&format!(
+                            "Function {} expects {} arguments, got {}",
+                            target_func.name,
+                            entry_params.len(),
+                            arg_values.len()
+                        )));
+                    }
+                    
+                    // 设置入口块参数值
+                    for (idx, (param_value, arg_value)) in entry_params.iter().zip(arg_values.iter()).enumerate() {
+                        self.env
+                            .current_frame_mut()
+                            .unwrap()
+                            .block_params
+                            .insert((entry_block, idx as u32), arg_value.clone());
+                    }
+                    
+                    // 执行函数
+                    let results = self.execute_function_recursive(target_func)?;
+                    
+                    // 弹出调用栈帧
+                    self.env.pop_frame();
+                    
+                    Ok(results)
+                } else {
+                    Err(CompilerError::runtime_error(&format!(
+                        "Function not found: {}",
+                        func_name
+                    )))
+                }
+            }
+        }
     }
 
     /// 打印执行统计信息

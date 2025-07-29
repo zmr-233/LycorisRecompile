@@ -533,6 +533,8 @@ pub enum InstructionData {
         cond: Value,
         targets: [BlockCall; 2], // [true_block, false_block]
     },
+    /// 尾调用 - 调用函数并立即返回其结果
+    ReturnCall { func: FuncRef, args: ValueVec },
     /// 函数返回
     Return { returns: ValueVec },
     /// 不可达
@@ -565,6 +567,8 @@ pub type JumpTables = RefMap<JumpTable, JumpTableData>;
 //==============================================================================
 //  块数据
 //==============================================================================
+
+pub type BlockCall2 = [BlockCall; 2];
 
 /// 块辅助信息
 /// 可能需要计算逆后序并填充所有的prev-next关系

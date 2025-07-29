@@ -453,6 +453,7 @@ impl<'a> FunctionBuilder<'a> {
                 | InstructionData::Brif { .. }
                 | InstructionData::BranchTable { .. }
                 | InstructionData::Return { .. }
+                | InstructionData::ReturnCall { .. }
                 | InstructionData::Unreachable
         )
     }

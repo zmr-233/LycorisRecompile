@@ -665,6 +665,18 @@ fn convert_return(
     expr: Option<ast::ExprRef>,
     builder: &mut FunctionBuilder,
 ) -> Result<(), String> {
+    // 检查是否是尾调用的情况
+    if let Some(expr_ref) = expr {
+        if let Some(expr_data) = ast_ctx.exprs.get(expr_ref) {
+            if let ast::ExprKind::Call { func: func_name, args } = &expr_data.kind {
+                // 这是一个尾调用的情况：return func(args);
+                // 直接生成 ReturnCall 指令
+                return convert_return_call(ast_ctx, func_name, args, builder);
+            }
+        }
+    }
+    
+    // 普通的 return 语句处理
     let mut return_vals = Vec::new();
 
     // 处理returns[0] - 主返回值
@@ -677,6 +689,51 @@ fn convert_return(
     return_vals.extend(token_vals);
 
     builder.ins().return_(&return_vals);
+    Ok(())
+}
+
+/// 转换尾调用 - 生成 ReturnCall 指令
+fn convert_return_call(
+    ast_ctx: &AstContext,
+    func_name: &str,
+    args: &[ast::ExprRef],
+    builder: &mut FunctionBuilder,
+) -> Result<(), String> {
+    // 获取函数引用和签名
+    let func_ref = builder.name_ref(func_name);
+    let func_sig = builder
+        .get_signature(func_ref)
+        .ok_or_else(|| format!("Function {} not found", func_name))?
+        .clone();
+    
+    // 转换参数，并为数组参数紧随其后添加内存令牌
+    let mut arg_vals = Vec::new();
+    
+    for (idx, &arg) in args.iter().enumerate() {
+        let arg_val = convert_expr(ast_ctx, arg, builder)?;
+        
+        // 使用统一的类型转换系统进行参数类型转换
+        let final_arg_val = if idx < func_sig.param_origins.len() {
+            let expected_type = &func_sig.param_origins[idx];
+            TypePromoter::promote_func_params(arg_val, expected_type, builder)?
+        } else {
+            arg_val
+        };
+        arg_vals.push(final_arg_val);
+        
+        // 检查是否是数组参数（根据param_origins）
+        if idx < func_sig.param_origins.len() {
+            if let Type::ArrayPtr { .. } = func_sig.param_origins[idx] {
+                // 数组参数后需要紧跟内存令牌
+                if let Some((token_val, _token_ref)) = get_array_token(ast_ctx, arg, builder) {
+                    arg_vals.push(token_val);
+                }
+            }
+        }
+    }
+    
+    // 生成 ReturnCall 指令
+    builder.ins().return_call(func_ref, &arg_vals);
     Ok(())
 }
 

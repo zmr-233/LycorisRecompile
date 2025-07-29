@@ -150,6 +150,10 @@ impl Function {
                         vec![]
                     }
                 }
+                InstructionData::ReturnCall { .. } => {
+                    // 尾调用是终结指令，不返回任何值
+                    vec![]
+                }
                 InstructionData::Cast { to, .. } => {
                     // 类型转换返回目标类型
                     vec![*to]

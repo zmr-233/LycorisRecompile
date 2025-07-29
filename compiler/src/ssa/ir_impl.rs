@@ -253,6 +253,9 @@ impl InstructionData {
             // 条件分支: 只直接操作条件值，目标块参数属于控制流参数
             Self::Brif { cond, .. } => vec![*cond],
 
+            // 尾调用: 直接操作所有参数值（类似Call）
+            Self::ReturnCall { args, .. } => pool.get(*args).map(|v| v.clone()).unwrap_or_default(),
+
             // 函数返回: 直接操作返回值
             Self::Return { returns } => pool.get(*returns).map(|v| v.clone()).unwrap_or_default(),
 
