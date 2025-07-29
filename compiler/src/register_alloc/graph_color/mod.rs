@@ -154,6 +154,16 @@ impl<'a> Allocator<'a> {
                     self.select_spill();
                 }
             }
+
+            for reg in self.simplify_worklist.iter() {
+                self.select_stack.push(reg);
+            }
+            for reg in self.freeze_worklist.iter() {
+                self.select_stack.push(reg);
+            }
+            for reg in self.spill_worklist.iter() {
+                self.select_stack.push(reg);
+            }
         }
 
         compiler_log!(trace, stage, "Finished IRC main loop, assigning colors.");
@@ -422,6 +432,40 @@ impl<'a> Allocator<'a> {
                 if let Some(color) = alias_color {
                     float_allocations[i] = Some(color);
                 }
+            }
+        }
+
+        // --- 新增：最终安全检查，强制溢出任何未着色的寄存器 ---
+        // 这是一个健壮性措施，用于捕获任何可能在主算法中被遗漏的节点。
+        // 理论上，所有非预着色、非合并的寄存器都应该已经被着色或标记为溢出。
+        let stage = crate::pipeline::CompilerStage::VirtualAsmOpt;
+        for (i, node) in self.graph.int_nodes.iter().enumerate() {
+            let reg = LiveReg::Int(Slot(i as u32));
+            // 检查条件：
+            // 1. 尚未分配颜色 (int_allocations[i].is_none())
+            // 2. 不是一个被合并到其他节点的节点 (node.alias.is_none())
+            // 3. 不是一个预着色节点 (!self.is_precolored(reg))
+            if int_allocations[i].is_none() && node.alias.is_none() && !self.is_precolored(reg) {
+                compiler_log!(
+                    warn,
+                    stage,
+                    "Force spilling uncolored integer register {:?} that was missed by the allocator.",
+                    reg
+                );
+                spills.insert(reg);
+            }
+        }
+        for (i, node) in self.graph.float_nodes.iter().enumerate() {
+            let reg = LiveReg::Float(FSlot(i as u32));
+            // 同样检查浮点寄存器
+            if float_allocations[i].is_none() && node.alias.is_none() && !self.is_precolored(reg) {
+                compiler_log!(
+                    warn,
+                    stage,
+                    "Force spilling uncolored float register {:?} that was missed by the allocator.",
+                    reg
+                );
+                spills.insert(reg);
             }
         }
 

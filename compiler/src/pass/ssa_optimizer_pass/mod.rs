@@ -57,7 +57,7 @@ impl SSAOptimizerPass {
 
                 // --- 2. 表达式优化 ---
                // Box::new(InstCombinePass::new()),
-                Box::new(ReassociationPass::new()),
+                //Box::new(ReassociationPass::new()),
                 Box::new(CsePass::new()),
                 Box::new(DcePass::new()),
 
@@ -68,7 +68,7 @@ impl SSAOptimizerPass {
                 // --- 4. 内存优化 ---
                 Box::new(MemorySSAAnalysis::new()),
                 Box::new(MemorySSAOptimizer::new()),
-                Box::new(InstCombinePass::new()),
+                //Box::new(InstCombinePass::new()),
                 Box::new(DcePass::new()),
 
                 // --- 5. 代码生成准备 ---
