@@ -23,15 +23,12 @@ pub enum CompilerStage {
     /// SSA stage -- Outputs SSA IR
     #[strum(serialize = "ssa")]
     SSA,
-    /// VirtualASM stage -- Outputs virtual register assembly IR
-    #[strum(serialize = "virtual-asm")]
-    VirtualASM,
-    /// ASM stage -- Outputs RISCV assembly
-    #[strum(serialize = "asm")]
-    ASM,
     /// Interpreter stage -- Executes using an internal interpreter
     #[strum(serialize = "interp")]
     Interp,
+    /// ASM stage -- Outputs RISCV assembly
+    #[strum(serialize = "asm")]
+    ASM,
 }
 
 /// 所有优化项 -- 会在不同的IR阶段都有相应优化
@@ -53,8 +50,8 @@ pub struct CompilerContext {
     pub ast_context: Option<parser::ast::AstContext>,
     pub ast_root: Option<parser::ast::CompUnitRef>,
     // SSA IR 相关
-    pub ssa_builder_context: Option<ssa::builder::BuilderContext>,
-    pub ssa_functions: Option<Vec<ssa::function::Function>>,
+    pub core_ctx: Option<ssa::CoreContext>,
+    pub func_ctxs: Option<Vec<ssa::FuncContext>>,
     // 解释器执行结果（包含所有输出和返回值的完整字符串）
     pub interp_results: Option<String>,
     pub cur_stage: CompilerStage,
@@ -67,8 +64,8 @@ impl CompilerContext {
             tokens: None,
             ast_context: None,
             ast_root: None,
-            ssa_builder_context: None,
-            ssa_functions: None,
+            core_ctx: None,
+            func_ctxs: None,
             interp_results: None,
             cur_stage: CompilerStage::None,
             metadata: CompilerMetadata::new(),

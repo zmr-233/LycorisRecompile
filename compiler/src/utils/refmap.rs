@@ -45,6 +45,9 @@ new_key_type! {
     /// 跳转表
     #[derive(RefUtils)]
     pub struct JumpTable;
+    /// 循环引用
+    #[derive(RefUtils)]
+    pub struct Loop;
 
     // === ISLE Copy trait ===
     #[derive(RefUtils)]

@@ -4,7 +4,6 @@
 //! - FunctionFormatter: 单个函数的格式化打印
 //! - BuilderContextFormatter: 全局变量和函数集合的打印
 
-use super::builder::BuilderContext;
 use super::ctx::*;
 use super::function::Function;
 use super::globals::{GlobalData, GlobalInit};

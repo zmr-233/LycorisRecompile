@@ -2,9 +2,12 @@
 //!
 
 use super::builder::*;
+use super::cfg::*;
+use super::domtree::*;
 use super::function::*;
 use super::globals::*;
 use super::ir::*;
+use super::loop_analysis::*;
 use crate::prelude::*;
 
 //==============================================================================
@@ -81,10 +84,10 @@ impl CoreContext {
 #[derive(Debug)]
 pub struct FuncContext {
     pub func: Function,
-    // pub cfg: ControlFlowGraph,
-    // pub domtree: DominatorTree,
-    // pub domtree_preorder: DominatorTreePreorder,
-    // pub loop_analysis: LoopAnalysis,
+    pub cfg: ControlFlowGraph,
+    pub domtree: DominatorTree,
+    pub domtree_preorder: DominatorTreePreorder,
+    pub loop_analysis: LoopAnalysis,
 }
 
 impl FuncContext {
@@ -95,17 +98,41 @@ impl FuncContext {
     pub fn from_function(function: Function) -> Self {
         Self {
             func: function,
-            // cfg: ControlFlowGraph::new(),
-            // domtree: DominatorTree::new(),
-            // domtree_preorder: DominatorTreePreorder::new(),
-            // loop_analysis: LoopAnalysis::new(),
+            cfg: ControlFlowGraph::new(),
+            domtree: DominatorTree::new(),
+            domtree_preorder: DominatorTreePreorder::new(),
+            loop_analysis: LoopAnalysis::new(),
         }
     }
 
-    pub fn clear(&mut self) {}
+    pub fn clear(&mut self) {
+        self.cfg.clear();
+        self.domtree.clear();
+        self.domtree_preorder = DominatorTreePreorder::new();
+        self.loop_analysis.clear();
+    }
 
-    pub fn compute_cfg(&mut self) -> CEResult<()> {
-        // self.cfg.compute(&self.function)
+    pub fn compute_cfg(&mut self, _core_ctx: &mut CoreContext) -> CEResult<()> {
+        self.cfg.compute(&self.func);
+        Ok(())
+    }
+
+    pub fn compute_domtree(&mut self, _core_ctx: &mut CoreContext) -> CEResult<()> {
+        self.domtree.compute(&self.func, &self.cfg);
+        self.domtree_preorder.compute(&self.domtree, &self.func);
+        Ok(())
+    }
+
+    pub fn compute_loop_analysis(&mut self, _core_ctx: &mut CoreContext) -> CEResult<()> {
+        self.loop_analysis
+            .compute(&self.func, &self.cfg, &self.domtree);
+        Ok(())
+    }
+
+    pub fn optimize(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        self.compute_cfg(core_ctx)?;
+        self.compute_domtree(core_ctx)?;
+        self.compute_loop_analysis(core_ctx)?;
         Ok(())
     }
 }
