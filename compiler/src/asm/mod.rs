@@ -1,9 +1,9 @@
+pub mod asm;
 pub mod generated;
 pub mod lowering;
 pub mod types;
 
 use crate::prelude::*;
-use crate::ssa::ir;
 
 #[derive(derive_new::new, Debug)]
 pub struct AsmPass {}

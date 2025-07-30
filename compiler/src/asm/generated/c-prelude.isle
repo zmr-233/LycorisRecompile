@@ -1,4 +1,7 @@
 ;; 标准前置定义
+;;
+;; - 对于有Copy类型的使用 (type xxx extern (enum))
+;; - 对于只有clone的类型使用 (type xxx (primitive xxx))
 
 ;;===============================================
 ;; Primitive types && External types
@@ -12,34 +15,55 @@
 (type f32 (primitive f32)) 
 (type f64 (primitive f64))
 
-;; 定义 ISLE 特有的类型别名
+;; refkey 类型
+(type Block (primitive Block))
+(type Value (primitive Value))
 (type ValueVec (primitive ValueVec))
 (type U32OptVec (primitive U32OptVec))
-(type SpanOpt (primitive SpanOpt))
+(type Inst (primitive Inst))
+(type Global (primitive Global))
+(type FuncRef (primitive FuncRef))
+(type JumpTable (primitive JumpTable))
 
-;; ISLE &[Value]
-(type ValueSlice (primitive ValueSlice))
+;; 从值获得命令
+(decl def_inst (Inst) Value)
+(extern extractor def_inst def_inst)
 
-;; 定义 SlotMap 类型键
-(type TypeRef (primitive TypeRef))
-(type GlobalRef (primitive GlobalRef))
-(type FunctionRef (primitive FunctionRef))
-(type BasicBlockRef (primitive BasicBlockRef))
-(type InstructionRef (primitive InstructionRef))
-(type ArrayMemRef (primitive ArrayMemRef))
-(type ValueVecRef (primitive ValueVecRef))
-(type U32OptVecRef (primitive U32OptVecRef))
+;; 从值获得类型
+(decl value_type (Type) Value)
+(extern extractor infallible value_type value_type)
 
-;; 类型数据
-(type TypeData extern
+;; 获取非负u32
+(decl u32_nonnegative (u32) u32)
+(extern extractor u32_nonnegative u32_nonnegative)
+
+
+;;===============================================
+;; 类型系统
+;;===============================================
+
+;; 数组元素类型
+(type ArrayElemType extern
+    (enum
+        (Bool)
+        (Int32)
+        (Float32)
+    ))
+
+;; 类型
+(type Type extern
     (enum
         (Unit)
         (Bool)
         (Int32)
         (Float32)
-        (ArrayPtr (elem TypeRef) (dims U32OptVecRef) (mem ArrayMemRef))
-    )
-)
+        (ArrayPtr (elem ArrayElemType) (dims U32OptVec))
+        (MemToken)
+    ))
+
+;;===============================================
+;; 数组/内存信息
+;;===============================================
 
 ;; 内存位置
 (type MemoryLocation extern
@@ -54,31 +78,33 @@
 (type ArrayInit extern
     (enum
         (Zero)                      ; 零初始化
-        (List (vals ValueVecRef))      ; 初始化列表
+        (List (vals ValueVec))      ; 初始化列表
         (Undef)                     ; 未定义初始化
     ))
 
-;; 数组来源
-(type ArraySource extern
+;; 内存对象
+(type MemoryObject extern
     (enum
-        (Instruction (inst InstructionRef))
-        (FnParam (func FunctionRef) (idx u32))
-        (BlockParam (block BasicBlockRef) (idx u32)) 
-        (Global (symbol GlobalRef)) 
+        (ArrayAlloc (inst Inst))
+        (Global (symbol Global))
+        (FnParamUnknown (func FuncRef))
     ))
 
-;; 数组内存信息
-(type ArrayMem (primitive ArrayMem))
+;; 内存令牌
+(type MemoryToken (primitive MemoryToken))
+
+;;===============================================
+;; 值系统
+;;===============================================
 
 ;; 值定义
-(type Value extern
+(type ValueData extern
     (enum
-        (Const (ty TypeRef) (c ConstValue))
-        (Inst (ty TypeRef) (inst InstructionRef) (idx u32))
-        (FnParam (ty TypeRef) (func FunctionRef) (idx u32))
-        (BlockParam (ty TypeRef) (block BasicBlockRef) (idx u32))
-        (GlobalSymbol (ty TypeRef) (sym GlobalRef))
-        (Placeholder (ty TypeRef) (id i32))
+        (Const (ty Type) (c ConstValue))
+        (Inst (ty Type) (inst Inst) (idx u32))
+        (BlockParam (ty Type) (block Block) (idx u32))
+        (GlobalSymbol (ty Type) (sym Global))
+        (Alias (ty Type) (original Value))
     ))
 
 ;; 常量值
@@ -89,6 +115,16 @@
         (Int32 (val i32))
         (Float32 (val f32))
     ))
+
+;; ISLE &[Value]
+(type ValueSlice (primitive ValueSlice))
+(decl value_vec_slice (ValueSlice) ValueVec)
+(extern extractor infallible value_vec_slice value_vec_slice)
+
+
+;;===============================================
+;; 操作集
+;;===============================================
 
 ;; 二元运算符
 (type Op extern
@@ -125,75 +161,78 @@
         (Not)
     ))
 
-;; 指令数据
-(type InstData (primitive InstData))
-
-;; 指令元数据
-(type InstructionInfo (primitive InstructionInfo))
-
 ;; 指令定义
-(type Instruction extern
+(type InstructionData extern
     (enum 
+        ;; 基本指令
         (Binary (op Op) (lhs Value) (rhs Value))
         (Unary (op UnaryOp) (val Value))
-        (Call (func FunctionRef) (args ValueVecRef))
-        (Cast (val Value) (to TypeRef))
+        (Call (func FuncRef) (args ValueVec))
+        (Cast (val Value) (to Type))
         (ArrayAlloc 
-            (elem TypeRef) (dims U32OptVecRef) (is_const bool)
+            (elem Type) (dims U32OptVec) (is_const bool)
             (mem_loc MemoryLocation) (init ArrayInit))
-        (ArrayGet (ptr Value) (indices ValueVecRef))
-        (ArrayPut (ptr Value) (indices ValueVecRef) (value Value))
-        (ArraySlice (ptr Value) (sdims U32OptVecRef))
-        (GlobalScalarGet (global Value))
-        (GlobalScalarSet (global Value) (value Value))
-    ))
+        (ArrayGet (ptr Value) (indices ValueVec) (token Value))
+        (ArrayPut (ptr Value) (indices ValueVec) (value Value) (token Value))
+        (ArraySlice (ptr Value) (sdims ValueVec))
+        (GlobalScalarGet (global Value) (token Value))
+        (GlobalScalarSet (global Value) (value Value) (token Value))
 
-;; 全局符号
-(type Global (primitive Global))
-
-;; 终结指令
-(type Terminator extern
-    (enum
-        (Jump (target BasicBlockRef) (args ValueVecRef))
-        (Branch (cond Value)    (then_target BasicBlockRef) (then_args ValueVecRef)
-                                (else_target BasicBlockRef) (else_args ValueVecRef))
-        (Return (returns ValueVecRef)) 
+        ;; 终结指令
+        (Jump (target BlockCall))
+        (BranchTable (cond Value) (table JumpTable))
+        (Brif (cond Value) (targets BlockCall2))
+        (ReturnCall (func FuncRef) (args ValueVec))
+        (Return (returns ValueVec))
         (Unreachable)
     ))
 
-;; 核心SSA
-(type SSAConstructInfo (primitive SSAConstructInfo))
-
-(type BasicBlock (primitive BasicBlock))
-
-(type Function (primitive Function))
-
-(type FunctionSignature (primitive FunctionSignature))
-
-(type Module (primitive Module))
-
-(type RefMapPool (primitive RefMapPool))
-
 ;;===============================================
-;; 辅助结构
+;; 块数据
 ;;===============================================
 
-;; 获取Value类型
-(decl value_type (TypeData) Value)
-(extern extractor value_type value_type)
+;; 块调用 -- 用来包装 BlockParam
+(type BlockCall (primitive BlockCall))
 
-;; 获取非负u32
-(decl u32_nonnegative (u32) u32)
-(extern extractor u32_nonnegative u32_nonnegative)
+(type BlockCall2 extern (enum))
+(decl block_call_2 (BlockCall BlockCall) BlockCall2)
+(extern constructor block_call_2 pack_block_call_2)
+(extern extractor infallible block_call_2 unpack_block_call_2)
 
+;; 跳转表
+(type JumpTableData (primitive JumpTableData))
+
+;;===============================================
+;; Primitive Arithmetic
+;;===============================================
 
 
 ;;===============================================
-;; extractor & constructor
+;; 终结指令
 ;;===============================================
 
-;; 给定Value，提取定义它的指令
-(decl def_instruction (Instruction) Value)
-(extern extractor def_instruction def_instruction)
 
-;; 
+(decl jump (BlockCall) Inst) 
+(extractor
+    (jump block_call)
+    (inst_data_value (InstructionData.Jump block_call))
+)
+
+(decl br_table (Value JumpTable) Inst)
+(extractor
+    (br_table x JT)
+    (inst_data_value (InstructionData.BranchTable x JT))
+)
+
+(decl brif (Value BlockCall BlockCall) Inst)
+(extractor
+    (brif c block_then block_else)
+    (inst_data_value (InstructionData.Brif c (block_call_2 block_then block_else)))
+)
+
+(decl return_call (FuncRef ValueSlice) Inst)
+(extractor
+    (return_call FN args)
+    (inst_data_value (InstructionData.ReturnCall (value_vec_slice args) FN))
+)
+
