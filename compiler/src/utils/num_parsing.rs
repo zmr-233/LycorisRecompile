@@ -22,6 +22,10 @@ pub fn parse_int_literal(text: &str) -> Result<i32, std::num::ParseIntError> {
 pub fn parse_float_literal(text: &str) -> Result<f32, std::num::ParseFloatError> {
     if text.starts_with("0x") || text.starts_with("0X") {
         parse_hex_float(text)
+    } else if text.starts_with("-0x") || text.starts_with("-0X") {
+        // 处理负的十六进制浮点数
+        let positive_part = &text[1..]; // 去掉负号
+        parse_hex_float(positive_part).map(|val| -val)
     } else {
         text.parse::<f32>()
     }
@@ -113,6 +117,10 @@ mod tests {
         // 十六进制
         assert_eq!(parse_float_literal("0x1.0p0").unwrap(), 1.0);
         assert_eq!(parse_float_literal("0x1.0p1").unwrap(), 2.0);
+
+        // 负的十六进制
+        assert_eq!(parse_float_literal("-0x1.0p0").unwrap(), -1.0);
+        assert_eq!(parse_float_literal("-0x1.0p1").unwrap(), -2.0);
     }
 
     #[test]

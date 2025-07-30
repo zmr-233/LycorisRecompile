@@ -6,6 +6,7 @@
 use core::panic;
 
 use super::builder::*;
+use super::ctx::*;
 use super::dfg::DataFlowGraph;
 use super::function::*;
 use super::inst_builder::InstBuilder;
@@ -18,7 +19,7 @@ use crate::ssa::ty_promoter::*;
 pub fn convert_function(
     ast_ctx: &AstContext,
     func_decl: &ast::FuncDecl,
-    ctx: &mut BuilderContext,
+    ctx: &mut CoreContext,
 ) -> Result<Function, String> {
     let mut func = Function::new();
     func.name = func_decl.name.clone();
@@ -685,7 +686,15 @@ fn convert_return(
 
     // 处理returns[0] - 主返回值
     if let Some(expr) = expr {
-        return_vals.push(convert_expr(ast_ctx, expr, builder)?);
+        let expr_val = convert_expr(ast_ctx, expr, builder)?;
+        // 应用返回值类型提升
+        if let Some(expected_return_type) = builder.func.signature.return_origins.clone() {
+            let promoted_val =
+                TypePromoter::promote_func_params(expr_val, &expected_return_type, builder)?;
+            return_vals.push(promoted_val);
+        } else {
+            return_vals.push(expr_val);
+        }
     }
 
     // 处理returns[i>0] - 内存令牌返回
@@ -1221,7 +1230,7 @@ pub fn convert_base_type(base_ty: ast::BaseType) -> Type {
 }
 
 /// 转换类型
-pub fn convert_type(ty: &ast::TypeNode, ctx: &mut BuilderContext) -> Result<Type, String> {
+pub fn convert_type(ty: &ast::TypeNode, ctx: &mut CoreContext) -> Result<Type, String> {
     if ty.dimensions.is_empty() {
         Ok(convert_base_type(ty.base))
     } else {
@@ -1312,35 +1321,35 @@ pub fn convert_ast_to_ssa(
     ctx: &AstContext,
     ast_root: ast::CompUnitRef,
     _module_name: String,
-) -> Result<(BuilderContext, Vec<Function>), String> {
+) -> Result<(CoreContext, Vec<Function>), String> {
     let unit = ctx
         .comp_units
         .get(ast_root)
         .ok_or("Invalid compilation unit reference")?;
 
-    let mut builder_ctx = BuilderContext::new();
+    let mut core_ctx = CoreContext::new();
     let mut functions = Vec::new();
 
     // 处理外部函数
     let ext_funcs = super::runtime::make_runtime_functions();
     for ext in ext_funcs {
-        ExtFuncData::declare_extfunc(&ext, &mut builder_ctx);
+        ExtFuncData::declare_extfunc(&ext, &mut core_ctx);
     }
 
     // 处理全局变量 & 函数声明 & 外部函数
-    super::globals::declare_globals(ast_root, ctx, &mut builder_ctx);
+    super::globals::declare_globals(ast_root, ctx, &mut core_ctx);
 
     // 转换所有函数
     for &item_ref in &unit.items {
         if let Some(decl) = ctx.decls.get(item_ref) {
             if let ast::DeclKind::Function(func_decl) = &decl.kind {
                 if func_decl.body.is_some() {
-                    let func = convert_function(ctx, func_decl, &mut builder_ctx)?;
+                    let func = convert_function(ctx, func_decl, &mut core_ctx)?;
                     functions.push(func);
                 }
             }
         }
     }
 
-    Ok((builder_ctx, functions))
+    Ok((core_ctx, functions))
 }
