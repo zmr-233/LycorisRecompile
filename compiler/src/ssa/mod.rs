@@ -2,6 +2,7 @@ pub mod ast_to_ssa;
 pub mod builder;
 pub mod cfg;
 pub mod ctx;
+pub mod cursor;
 pub mod dfg;
 pub mod domtree;
 pub mod function;
@@ -11,12 +12,15 @@ pub mod ir;
 pub mod ir_fmt;
 pub mod ir_impl;
 pub mod loop_analysis;
+pub mod opts1;
+pub mod opts2;
 pub mod runtime;
 pub mod ssa_builder;
 pub mod ty_promoter;
 
 pub use self::cfg::{BlockPredecessor, ControlFlowGraph};
 pub use self::ctx::{CoreContext, FuncContext};
+pub use self::cursor::{Cursor, CursorPosition, FuncCursor};
 pub use self::domtree::{DominatorTree, DominatorTreePreorder};
 pub use self::loop_analysis::{LoopAnalysis, LoopLevel};
 
@@ -52,12 +56,9 @@ impl CompilerPass for SSAPass {
             .to_string();
 
         // 执行 AST 到 SSA 转换
-        let (builder_ctx, functions) =
+        let (mut core_ctx, functions) =
             ast_to_ssa::convert_ast_to_ssa(ast_ctx, ast_root, module_name)
                 .map_err(|e| CompilerError::ssa_error(&e))?;
-
-        // 核心上下文
-        let mut core_ctx = CoreContext::from_builder_ctx(builder_ctx);
 
         // 函数上下文
         let mut func_ctxs = functions

@@ -10,7 +10,7 @@ mod validator;
 
 use crate::StageSettings;
 use crate::prelude::*;
-use crate::ssa::{builder::BuilderContext, function::Function};
+use crate::ssa::{ctx::CoreContext, function::Function};
 use std::io::Write;
 
 pub use debugger::{DebugMode, Debugger};

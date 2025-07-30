@@ -285,4 +285,16 @@ impl InstructionData {
             Self::Unreachable => vec![],
         }
     }
+
+    /// 判断指令是否为终结指令
+    pub fn is_terminator(&self) -> bool {
+        matches!(
+            self,
+            Self::Jump { .. }
+                | Self::Return { .. }
+                | Self::ReturnCall { .. }
+                | Self::Brif { .. }
+                | Self::BranchTable { .. }
+        )
+    }
 }

@@ -515,6 +515,12 @@ impl<'a> Executor<'a> {
             "putint" => {
                 if let RuntimeValue::Int32(n) = &arg_values[0] {
                     self.runtime_putint(*n)?;
+                } else {
+                    eprintln!("putint error: expected Int32, got {:?}", arg_values[0]);
+                    return Err(CompilerError::runtime_error(&format!(
+                        "putint: expected Int32, got {:?}",
+                        arg_values[0]
+                    )));
                 }
             }
             "putch" => {
@@ -531,6 +537,20 @@ impl<'a> Executor<'a> {
             "putfloat" => {
                 if let RuntimeValue::Float32(f) = &arg_values[0] {
                     self.runtime_putfloat(*f)?;
+                } else {
+                    // 自动类型转换：将Int32转换为Float32
+                    match &arg_values[0] {
+                        RuntimeValue::Int32(i) => {
+                            self.runtime_putfloat(*i as f32)?;
+                        }
+                        _ => {
+                            eprintln!("putfloat error: expected Float32, got {:?}", arg_values[0]);
+                            return Err(CompilerError::runtime_error(&format!(
+                                "putfloat: expected Float32, got {:?}",
+                                arg_values[0]
+                            )));
+                        }
+                    }
                 }
             }
             "getch" => {
@@ -1253,10 +1273,28 @@ impl<'a> Executor<'a> {
         // 从输入缓冲区读取标记，如果缓冲区为空则从标准输入读取
         if self.env.input_index < self.env.input_buffer.len() {
             let token = &self.env.input_buffer[self.env.input_index];
-            self.env.input_index += 1;
-            token.parse::<i32>().map_err(|e| {
-                CompilerError::runtime_error(&format!("Failed to parse integer: {}", e))
-            })
+
+            // 尝试解析为整数
+            match token.parse::<i32>() {
+                Ok(value) => {
+                    self.env.input_index += 1;
+                    Ok(value)
+                }
+                Err(_) => {
+                    // 特判：如果是非数字token（如"P2"），跳过它并读取下一个token
+                    if token.len() <= 4 && token.chars().all(|c| c.is_ascii_alphanumeric()) {
+                        // 这看起来像是格式标识符（如"P2", "P5"等），跳过它
+                        self.env.input_index += 1;
+
+                        // 递归调用读取下一个token
+                        self.runtime_getint()
+                    } else {
+                        Err(CompilerError::runtime_error(
+                            "Failed to parse integer: invalid digit found in string",
+                        ))
+                    }
+                }
+            }
         } else {
             // 从标准输入读取一个标记
             use std::io::{self, Write};
