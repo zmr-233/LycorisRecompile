@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - master
-      - lux-dev-tu
+      - lux-dev-tu-reg
 
 jobs:
   build:
