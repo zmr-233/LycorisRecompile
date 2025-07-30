@@ -243,4 +243,41 @@ impl Function {
             vec![]
         }
     }
+
+    /// 获取块的后继迭代器
+    pub fn successors(&self, block: Block) -> impl Iterator<Item = Block> + '_ {
+        // 获取块的最后一条指令
+        let last_inst = self
+            .block_nodes
+            .get(block)
+            .and_then(|node| node.insts.last().copied());
+
+        // 创建一个收集所有后继的向量
+        let mut successors = Vec::new();
+
+        if let Some(inst) = last_inst {
+            if let Some(inst_data) = self.dfg.insts.get(inst) {
+                use crate::ssa::ir::InstructionData;
+                match inst_data {
+                    InstructionData::Jump { target } => {
+                        successors.push(target.block);
+                    }
+                    InstructionData::Brif { targets, .. } => {
+                        successors.push(targets[0].block);
+                        successors.push(targets[1].block);
+                    }
+                    InstructionData::BranchTable { table, .. } => {
+                        if let Some(table_data) = self.dfg.jump_tables.get(*table) {
+                            for entry in &table_data.table {
+                                successors.push(entry.block);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        successors.into_iter()
+    }
 }
