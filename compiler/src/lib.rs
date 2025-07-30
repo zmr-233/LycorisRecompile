@@ -80,6 +80,9 @@ pub struct Settings {
     /// 目标文件
     pub target: Option<PathBuf>,
 
+    /// Dump intermediate representations for each stage
+    pub dump: bool,
+
     /// 更详细信息输出 -- 如liveness analysis的详细输出
     pub verbose: bool,
 
@@ -138,6 +141,7 @@ impl TryFrom<CompilerArgs> for Settings {
             inter_result_dir: None,
             sources: args.source.clone(),
             target: args.target.clone(),
+            dump: args.dump,
             verbose: args.verbose,
             stage,
             optimizations,

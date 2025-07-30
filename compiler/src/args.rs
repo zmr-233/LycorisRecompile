@@ -14,6 +14,10 @@ pub struct CompilerArgs {
     #[arg(short = 'o', long)]
     pub target: Option<PathBuf>,
 
+    /// Dump intermediate representations to files for each stage
+    #[arg(long)]
+    pub dump: bool,
+
     /// Turn debugging information on
     #[arg(short, long)]
     pub verbose: bool,

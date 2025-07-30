@@ -136,8 +136,9 @@ impl CompilerPipeline {
             MainPass::SSAGen(SSAGenPass::new()),
             MainPass::SSAOptimizer(SSAOptimizerPass::new()),
             MainPass::SSAToVirtRv(SSAToVirtRvPass::new()),
-            MainPass::StackLayout(StackLayoutPass::new()), // 添加新 Pass 到管线
             MainPass::Peephole(PeepholePass::new()),
+            MainPass::StackLayout(StackLayoutPass::new()), // 添加新 Pass 到管线
+            
             MainPass::RegisterAlloc(GraphColorAllocPass::new()),
             MainPass::PostAllocCleanup(PostAllocCleanupPass::new()),
             MainPass::AsmEmitter(AsmEmitterPass::new()),
@@ -156,13 +157,21 @@ impl CompilerPipeline {
         for pass in &mut self.passes {
             let stage = pass.stage();
             let start_time = self.ctx.metadata.phase_start(stage);
-            if stage > target_stage {
+            if stage > target_stage && !self.ctx.settings.dump {
                 break;
             }
 
             pass.run(&mut self.ctx)?;
 
-            if stage == target_stage {
+            if self.ctx.settings.dump {
+                // Dump 模式：为每个阶段生成带后缀的文件
+                if let Some(dump_path) =
+                    Self::get_dump_path_for_stage(stage, &self.ctx.settings.sources)
+                {
+                    Self::write_output(pass, &self.ctx, Some(&dump_path))?;
+                }
+            } else if stage == target_stage {
+                // 非 Dump 模式：只输出最终目标阶段的文件
                 Self::write_output(pass, &self.ctx, output_file.as_ref())?;
             }
 
@@ -175,6 +184,24 @@ impl CompilerPipeline {
         }
 
         Ok(&self.ctx)
+    }
+
+    /// 根据 dump 模式为特定阶段生成输出路径
+    fn get_dump_path_for_stage(stage: CompilerStage, source_path: &PathBuf) -> Option<PathBuf> {
+        let extension = match stage {
+            CompilerStage::Lexer => "lexer",
+            CompilerStage::Parser => "ast",
+            CompilerStage::SSA => "ir",
+            CompilerStage::SSAOpt => "ssa",
+            CompilerStage::VirtualASM => "vasm_no_opt",
+            CompilerStage::VirtualAsmOpt => "vasm",
+            CompilerStage::ASM => "s",
+            _ => return None, // 其他阶段没有文件输出
+        };
+
+        let mut path = source_path.clone();
+        path.set_extension(extension);
+        Some(path)
     }
 
     /// 根据output_file输出到文件/stdout
