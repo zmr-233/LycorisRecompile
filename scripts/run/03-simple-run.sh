@@ -7,12 +7,23 @@ source "$(dirname "${BASH_SOURCE[0]}")/../test/"*.sh 2>/dev/null || true
 TESTS_DIR="tests/公开样例与运行时库"
 TESTS_SELF_DIR="tests_self"
 
+# 所有要编译的测试目录
+declare -a TEST_DIRS=(
+    # "tests/公开样例与运行时库/functional"
+    # "tests/公开样例与运行时库/performance"
+    # "tests/公开样例与运行时库/hidden_functional"
+    # "tests/公开样例与运行时库/final_performance"
+    "tests_2025/functional"
+    "tests_2025/h_functional"
+    # "tests_self"
+)
+
 # 要跳过的测试
 declare -a SKIP_TESTS=(
-    "30_many_dimensions.sy" # 20s
-    "65_color.sy" # 127.56s
-    # "00_bitset1.sy"
-    # "00_bitset2.sy"
+    # "30_many_dimensions.sy" # 20s
+    # "65_color.sy" # 127.56s
+    # "00_bitset1.sy" # 3578552ms
+    # "00_bitset2.sy" # 7066447ms
     # "00_bitset3.sy"
 )
 
@@ -21,12 +32,15 @@ suffix_by() {
     case "$stage" in
         "parser")
             echo "ast"
-            ;;
+            ;; 
         "ssa")
             echo "ssa"
             ;;
         "interp")
             echo "interp"
+            ;;
+        "lir")
+            echo "lir"
             ;;
         *)
             echo "ast"
@@ -34,80 +48,31 @@ suffix_by() {
     esac
 }
 
-compile_tests() {
-    local start_time=$SECONDS
-    local stage=${1:="parser"}
-    local suffix=$(suffix_by "$stage")
-    RUSTFLAGS="-A warnings" cargo build || { ERROR "编译器构建失败"; return 1; }
+# 处理单个测试目录
+process_test_directory() {
+    local test_dir="$1"
+    local stage="$2"
+    local suffix="$3"
+    local success_count_ref="$4"
+    local failure_count_ref="$5"
+    local failed_tests_ref="$6"
     
-    local success_count=0
-    local failure_count=0
-    local failed_tests=()
-
-    for category in functional performance hidden_functional final_performance; do
-    # for category in functional; do
-        NOTE "----- $category ----"
-        if [ -d "$TESTS_DIR/$category" ]; then
-            for sy_file in "$TESTS_DIR/$category"/*.sy; do
-                if [ -f "$sy_file" ]; then
-                    local target_file="${sy_file%.sy}.${suffix}"
-                    local log_file="${sy_file%.sy}.log"
-                    local test_name
-                    test_name=$(basename "$sy_file")
-                    # 检查是否需要跳过测试
-                    if [[ " ${SKIP_TESTS[@]} " =~ " $test_name " ]]; then
-                        WARN "$test_name -- Skipped"
-                        continue
-                    fi
-                    
-                    # 解释器批量测试模式：需要.out文件才执行
-                    if [ "$stage" = "interp" ]; then
-                        local out_file="${sy_file%.sy}.out"
-                        if [ ! -f "$out_file" ]; then
-                            WARN "$test_name -- Skipped -- no .out"
-                            continue
-                        fi
-                    fi
-                    
-                    # 构造额外参数
-                    local extra_args=""
-                    if [ "$stage" = "interp" ]; then
-                        local in_file="${sy_file%.sy}.in"
-                        local out_file="${sy_file%.sy}.out"
-                        if [ -f "$in_file" ]; then
-                            extra_args="$extra_args --target-stdin $in_file"
-                        fi
-                        extra_args="$extra_args --target-stdout $out_file"
-                    fi
-                    
-                    if RUST_BACKTRACE=1 RUST_LOG=info RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" $extra_args > "$log_file" 2>&1; then
-                        local timing_line
-                        timing_line=$(grep -E '\\e\[90m\[.*ms\]' "$log_file" | tail -1)
-                        if [ -n "$timing_line" ]; then
-                            SUCCESS "$test_name -- $timing_line"
-                        else
-                            SUCCESS "$test_name -- No timing information found"
-                        fi
-                        ((success_count++))
-                    else
-                        ERROR "$test_name -- Compilation failed!"
-                        ((failure_count++))
-                        failed_tests+=("$test_name")
-                    fi
-                fi
-            done
-        fi
-    done
-
-    # 处理 tests_self 目录
-    NOTE "----- tests_self ----"
-    if [ -d "$TESTS_SELF_DIR" ]; then
-        for sy_file in "$TESTS_SELF_DIR"/*.sy; do
+    local dir_name=$(basename "$test_dir")
+    NOTE "----- $dir_name ----"
+    
+    if [ -d "$test_dir" ]; then
+        for sy_file in "$test_dir"/*.sy; do
             if [ -f "$sy_file" ]; then
                 local target_file="${sy_file%.sy}.${suffix}"
                 local log_file="${sy_file%.sy}.log"
                 local test_name
                 test_name=$(basename "$sy_file")
+                
+                # 检查是否需要跳过测试
+                if [[ " ${SKIP_TESTS[@]} " =~ " $test_name " ]]; then
+                    WARN "$test_name -- Skipped"
+                    continue
+                fi
                 
                 # 解释器批量测试模式：需要.out文件才执行
                 if [ "$stage" = "interp" ]; then
@@ -137,15 +102,31 @@ compile_tests() {
                     else
                         SUCCESS "$test_name -- No timing information found"
                     fi
-                    ((success_count++))
+                    eval "$success_count_ref=\$((\$$success_count_ref + 1))"
                 else
                     ERROR "$test_name -- Compilation failed!"
-                    ((failure_count++))
-                    failed_tests+=("$test_name")
+                    eval "$failure_count_ref=\$((\$$failure_count_ref + 1))"
+                    eval "$failed_tests_ref+=('$test_name')"
                 fi
             fi
         done
     fi
+}
+
+compile_tests() {
+    local start_time=$SECONDS
+    local stage=${1:-"parser"}
+    local suffix=$(suffix_by "$stage")
+    RUSTFLAGS="-A warnings" cargo build || { ERROR "编译器构建失败"; return 1; }
+    
+    local success_count=0
+    local failure_count=0
+    local failed_tests=()
+
+    # 遍历所有测试目录
+    for test_dir in "${TEST_DIRS[@]}"; do
+        process_test_directory "$test_dir" "$stage" "$suffix" "success_count" "failure_count" "failed_tests"
+    done
 
     local duration=$((SECONDS - start_time))
     local skipped_count=${#SKIP_TESTS[@]}
@@ -176,15 +157,12 @@ compile_tests() {
 
 
 clean_tests() {
-    for category in functional performance hidden_functional final_performance test_single; do
-        if [ -d "$TESTS_DIR/$category" ]; then
-            rm -f "$TESTS_DIR/$category"/*.ast "$TESTS_DIR/$category"/*.log "$TESTS_DIR/$category"/*.ssa "$TESTS_DIR/$category"/*.interp
+    # 清理所有测试目录
+    for test_dir in "${TEST_DIRS[@]}"; do
+        if [ -d "$test_dir" ]; then
+            rm -f "$test_dir"/*.ast "$test_dir"/*.log "$test_dir"/*.ssa "$test_dir"/*.interp
         fi
     done
-    # 清理 tests_self 目录
-    if [ -d "$TESTS_SELF_DIR" ]; then
-        rm -f "$TESTS_SELF_DIR"/*.ast "$TESTS_SELF_DIR"/*.log "$TESTS_SELF_DIR"/*.ssa "$TESTS_SELF_DIR"/*.interp
-    fi
     SUCCESS "Cleaned up all!"
 }
 
@@ -204,6 +182,10 @@ main() {
             ;;
         "interp")
             compile_tests "interp"
+            return $?
+            ;;
+        "lir")
+            compile_tests "lir"
             return $?
             ;;
         "run-file")
