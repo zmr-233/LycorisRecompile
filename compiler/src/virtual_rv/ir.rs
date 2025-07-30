@@ -6,11 +6,10 @@
 //! 其设计深受 RISC-V 架构（特别是 RV64）的启发，拥有独立的整数和浮点虚拟寄存器，
 //! 以及能够直接映射到真实硬件能力的指令集。
 
-use crate::prelude::*;
+use crate::{prelude::*, register_alloc::PhysicalReg};
 use crate::register_alloc::liveness::LiveReg;
 use crate::ssa::ir as ssa;
-use std::collections::HashMap;
-use std::fmt;
+use std::collections::{HashMap, HashSet};
 
 //==============================================================================
 // 核心标识符
@@ -133,9 +132,9 @@ pub enum VirtRvInst {
 
     // --- 转换与移动 ---
     SextW(Slot, Slot),
-     Neg(Slot, Slot),
-    FcvtSW(FSlot, Slot), // f-dest, i-src
-     FcvtWS(Slot, FSlot, ssa::RoundMode), // i-dest, f-src 添加舍入模式
+    Neg(Slot, Slot),
+    FcvtSW(FSlot, Slot),                 // f-dest, i-src
+    FcvtWS(Slot, FSlot, ssa::RoundMode), // i-dest, f-src 添加舍入模式
     Mv(Slot, Slot),
     FmvS(FSlot, FSlot),
     FmvXW(FSlot, Slot),
@@ -233,6 +232,8 @@ pub struct FuncLayout {
     /// 新增：仅用于溢出槽的区域大小。
     /// ：将此字段设为 pub，以便 PostAllocCleanupPass 可以访问。
     pub spill_area_size: u32,
+    /// 新增：存储此函数实际使用的被调用者保存寄存器集合。
+    pub used_callee_saved: HashSet<PhysicalReg>,
 }
 
 // 新增：为 FuncLayout 实现方法

@@ -10,6 +10,7 @@ use crate::{
         memoryssa_pass::{MemorySSAAnalysis, MemorySSAOptimizer},
         spill_cost_analysis_pass::SpillCostAnalysisPass,
         CSE_pass::CsePass,
+        inlining_pass::InliningPass,
     },
     prelude::*,
 };
@@ -62,12 +63,14 @@ impl SSAOptimizerPass {
                 Box::new(DcePass::new()),
 
                 // --- 3. 控制流图优化 ---
-              Box::new(FunctionSimplificationPass::new()),
-                //Box::new(CFGSimplificationPass::new()), // 建议启用
+             
+              Box::new(InliningPass::new()),
+               Box::new(FunctionSimplificationPass::new()),
+                //Box::new(CFGSimplificationPass::new()),
 
                 // --- 4. 内存优化 ---
                 Box::new(MemorySSAAnalysis::new()),
-                Box::new(MemorySSAOptimizer::new()),
+               Box::new(MemorySSAOptimizer::new()),
                 //Box::new(InstCombinePass::new()),
                 Box::new(DcePass::new()),
 

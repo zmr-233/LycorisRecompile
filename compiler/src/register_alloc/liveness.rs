@@ -206,10 +206,13 @@ impl fmt::Display for LiveReg {
 impl LiveReg {
     /// 检查寄存器是否是虚拟的（即槽号超出了物理寄存器的范围）。
     pub fn is_virtual(&self) -> bool {
-        const NUM_PHYS_REGS: u32 = 64; // 32 int + 32 float
+        // 修复：虚拟寄存器的槽号从32开始，因为物理寄存器占用了0-31。
+        // RISC-V 有32个整数寄存器和32个浮点寄存器。
+        // 任何一种类型的槽号大于等于32都代表一个虚拟寄存器。
+        const NUM_PHYS_REGS_PER_FILE: u32 = 32;
         match self {
-            LiveReg::Int(s) => s.0 >= NUM_PHYS_REGS,
-            LiveReg::Float(f) => f.0 >= NUM_PHYS_REGS,
+            LiveReg::Int(s) => s.0 >= NUM_PHYS_REGS_PER_FILE,
+            LiveReg::Float(f) => f.0 >= NUM_PHYS_REGS_PER_FILE,
         }
     }
 }

@@ -7,7 +7,11 @@ use std::collections::{HashMap, HashSet};
 
 const LOOP_NEST_WEIGHT: u32 = 10;
 /// 为跨函数调用活跃的变量增加的额外成本。
-const CALL_LIVE_BONUS: u32 = 50;
+/// 修复：将此值从 50 大幅降低。一个巨大的奖励会阻止分配器做出
+/// “在调用点周围进行局部溢出”的明智选择，从而强制它使用昂贵的
+/// 被调用者保存寄存器，导致栈帧膨胀。
+/// 将其设置为一个较小的值，允许循环深度成为更主要的成本驱动因素。
+const CALL_LIVE_BONUS: u32 = 30;
 
 /// 对单个函数执行溢出成本分析。
 pub struct SpillCostAnalyzer<'a> {

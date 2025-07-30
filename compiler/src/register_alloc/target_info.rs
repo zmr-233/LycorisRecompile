@@ -177,7 +177,7 @@ impl TargetInfo {
             .filter(|&r| r != Ra && r != S0)
             // --- 关键：为 Rewriter 保留 t5 和 t6 ---
             // 这两个寄存器将永远不会被分配器分配，从而避免了冲突。
-            .filter(|&r| r != T5 && r != T6)
+           // .filter(|&r| r != T5 && r != T6)
             .collect();
 
         let allocatable_float_regs = caller_saved_float_list
@@ -185,7 +185,7 @@ impl TargetInfo {
             .chain(callee_saved_float_list.iter())
             .copied()
             // --- 关键：同样为 Rewriter 保留 ft10 和 ft11 ---
-            .filter(|&r| r != Ft10 && r != Ft11)
+            //.filter(|&r| r != Ft10 && r != Ft11)
             .collect();
 
         Self {

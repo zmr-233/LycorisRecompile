@@ -11,7 +11,7 @@ use crate::{
         liveness::{LiveReg, LiveRegSet},
         target_info::{PhysicalReg, TargetInfo},
     },
-    virtual_rv::ir::{FSlot, Slot, VirtRvFunc, VirtRvInst},
+    virtual_rv::ir::{FSlot, Slot, VirtRvFunc, VirtRvInst, VirtRvTerm},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -37,6 +37,8 @@ pub struct Node {
     pub color: Option<PhysicalReg>,
     /// 溢出此寄存器的成本。使用 f32 以便后续计算 `cost/degree`。
     pub spill_cost: f32,
+    /// 新增：标记此节点是否跨调用点活跃。
+    pub live_across_call: bool,
 }
 
 impl Node {
@@ -50,6 +52,7 @@ impl Node {
             alias: None,
             color: None,
             spill_cost: 0.0,
+            live_across_call: false,
         }
     }
 }
@@ -115,7 +118,7 @@ impl InterferenceGraph {
             }
         }
 
-        // 3. 新增：为跨调用点的活跃区间添加与调用者保存寄存器的干扰。
+        // 3. 新增：为跨调用点的活跃区间添加与调用者保存寄存器的干扰，并设置标志。
         let caller_saved_general_pregs: Vec<_> = target
             .caller_saved_general
             .iter()
@@ -151,8 +154,10 @@ impl InterferenceGraph {
                             .iter()
                             .any(|r| r.start <= inst_index && inst_index + 2 <= r.end)
                         {
+                            let vreg = LiveReg::Int(Slot(i as u32));
+                            graph.get_node_mut(vreg).live_across_call = true;
                             for &preg in &caller_saved_general_pregs {
-                                graph.add_edge(LiveReg::Int(Slot(i as u32)), preg);
+                                graph.add_edge(vreg, preg);
                             }
                         }
                     }
@@ -162,9 +167,34 @@ impl InterferenceGraph {
                             .iter()
                             .any(|r| r.start <= inst_index && inst_index + 2 <= r.end)
                         {
+                            let vreg = LiveReg::Float(FSlot(i as u32));
+                            graph.get_node_mut(vreg).live_across_call = true;
                             for &preg in &caller_saved_float_pregs {
-                                graph.add_edge(LiveReg::Float(FSlot(i as u32)), preg);
+                                graph.add_edge(vreg, preg);
                             }
+                        }
+                    }
+                }
+            }
+
+            // 关键修复：同样处理终结符中的调用
+            if matches!(&block.term, crate::virtual_rv::ir::VirtRvTerm::TailCall { .. } | crate::virtual_rv::ir::VirtRvTerm::TailCallIndirect { .. }) {
+                let term_index = intervals.block_boundaries[&label].1 - 2;
+                for (i, interval) in intervals.int_intervals.iter().enumerate() {
+                    if interval.ranges.iter().any(|r| r.start <= term_index && term_index < r.end) {
+                        let vreg = LiveReg::Int(Slot(i as u32));
+                        graph.get_node_mut(vreg).live_across_call = true;
+                        for &preg in &caller_saved_general_pregs {
+                            graph.add_edge(vreg, preg);
+                        }
+                    }
+                }
+                for (i, interval) in intervals.float_intervals.iter().enumerate() {
+                    if interval.ranges.iter().any(|r| r.start <= term_index && term_index < r.end) {
+                        let vreg = LiveReg::Float(FSlot(i as u32));
+                        graph.get_node_mut(vreg).live_across_call = true;
+                        for &preg in &caller_saved_float_pregs {
+                            graph.add_edge(vreg, preg);
                         }
                     }
                 }

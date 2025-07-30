@@ -226,10 +226,12 @@ impl PostAllocCleanupPass {
     /// 为函数生成序言和尾声。
     fn generate_prologue_epilogue(func: &mut VirtRvFunc, target: &TargetInfo) {
         // --- 1. 收集需要保存的寄存器 和 新增：计算传出参数所需的最大栈空间 ---
-        let mut used_int_callee_saved = HashSet::new();
-        let mut used_float_callee_saved = HashSet::new();
         let mut has_call = false;
         let mut max_outgoing_arg_stack_size = 0u32;
+
+        // 关键修复：不再扫描整个函数来确定使用的寄存器。
+        // 直接从 func.layout 中读取由分配器确定的集合。
+        let mut used_callee_saved = func.layout.used_callee_saved.clone();
 
         for block in func.blocks.values() {
             let mut current_outgoing_size = 0;
@@ -248,29 +250,19 @@ impl PostAllocCleanupPass {
                         current_outgoing_size += 8;
                     }
                 }
-                let (uses, defs) = crate::register_alloc::liveness::get_inst_use_def(inst, target);
-                for reg in uses.into_iter().chain(defs) {
-                    if let Some(preg) = reg.to_physical_reg() {
-                        if target.callee_saved_general.contains(&preg) {
-                            used_int_callee_saved.insert(preg);
-                        } else if target.callee_saved_float.contains(&preg) {
-                            used_float_callee_saved.insert(preg);
-                        }
-                    }
-                }
+                // 移除旧的扫描逻辑
             }
         }
 
         if has_call {
-            used_int_callee_saved.insert(PhysicalReg::Ra);
+            used_callee_saved.insert(PhysicalReg::Ra);
         }
 
         let locals_size = func.layout.locals_total_size;
         // 关键：从正确的字段 `spill_area_size` 读取溢出区大小。
         let spill_size = func.layout.spill_area_size;
 
-        let needs_stack_frame = !used_int_callee_saved.is_empty()
-            || !used_float_callee_saved.is_empty()
+        let needs_stack_frame = !used_callee_saved.is_empty()
             || locals_size > 0
             || spill_size > 0
             || max_outgoing_arg_stack_size > 0; // 新增条件
@@ -279,27 +271,23 @@ impl PostAllocCleanupPass {
             return;
         }
 
-        used_int_callee_saved.insert(target.frame_pointer_reg);
-        let mut int_regs_to_save: Vec<_> = used_int_callee_saved.into_iter().collect();
-        int_regs_to_save.sort_unstable();
-        let mut float_regs_to_save: Vec<_> = used_float_callee_saved.into_iter().collect();
-        float_regs_to_save.sort_unstable();
+        used_callee_saved.insert(target.frame_pointer_reg);
+        // 将 HashSet 转换为 Vec 以便排序
+        let mut regs_to_save: Vec<_> = used_callee_saved.into_iter().collect();
+        regs_to_save.sort_unstable();
 
         // --- 2. 计算最终栈帧布局 ---
-        let saved_int_regs_size = (int_regs_to_save.len() * 8) as u32;
-        let saved_float_regs_size = (float_regs_to_save.len() * 8) as u32;
-        let saved_regs_total_size = saved_int_regs_size + saved_float_regs_size;
+        let saved_regs_size = (regs_to_save.len() * 8) as u32;
 
         // --- 修改开始: 在总栈大小中包含传出参数空间 ---
         let total_stack_size =
-            (saved_regs_total_size + locals_size + spill_size + max_outgoing_arg_stack_size + 15)
-                & !15;
+            (saved_regs_size + locals_size + spill_size + max_outgoing_arg_stack_size + 15) & !15;
         // --- 修改结束 ---
         func.layout.stack_size = total_stack_size;
 
         // --- 3. 修正局部变量和溢出槽的偏移量 ---
         // 局部变量和溢出槽需要向下移动，为保存寄存器的区域腾出空间。
-        Self::patch_variable_offsets(func, target, saved_regs_total_size as i32);
+        Self::patch_variable_offsets(func, target, saved_regs_size as i32);
 
         // --- 4. 生成序言 ---
         let mut prologue = Vec::new();
@@ -307,19 +295,19 @@ impl PostAllocCleanupPass {
         let fp = target.frame_pointer_reg;
         Self::emit_large_stack_adjust(&mut prologue, sp, -(total_stack_size as i32));
 
-        let mut saved_int_reg_offsets = HashMap::new();
-        let mut saved_float_reg_offsets = HashMap::new();
+        let mut saved_reg_offsets = HashMap::new();
         let mut current_offset = total_stack_size as i32;
 
-        for &preg in &int_regs_to_save {
+        for &preg in &regs_to_save {
             current_offset -= 8;
-            saved_int_reg_offsets.insert(preg, current_offset);
-            Self::emit_large_offset_store(&mut prologue, preg, sp, current_offset);
-        }
-        for &preg in &float_regs_to_save {
-            current_offset -= 8;
-            saved_float_reg_offsets.insert(preg, current_offset);
-            Self::emit_large_offset_float_store(&mut prologue, preg, sp, current_offset);
+            saved_reg_offsets.insert(preg, current_offset);
+            // 关键修复：根据寄存器的数值范围判断其类型，而不是集合成员资格。
+            // 整数寄存器 (x0-x31) 的值 < 32，浮点寄存器 (f0-f31) 的值 >= 32。
+            if (preg as u32) < 32 {
+                Self::emit_large_offset_store(&mut prologue, preg, sp, current_offset);
+            } else {
+                Self::emit_large_offset_float_store(&mut prologue, preg, sp, current_offset);
+            }
         }
 
         prologue.push(VirtRvInst::Addi(
@@ -356,13 +344,14 @@ impl PostAllocCleanupPass {
                 }
                 */
 
-                for &preg in float_regs_to_save.iter().rev() {
-                    let offset = saved_float_reg_offsets[&preg];
-                    Self::emit_large_offset_float_load(&mut epilogue_insts, preg, sp, offset);
-                }
-                for &preg in int_regs_to_save.iter().rev() {
-                    let offset = saved_int_reg_offsets[&preg];
-                    Self::emit_large_offset_load(&mut epilogue_insts, preg, sp, offset);
+                for &preg in regs_to_save.iter().rev() {
+                    let offset = saved_reg_offsets[&preg];
+                    // 关键修复：同样，在这里也使用数值范围来判断类型。
+                    if (preg as u32) < 32 {
+                        Self::emit_large_offset_load(&mut epilogue_insts, preg, sp, offset);
+                    } else {
+                        Self::emit_large_offset_float_load(&mut epilogue_insts, preg, sp, offset);
+                    }
                 }
 
                 Self::emit_large_stack_adjust(&mut epilogue_insts, sp, total_stack_size as i32);

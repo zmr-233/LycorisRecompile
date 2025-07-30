@@ -311,23 +311,42 @@ impl GraphColorAllocPass {
     /// 在成功分配后，更新函数的布局信息。
     fn update_func_layout(
         &self,
-        _func: &mut VirtRvFunc,
+        func: &mut VirtRvFunc,
         // 优化：接收 Vec 切片
         int_allocations: &[Option<PhysicalReg>],
         float_allocations: &[Option<PhysicalReg>],
         target_info: &TargetInfo,
     ) {
         let mut used_callee_saved = HashSet::<PhysicalReg>::new();
-        // 优化：迭代两个 Vec
-        for phys_reg_opt in int_allocations.iter().chain(float_allocations.iter()) {
-            if let Some(phys_reg) = phys_reg_opt {
-                if target_info.callee_saved_general.contains(phys_reg)
-                    || target_info.callee_saved_float.contains(phys_reg)
-                {
-                    used_callee_saved.insert(*phys_reg);
+
+        // 关键修复：只检查分配给 *真实* 虚拟寄存器的物理寄存器。
+        // 我们通过 `vreg.is_virtual()` 来过滤掉那些代表物理寄存器本身的节点。
+        // 这可以防止因将物理寄存器建模为图节点而导致所有被调用者保存寄存器
+        // 都被错误地保存到栈上。
+
+        // 迭代整数分配
+        for (i, preg_opt) in int_allocations.iter().enumerate() {
+            let vreg = LiveReg::Int(Slot(i as u32));
+            if vreg.is_virtual() {
+                if let Some(phys_reg) = preg_opt {
+                    if target_info.callee_saved_general.contains(phys_reg) {
+                        used_callee_saved.insert(*phys_reg);
+                    }
                 }
             }
         }
-        // 后续逻辑保持不变
+        // 迭代浮点分配
+        for (i, preg_opt) in float_allocations.iter().enumerate() {
+            let vreg = LiveReg::Float(FSlot(i as u32));
+            if vreg.is_virtual() {
+                if let Some(phys_reg) = preg_opt {
+                    if target_info.callee_saved_float.contains(phys_reg) {
+                        used_callee_saved.insert(*phys_reg);
+                    }
+                }
+            }
+        }
+
+        func.layout.used_callee_saved = used_callee_saved;
     }
 }

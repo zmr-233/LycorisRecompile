@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 pub use rewriter::Rewriter;
 
 /// 为防止内部着色循环卡死而设置的最大迭代次数。
-const MAX_IRC_MAIN_LOOP_ITERATIONS: u32 = 10_000;
+const MAX_IRC_MAIN_LOOP_ITERATIONS: u32 = 10000;
 
 /// 分配器运行后的结果。
 pub struct AllocatorResult {
@@ -154,16 +154,23 @@ impl<'a> Allocator<'a> {
                     self.select_spill();
                 }
             }
+        }
 
-            for reg in self.simplify_worklist.iter() {
-                self.select_stack.push(reg);
-            }
-            for reg in self.freeze_worklist.iter() {
-                self.select_stack.push(reg);
-            }
-            for reg in self.spill_worklist.iter() {
-                self.select_stack.push(reg);
-            }
+        // 关键修复 2：将这段逻辑移出 `if timed_out` 块。
+        // 无论主循环是正常完成还是超时，我们都需要将所有仍在工作列表中的
+        // 节点（理论上此时应该只有 simplify_worklist 中有，因为 freeze 和 spill
+        // 列表中的节点最终都会被简化）移动到 select_stack 中。
+        // 注意：在正常完成的情况下，所有工作列表都应为空，select_stack 已经
+        // 在 simplify/select_spill 中被填充。此代码块主要作为
+        // 超时路径和未来潜在错误的健壮性保障。
+        for reg in self.simplify_worklist.iter() {
+            self.select_stack.push(reg);
+        }
+        for reg in self.freeze_worklist.iter() {
+            self.select_stack.push(reg);
+        }
+        for reg in self.spill_worklist.iter() {
+            self.select_stack.push(reg);
         }
 
         compiler_log!(trace, stage, "Finished IRC main loop, assigning colors.");
@@ -182,6 +189,12 @@ impl<'a> Allocator<'a> {
             node.degree = usize::MAX;
         }
 
+        // 关键修复 1：移除这个错误的循环。
+        // 这个循环错误地将所有可分配的物理寄存器当作预着色节点加入图中，
+        // 即使它们在当前函数中并未被使用。这导致 `is_precolored` 对所有节点
+        // 返回 true，从而阻止了任何节点被加入工作列表，使分配器主循环失效。
+        // 正确的预着色（针对函数参数、返回值等）已经由传入的 `precolored_map` 处理。
+        /*
         for preg in self
             .target
             .allocatable_general_regs
@@ -200,12 +213,24 @@ impl<'a> Allocator<'a> {
             node.color = Some(*preg);
             node.degree = usize::MAX;
         }
+        */
 
         for &reg in &self.graph.registers {
             if !self.is_precolored(reg) {
-                let k = self.get_k(reg);
-                // 优化：直接使用 get_node
                 let node = self.graph.get_node(reg);
+
+                // --- 优化：为跨调用点活跃的节点使用更严格的 K 值 ---
+                // 对于跨调用点活跃的节点，它们只能被分配到被调用者保存的寄存器中，
+                // 因此它们的“可用颜色数” K 更小。
+                let k = if node.live_across_call {
+                    match reg {
+                        LiveReg::Int(_) => self.target.callee_saved_general.len(),
+                        LiveReg::Float(_) => self.target.callee_saved_float.len(),
+                    }
+                } else {
+                    self.get_k(reg) // 使用完整的可分配寄存器数量
+                };
+
                 if node.degree >= k {
                     self.spill_worklist.insert(reg);
                 } else if self.is_move_related(reg) {
@@ -321,10 +346,23 @@ impl<'a> Allocator<'a> {
             }
         }
 
-        while let Some(n) = self.select_stack.pop() {
+             while let Some(n) = self.select_stack.pop() {
             let k = self.get_k(n);
-            let allocatable_regs = self.get_allocatable_regs(n);
-            let mut ok_colors: HashSet<_> = allocatable_regs.iter().copied().collect();
+
+            // --- 关键修复：根据 live_across_call 标志直接限制颜色池 ---
+            let node = self.graph.get_node(n);
+            let mut ok_colors: HashSet<PhysicalReg> = if node.live_across_call {
+                // 如果此虚拟寄存器跨调用点活跃，它只能被分配到被调用者保存的寄存器中。
+                let reg_pool = match n {
+                    LiveReg::Int(_) => &self.target.callee_saved_general,
+                    LiveReg::Float(_) => &self.target.callee_saved_float,
+                };
+                reg_pool.iter().copied().collect()
+            } else {
+                // 否则，可以使用所有可分配的寄存器。
+                self.get_allocatable_regs(n).iter().copied().collect()
+            };
+            // --- 修复结束 ---
 
             let mut neighbor_colors = HashMap::new();
             // 优化：使用 get_node
@@ -400,9 +438,29 @@ impl<'a> Allocator<'a> {
                     }
                 }
 
-                // 如果没有找到偏向的颜色，则使用原来的方法
+                // 如果没有找到偏向的颜色，则使用新的、有偏好的选择策略
                 if !color_found {
-                    let color = *ok_colors.iter().next().unwrap();
+                    let mut chosen_color: Option<PhysicalReg> = None;
+
+                    // 1. 优先选择调用者保存的寄存器
+                    for &color in ok_colors.iter() {
+                        if self.target.caller_saved_general.contains(&color)
+                            || self.target.caller_saved_float.contains(&color)
+                        {
+                            chosen_color = Some(color);
+                            break;
+                        }
+                    }
+
+                    // 2. 如果没有可用的调用者保存寄存器，再选择任意一个可用的颜色
+                    //    (这必然是一个被调用者保存的寄存器)
+                    if chosen_color.is_none() {
+                        chosen_color = ok_colors.iter().next().copied();
+                    }
+
+                    // 3. 分配选择的颜色
+                    //    `chosen_color` 此时必然是 Some, 因为 `ok_colors` 非空
+                    let color = chosen_color.unwrap();
                     match n {
                         LiveReg::Int(s) => int_allocations[s.0 as usize] = Some(color),
                         LiveReg::Float(f) => float_allocations[f.0 as usize] = Some(color),

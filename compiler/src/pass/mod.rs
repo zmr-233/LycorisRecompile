@@ -9,3 +9,4 @@ pub mod CFG_simplification_pass;
 pub mod function_simplification_pass;
 pub mod CSE_pass;
 pub mod reassociation_pass;
+pub mod inlining_pass;
