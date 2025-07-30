@@ -4,105 +4,13 @@
 //! - FunctionBuilder 用于构建单个函数
 //! - FuncInstBuilder 块级别的指令构建器
 
+use super::ctx::*;
 use super::dfg::*;
 use super::function::*;
-use super::globals::*;
 use super::inst_builder::*;
 use super::ir::*;
-use super::ssa_builder::*;
 use crate::prelude::*;
 use core::panic;
-
-//==============================================================================
-// BuilderContext
-//==============================================================================
-
-/// 构建器上下文 - 可在多个函数构建间复用
-#[derive(Debug)]
-pub struct BuilderContext {
-    /// 符号名管理 - 统一管理所有NameRef
-    pub names: Names,
-    /// 符号类型
-    pub name_types: RefSecMap<NameRef, Type>,
-    /// 外部函数信息
-    pub ext_funcs: RefSparseMap<FuncRef, ExtFuncData>,
-    /// 全局符号
-    pub globals: RefSparseMap<Global, GlobalData>,
-    /// 类型池
-    pub type_dims: U32OptVecPool,
-
-    // === SSA 构建相关 ===
-    /// 核心构建器
-    pub ssa_builder: SSABuilder,
-
-    // === 构建时状态 ===
-    /// 循环上下文栈 - (continue_block, break_block)
-    loop_stack: Vec<(Block, Block)>,
-    /// 当前块
-    current_block: Option<Block>,
-}
-
-impl BuilderContext {
-    /// 创建新的构建上下文
-    pub fn new() -> Self {
-        let mut names = RefMap::new();
-        // 插入占位符到names，确保第一个值是0
-        let placeholder_name: NameRef = names.intern_owned("###PLACEHOLDER###".to_string());
-        assert_eq!(placeholder_name.index(), 1, "占位符名称的索引必须是0");
-
-        Self {
-            names: Names(names),
-            name_types: RefSecMap::new(),
-            ext_funcs: RefSparseMap::new(),
-            globals: RefSparseMap::new(),
-            type_dims: U32OptVecPool::new(),
-            ssa_builder: SSABuilder::new(),
-            loop_stack: Vec::new(),
-            current_block: None,
-        }
-    }
-
-    /// 清理状态以便复用
-    pub fn clear(&mut self) {
-        // 只清理构建时状态，保留全局信息
-        self.ssa_builder.clear();
-        self.loop_stack.clear();
-        self.current_block = None;
-    }
-
-    /// 从数组指针ptr的name_ref中获取token的name_ref
-    pub fn name_ref_token_ref(&mut self, ptr_ref: NameRef) -> NameRef {
-        let ptr_s = self.names.ref_name(ptr_ref).to_string();
-        self.make_token_ref(ptr_s)
-    }
-
-    /// 从数组指针ptr的数组名构造并获取token的name_ref
-    pub fn make_token_ref<S: AsRef<str>>(&mut self, s: S) -> NameRef {
-        let token_name = format!("{}#mem", s.as_ref());
-        self.name_ref_owned(token_name)
-    }
-
-    /// 获取或创建名称引用
-    pub fn name_ref<S: AsRef<str>>(&mut self, s: S) -> NameRef {
-        self.names.name_ref(s)
-    }
-
-    /// 获取或创建名称引用（拥有所有权）
-    pub fn name_ref_owned(&mut self, name: String) -> NameRef {
-        self.names.name_ref_owned(name)
-    }
-
-    /// 获取名称字符串
-    pub fn ref_name(&self, name_ref: NameRef) -> &str {
-        self.names.ref_name(name_ref)
-    }
-
-    /// 创建类型维度
-    /// TODO: 激进使用 intern 进行去重
-    pub fn make_u32optvec(&mut self, vec: U32OptVecData) -> U32OptVec {
-        self.type_dims.intern_owned(vec)
-    }
-}
 
 //==============================================================================
 // FunctionBuilder - 函数级构建器
@@ -113,12 +21,12 @@ pub struct FunctionBuilder<'a> {
     /// 正在构建的函数
     pub func: &'a mut Function,
     /// 构建上下文
-    pub ctx: &'a mut BuilderContext,
+    pub ctx: &'a mut CoreContext,
 }
 
 impl<'a> FunctionBuilder<'a> {
     /// 创建新的函数构建器 -- 自动从ctx中获取收集的函数签名
-    pub fn new(func: &'a mut Function, ctx: &'a mut BuilderContext) -> Self {
+    pub fn new(func: &'a mut Function, ctx: &'a mut CoreContext) -> Self {
         ctx.clear(); // 清理之前的构建状态
         // func.signature = ctx.ext_funcs.
         let func_ref = ctx.name_ref(&func.name);
@@ -580,14 +488,3 @@ impl<'short, 'long> InstBuilderBase<'short> for FuncInstBuilder<'short, 'long> {
 }
 
 impl<'short, 'long> InstBuilder<'short> for FuncInstBuilder<'short, 'long> {}
-
-//==============================================================================
-// 辅助函数
-//==============================================================================
-
-impl BuilderContext {
-    /// 检查是否为空（用于调试）
-    pub fn is_empty(&self) -> bool {
-        self.ssa_builder.is_empty() && self.loop_stack.is_empty() && self.current_block.is_none()
-    }
-}

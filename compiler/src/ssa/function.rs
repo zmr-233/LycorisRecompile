@@ -1,5 +1,5 @@
 //! SSA 函数定义
-use super::builder::BuilderContext;
+use super::ctx::*;
 use super::dfg::*;
 use super::ir::*;
 use crate::parser::ast;
@@ -13,7 +13,7 @@ pub struct ExtFuncData {
 }
 
 impl ExtFuncData {
-    pub fn declare_extfunc(func_decl: &ast::FuncDecl, ctx: &mut BuilderContext) {
+    pub fn declare_extfunc(func_decl: &ast::FuncDecl, ctx: &mut CoreContext) {
         let signature = FuncSignature::make_signature(func_decl, ctx);
         let extfunc = Self {
             name: func_decl.name.clone(),
@@ -62,7 +62,7 @@ impl FuncSignature {
     }
 
     /// 制作函数签名
-    pub fn make_signature(func_decl: &ast::FuncDecl, ctx: &mut BuilderContext) -> Self {
+    pub fn make_signature(func_decl: &ast::FuncDecl, ctx: &mut CoreContext) -> Self {
         use super::ast_to_ssa;
         let mut sig = FuncSignature::new();
         if func_decl.return_type != ast::BaseType::Void {
@@ -124,7 +124,7 @@ impl Function {
     }
 
     /// 推导指令结果类型
-    pub fn infer_inst_result_types(&self, inst: Inst, ctx: &mut BuilderContext) -> Vec<Type> {
+    pub fn infer_inst_result_types(&self, inst: Inst, ctx: &mut CoreContext) -> Vec<Type> {
         if let Some(inst_data) = self.dfg.insts.get(inst) {
             match inst_data {
                 InstructionData::Binary { op, lhs, .. } => {

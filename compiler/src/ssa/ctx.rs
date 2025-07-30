@@ -1,13 +1,17 @@
-//! 上下文
+//! 核心上下文 & 函数上下文
 //!
+//! - CoreContext: 全局核心上下文，但是会带有一大堆构建完SSA就没用的东西
+//! - FuncContext: 函数级上下文，包含了函数的所有信息
+//!
+//! 理论上这玩意用个Arc就能并行编译了，有谁去试试 :)
 
-use super::builder::*;
 use super::cfg::*;
 use super::domtree::*;
 use super::function::*;
 use super::globals::*;
 use super::ir::*;
 use super::loop_analysis::*;
+use super::ssa_builder::*;
 use crate::prelude::*;
 
 //==============================================================================
@@ -26,21 +30,49 @@ pub struct CoreContext {
     pub globals: RefSparseMap<Global, GlobalData>,
     /// 类型池
     pub type_dims: U32OptVecPool,
+
+    // === SSA 构建相关 ===
+    /// 核心构建器
+    pub ssa_builder: SSABuilder,
+
+    // === 构建时状态 ===
+    /// 循环上下文栈 - (continue_block, break_block)
+    pub loop_stack: Vec<(Block, Block)>,
+    /// 当前块
+    pub current_block: Option<Block>,
 }
 
 impl CoreContext {
+    /// 创建新的构建上下文
     pub fn new() -> Self {
-        Self::from_builder_ctx(BuilderContext::new())
+        let mut names = RefMap::new();
+        // 插入占位符到names，确保第一个值是0
+        let placeholder_name: NameRef = names.intern_owned("###PLACEHOLDER###".to_string());
+        assert_eq!(placeholder_name.index(), 1, "占位符名称的索引必须是0");
+
+        Self {
+            names: Names(names),
+            name_types: RefSecMap::new(),
+            ext_funcs: RefSparseMap::new(),
+            globals: RefSparseMap::new(),
+            type_dims: U32OptVecPool::new(),
+            ssa_builder: SSABuilder::new(),
+            loop_stack: Vec::new(),
+            current_block: None,
+        }
     }
 
-    pub fn from_builder_ctx(builder_ctx: BuilderContext) -> Self {
-        Self {
-            names: builder_ctx.names,
-            name_types: builder_ctx.name_types,
-            ext_funcs: builder_ctx.ext_funcs,
-            globals: builder_ctx.globals,
-            type_dims: builder_ctx.type_dims,
-        }
+    /// 清理状态以便复用
+    pub fn clear(&mut self) {
+        // 只清理构建时状态，保留全局信息
+        self.ssa_builder.clear();
+        self.loop_stack.clear();
+        self.current_block = None;
+    }
+
+    /// 检查是否为空
+    pub fn is_empty(&self) -> bool {
+        self.ssa_builder.is_empty() && self.loop_stack.is_empty() && self.current_block.is_none()
     }
 
     /// 从数组指针ptr的name_ref中获取token的name_ref
@@ -129,10 +161,16 @@ impl FuncContext {
         Ok(())
     }
 
+    pub fn eliminate_unreachable_code(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        crate::ssa::opts1::remove_unreach(&mut self.func, core_ctx, &mut self.cfg, &self.domtree)?;
+        Ok(())
+    }
+
     pub fn optimize(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         self.compute_cfg(core_ctx)?;
         self.compute_domtree(core_ctx)?;
         self.compute_loop_analysis(core_ctx)?;
+        self.eliminate_unreachable_code(core_ctx)?;
         Ok(())
     }
 }

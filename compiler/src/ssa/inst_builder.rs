@@ -3,8 +3,39 @@ use super::dfg::*;
 use super::ir::*;
 use crate::prelude::*;
 
+//==============================================================================
+// 抽象构建器trait
+//==============================================================================
+
+/// 最基础构建器
+/// TODO: 至今未解决类型推断的问题
+/// 由于类型推导需要获取上下文，会有复杂的借用权问题，因此需要采用如下依赖注入:
+///
+/// ```rust,no-run
+/// // compiler/src/ssa/builder.rs:496
+/// pub struct FuncInstBuilder<'short, 'long: 'short> {
+///     builder: &'short mut FunctionBuilder<'long>,
+///     block: Block,
+/// }
+///
+/// // compiler/src/ssa/builder.rs:544
+/// fn build(self, data: InstructionData) -> (Inst, &'short mut DataFlowGraph) {
+///     // 推导类型并创建结果 -- 不会出现借用权问题
+///     let types = self
+///         .builder
+///         .func
+///         .infer_inst_result_types(inst, self.builder.ctx);
+///     self.builder.func.dfg.make_inst_results(inst, types);
+/// }
+/// ```
+///
+/// 在 FunctionBuilder 和 FuncInstBuilder 推导类型的方式使用:
+/// - 上下文注入：FuncInstBuilder 持有 &mut FunctionBuilder，间接访问所有需要的上下文
+/// - 职责分离：类型推导逻辑集中在 Function::infer_inst_result_types() 中
+/// - 设计缺陷：先创建指令，再根据指令内容推导类型，要反复获取两次
 pub trait InstBuilderBase<'f>: Sized {
     fn data_flow_graph(&self) -> &DataFlowGraph;
+
     fn data_flow_graph_mut(&mut self) -> &mut DataFlowGraph;
 
     /// 插入一个新的指令，返回指令引用Inst
@@ -12,6 +43,8 @@ pub trait InstBuilderBase<'f>: Sized {
     fn build(self, data: InstructionData) -> (Inst, &'f mut DataFlowGraph);
 }
 
+/// 直接使用的指令构建器
+/// 应该包含所有具体的指令构建方法
 pub trait InstBuilder<'f>: InstBuilderBase<'f> {
     // 控制流指令
     fn jump<'a>(

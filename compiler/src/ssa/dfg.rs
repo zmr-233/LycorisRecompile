@@ -1,5 +1,8 @@
 //! Data Flow Graph
-use super::ir::*;
+use super::{
+    inst_builder::{InstBuilder, InstBuilderBase},
+    ir::*,
+};
 use crate::prelude::*;
 
 #[derive(Clone, Debug)]
@@ -173,6 +176,20 @@ impl DataFlowGraph {
         self.insts.0.insert(data)
     }
 
+    /// 替换现有指令的数据
+    pub fn replace_inst(&mut self, inst: Inst, new_data: InstructionData) {
+        self.insts
+            .0
+            .get_mut(inst)
+            .map(|inst_data| *inst_data = new_data)
+            .expect("指令必须存在");
+    }
+
+    /// 创建一个替换现有指令的构建器
+    pub fn replace(&mut self, inst: Inst) -> DfgReplaceBuilder<'_> {
+        DfgReplaceBuilder::new(self, inst)
+    }
+
     /// 指令参数 -- 只包括指令参数，不包括块参数
     pub fn inst_args(&self, inst: Inst) -> Vec<Value> {
         self.insts[inst].arguments(&self.value_vecs)
@@ -299,3 +316,47 @@ fn maybe_resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Opt
 
     None // 超过最大迭代次数，存在间接循环
 }
+
+//==============================================================================
+// DFG 替换构建器
+//==============================================================================
+
+/// 专门用于 DataFlowGraph 的替换构建器
+///
+/// 这个构建器比通用的 ReplaceBuilder 更简单，只需要 DataFlowGraph 引用
+pub struct DfgReplaceBuilder<'a> {
+    dfg: &'a mut DataFlowGraph,
+    inst: Inst,
+}
+
+impl<'a> DfgReplaceBuilder<'a> {
+    /// 创建一个将覆盖 `inst` 的 `DfgReplaceBuilder`
+    pub fn new(dfg: &'a mut DataFlowGraph, inst: Inst) -> Self {
+        Self { dfg, inst }
+    }
+}
+
+impl<'a> InstBuilderBase<'a> for DfgReplaceBuilder<'a> {
+    fn data_flow_graph(&self) -> &DataFlowGraph {
+        self.dfg
+    }
+
+    fn data_flow_graph_mut(&mut self) -> &mut DataFlowGraph {
+        self.dfg
+    }
+
+    fn build(mut self, data: InstructionData) -> (Inst, &'a mut DataFlowGraph) {
+        // 替换指令数据
+        self.dfg.replace_inst(self.inst, data);
+
+        // TODO: 假设新指令产生相同数量和类型的结果，但应该重新推断
+        unimplemented!("类型没有推导");
+
+        // 返回指令和数据流图
+        let dfg_ptr = self.dfg as *mut DataFlowGraph;
+        (self.inst, unsafe { &mut *dfg_ptr })
+    }
+}
+
+/// DfgReplaceBuilder 自动获得所有 InstBuilder 方法
+impl<'a> InstBuilder<'a> for DfgReplaceBuilder<'a> {}

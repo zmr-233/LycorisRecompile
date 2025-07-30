@@ -1,5 +1,5 @@
 //! 极其暴力的全局变量常量求值
-use super::builder::*;
+use super::ctx::*;
 use super::function::*;
 use super::ir::*;
 use crate::parser::ast::{self, AstContext};
@@ -374,7 +374,7 @@ fn eval_const_init_list(
 }
 
 /// 处理所有全局变量&函数声明
-pub fn declare_globals(ast_root: ast::CompUnitRef, ast_ctx: &AstContext, ctx: &mut BuilderContext) {
+pub fn declare_globals(ast_root: ast::CompUnitRef, ast_ctx: &AstContext, ctx: &mut CoreContext) {
     let comp_unit = &ast_ctx.comp_units[ast_root];
 
     // 第一遍：收集所有全局变量声明（不计算初始化值）
