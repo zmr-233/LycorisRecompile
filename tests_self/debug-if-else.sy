@@ -1,0 +1,11 @@
+// 调试if-else中的变量传递
+int main() {
+    int x = 1;
+    x = x + 1;  // x = 2
+    if (x > 10) {
+        x = 100;
+    } else {
+        x = x * 2;  // 使用x，应该是2
+    }
+    return x;  // 应该返回4
+}
