@@ -668,14 +668,18 @@ fn convert_return(
     // 检查是否是尾调用的情况
     if let Some(expr_ref) = expr {
         if let Some(expr_data) = ast_ctx.exprs.get(expr_ref) {
-            if let ast::ExprKind::Call { func: func_name, args } = &expr_data.kind {
+            if let ast::ExprKind::Call {
+                func: func_name,
+                args,
+            } = &expr_data.kind
+            {
                 // 这是一个尾调用的情况：return func(args);
                 // 直接生成 ReturnCall 指令
                 return convert_return_call(ast_ctx, func_name, args, builder);
             }
         }
     }
-    
+
     // 普通的 return 语句处理
     let mut return_vals = Vec::new();
 
@@ -705,13 +709,13 @@ fn convert_return_call(
         .get_signature(func_ref)
         .ok_or_else(|| format!("Function {} not found", func_name))?
         .clone();
-    
+
     // 转换参数，并为数组参数紧随其后添加内存令牌
     let mut arg_vals = Vec::new();
-    
+
     for (idx, &arg) in args.iter().enumerate() {
         let arg_val = convert_expr(ast_ctx, arg, builder)?;
-        
+
         // 使用统一的类型转换系统进行参数类型转换
         let final_arg_val = if idx < func_sig.param_origins.len() {
             let expected_type = &func_sig.param_origins[idx];
@@ -720,7 +724,7 @@ fn convert_return_call(
             arg_val
         };
         arg_vals.push(final_arg_val);
-        
+
         // 检查是否是数组参数（根据param_origins）
         if idx < func_sig.param_origins.len() {
             if let Type::ArrayPtr { .. } = func_sig.param_origins[idx] {
@@ -731,7 +735,7 @@ fn convert_return_call(
             }
         }
     }
-    
+
     // 生成 ReturnCall 指令
     builder.ins().return_call(func_ref, &arg_vals);
     Ok(())

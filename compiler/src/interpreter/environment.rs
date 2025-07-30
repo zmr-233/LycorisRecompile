@@ -2,7 +2,7 @@
 
 use crate::prelude::*;
 use crate::ssa::{
-    builder::BuilderContext,
+    ctx::CoreContext,
     dfg::DataFlowGraph,
     function::Function,
     globals::{GlobalData, GlobalInit},
@@ -89,7 +89,7 @@ pub struct ExecutionStats {
 
 impl Environment {
     /// 创建新的执行环境
-    pub fn new(builder_context: &BuilderContext) -> CEResult<Self> {
+    pub fn new(core_context: &CoreContext) -> CEResult<Self> {
         let mut env = Self {
             globals: HashMap::new(),
             functions: HashMap::new(),
@@ -104,7 +104,7 @@ impl Environment {
         };
 
         // 初始化全局变量
-        env.init_globals(builder_context)?;
+        env.init_globals(core_context)?;
 
         Ok(env)
     }
@@ -142,8 +142,8 @@ impl Environment {
     }
 
     /// 初始化全局变量
-    fn init_globals(&mut self, builder_context: &BuilderContext) -> CEResult<()> {
-        for (global_ref, global_data) in builder_context.globals.iter() {
+    fn init_globals(&mut self, core_context: &CoreContext) -> CEResult<()> {
+        for (global_ref, global_data) in core_context.globals.iter() {
             match &global_data.init {
                 GlobalInit::Array(values) => {
                     // 获取元素类型
@@ -156,7 +156,7 @@ impl Environment {
                     };
 
                     // 获取维度信息
-                    let dims: Vec<u32> = builder_context.type_dims[global_data.dims]
+                    let dims: Vec<u32> = core_context.type_dims[global_data.dims]
                         .iter()
                         .map(|d| {
                             d.ok_or_else(|| {
@@ -176,7 +176,7 @@ impl Environment {
                     let ptr_value = RuntimeValue::ArrayPtr {
                         memory_id,
                         elem_type,
-                        dims: dims.clone(),
+                        dims: dims.to_vec(),
                         base_indices: Vec::new(), // 原始数组没有基础索引
                     };
 
@@ -198,7 +198,7 @@ impl Environment {
                         Type::Float32 => (ArrayElemType::Float32, vec![1u32]), // 标量作为单元素数组
                         Type::ArrayPtr { elem, .. } => {
                             // 真正的数组，获取维度信息
-                            let dims: Vec<u32> = builder_context.type_dims[global_data.dims]
+                            let dims: Vec<u32> = core_context.type_dims[global_data.dims]
                                 .iter()
                                 .map(|d| {
                                     d.ok_or_else(|| {
@@ -221,7 +221,7 @@ impl Environment {
                     let ptr_value = RuntimeValue::ArrayPtr {
                         memory_id,
                         elem_type,
-                        dims: dims.clone(),
+                        dims: dims.to_vec(),
                         base_indices: Vec::new(), // 原始数组没有基础索引
                     };
 

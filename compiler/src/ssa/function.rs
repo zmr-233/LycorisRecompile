@@ -43,6 +43,9 @@ pub struct FuncSignature {
     /// 原始参数和返回值名
     pub param_origins: Vec<Type>,
     pub return_origins: Option<Type>,
+
+    /// 调用规范
+    pub call_conv: CallConv,
 }
 
 impl FuncSignature {
@@ -54,6 +57,7 @@ impl FuncSignature {
             return_names: Vec::new(),
             param_origins: Vec::new(),
             return_origins: None,
+            call_conv: CallConv::C,
         }
     }
 
@@ -127,7 +131,9 @@ impl Function {
                     use super::ir::BinOp;
                     match op {
                         // 比较运算总是返回Bool类型
-                        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => vec![Type::Bool],
+                        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                            vec![Type::Bool]
+                        }
                         // 逻辑运算返回Bool类型
                         BinOp::And | BinOp::Or => vec![Type::Bool],
                         // 算术运算结果类型与操作数相同
@@ -157,7 +163,10 @@ impl Function {
                     } else {
                         // 调试信息：记录哪个函数没有找到
                         let func_name = &ctx.names[*func];
-                        eprintln!("Warning: ReturnCall function '{}' not found in ext_funcs during type inference", func_name);
+                        eprintln!(
+                            "Warning: ReturnCall function '{}' not found in ext_funcs during type inference",
+                            func_name
+                        );
                         vec![]
                     }
                 }

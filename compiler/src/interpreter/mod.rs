@@ -52,12 +52,12 @@ impl CompilerPass for InterpPass {
             return Ok(());
         }
 
-        let builder_context = ctx
-            .ssa_builder_context
+        let core_context = ctx
+            .core_ctx
             .as_ref()
             .ok_or_else(|| CompilerError::runtime_error("SSA构建上下文未找到"))?;
-        let functions = ctx
-            .ssa_functions
+        let func_contexts = ctx
+            .func_ctxs
             .as_ref()
             .ok_or_else(|| CompilerError::runtime_error("SSA函数未找到"))?;
 
@@ -73,7 +73,7 @@ impl CompilerPass for InterpPass {
         };
 
         // 创建解释器环境
-        let mut env = Environment::new(builder_context)?;
+        let mut env = Environment::new(core_context)?;
 
         // 配置输入缓冲区
         if let Some(stdin_path) = target_stdin {
@@ -85,24 +85,26 @@ impl CompilerPass for InterpPass {
         }
 
         // 创建验证器并验证所有函数
-        let mut validator = Validator::new(builder_context);
-        for func in functions {
-            validator.validate_function(func)?;
+        let mut validator = Validator::new(core_context);
+        for func_ctx in func_contexts {
+            validator.validate_function(&func_ctx.func)?;
         }
 
         println!("✓ SSA验证完成，所有函数通过验证");
 
         // 查找main函数并执行
-        let main_func = functions
+        let main_func_ctx = func_contexts
             .iter()
-            .find(|f| f.name == "main")
+            .find(|f| f.func.name == "main")
             .ok_or_else(|| CompilerError::runtime_error("未找到main函数"))?;
+        let main_func = &main_func_ctx.func;
 
         // 创建调试器
-        let mut debugger = Debugger::new(self.debug_mode, builder_context);
+        let mut debugger = Debugger::new(self.debug_mode, core_context);
 
         // 创建执行器并执行main函数
-        let mut executor = Executor::new(builder_context, &mut env, functions);
+        let functions: Vec<Function> = func_contexts.iter().map(|ctx| ctx.func.clone()).collect();
+        let mut executor = Executor::new(core_context, &mut env, &functions);
 
         println!("开始执行SSA IR...");
 

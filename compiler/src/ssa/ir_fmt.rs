@@ -5,6 +5,7 @@
 //! - BuilderContextFormatter: 全局变量和函数集合的打印
 
 use super::builder::BuilderContext;
+use super::ctx::*;
 use super::function::Function;
 use super::globals::{GlobalData, GlobalInit};
 use super::ir::*;
@@ -28,11 +29,11 @@ fn collect_blocks_in_reverse_postorder(entry: Block, func: &Function) -> Vec<Blo
 /// 函数格式化器
 pub struct FunctionFormatter<'a> {
     pub func: &'a Function,
-    pub ctx: &'a BuilderContext,
+    pub ctx: &'a CoreContext,
 }
 
 impl<'a> FunctionFormatter<'a> {
-    pub fn new(func: &'a Function, ctx: &'a BuilderContext) -> Self {
+    pub fn new(func: &'a Function, ctx: &'a CoreContext) -> Self {
         Self { func, ctx }
     }
 
@@ -102,6 +103,8 @@ impl<'a> FunctionFormatter<'a> {
                     dims_str.join("][")
                 )
             }
+            Type::Int64 => "i64".to_string(), // 新增的 64 位整数支持
+            Type::Float64 => "f64".to_string(), // 新增的 64 位浮点支持
             Type::MemToken => "token".to_string(),
         }
     }
@@ -359,7 +362,8 @@ impl<'a> FunctionFormatter<'a> {
             }
             InstructionData::ReturnCall { func, args } => {
                 let args_vec = self.func.dfg.valuevec(*args);
-                let args_str: Vec<String> = args_vec.iter().map(|v| self.format_value(*v)).collect();
+                let args_str: Vec<String> =
+                    args_vec.iter().map(|v| self.format_value(*v)).collect();
                 write!(s, "return_call @{}({})", func, args_str.join(", ")).unwrap();
             }
             InstructionData::Unreachable => {
@@ -425,11 +429,11 @@ impl<'a> fmt::Display for FunctionFormatter<'a> {
 
 /// 构建器上下文格式化器
 pub struct BuilderContextFormatter<'a> {
-    pub ctx: &'a BuilderContext,
+    pub ctx: &'a CoreContext,
 }
 
 impl<'a> BuilderContextFormatter<'a> {
-    pub fn new(ctx: &'a BuilderContext) -> Self {
+    pub fn new(ctx: &'a CoreContext) -> Self {
         Self { ctx }
     }
 

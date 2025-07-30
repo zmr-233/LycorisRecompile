@@ -2,7 +2,7 @@
 
 use super::{Environment, environment::RuntimeValue};
 use crate::prelude::*;
-use crate::ssa::{builder::BuilderContext, function::Function, ir::*};
+use crate::ssa::{CoreContext, FuncContext, function::Function, ir::*};
 use std::collections::{HashMap, HashSet};
 
 /// 调试模式
@@ -21,7 +21,7 @@ pub enum DebugMode {
 /// 调试器
 pub struct Debugger<'a> {
     mode: DebugMode,
-    builder_context: &'a BuilderContext,
+    core_context: &'a CoreContext,
     /// 断点
     breakpoints: HashSet<(String, Block, usize)>,
     /// 执行历史
@@ -49,10 +49,10 @@ struct WatchPoint {
 }
 
 impl<'a> Debugger<'a> {
-    pub fn new(mode: DebugMode, builder_context: &'a BuilderContext) -> Self {
+    pub fn new(mode: DebugMode, core_context: &'a CoreContext) -> Self {
         Self {
             mode,
-            builder_context,
+            core_context,
             breakpoints: HashSet::new(),
             execution_history: Vec::new(),
             watchpoints: HashMap::new(),

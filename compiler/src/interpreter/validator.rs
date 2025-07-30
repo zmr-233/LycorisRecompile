@@ -8,7 +8,7 @@
 
 use crate::prelude::*;
 use crate::ssa::{
-    builder::BuilderContext,
+    ctx::CoreContext,
     function::{FuncSignature, Function},
     ir::*,
 };
@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 /// SSA验证器
 pub struct Validator<'a> {
-    builder_context: &'a BuilderContext,
+    core_context: &'a CoreContext,
     errors: Vec<String>,
 }
 
@@ -43,9 +43,9 @@ struct TokenTracker {
 }
 
 impl<'a> Validator<'a> {
-    pub fn new(builder_context: &'a BuilderContext) -> Self {
+    pub fn new(core_context: &'a CoreContext) -> Self {
         Self {
-            builder_context,
+            core_context,
             errors: Vec::new(),
         }
     }
@@ -463,6 +463,7 @@ impl<'a> Validator<'a> {
         match ty {
             Type::Unit | Type::Bool | Type::Int32 | Type::Float32 => true,
             Type::ArrayPtr { .. } | Type::MemToken => true,
+            Type::Int64 | Type::Float64 => true, // 新增的 64 位类型支持
         }
     }
 
@@ -470,7 +471,8 @@ impl<'a> Validator<'a> {
     fn is_valid_return_type(&self, ty: &Type) -> bool {
         match ty {
             Type::Unit | Type::Bool | Type::Int32 | Type::Float32 | Type::MemToken => true,
-            Type::ArrayPtr { .. } => false, // 不能返回数组指针，但可以返回内存令牌
+            Type::ArrayPtr { .. } => false,
+            Type::Int64 | Type::Float64 => true, // 新增的 64 位类型支持 // 不能返回数组指针，但可以返回内存令牌
         }
     }
 

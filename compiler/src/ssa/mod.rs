@@ -1,5 +1,7 @@
 pub mod ast_to_ssa;
 pub mod builder;
+pub mod cfg;
+pub mod ctx;
 pub mod dfg;
 pub mod function;
 pub mod globals;
@@ -10,6 +12,8 @@ pub mod ir_impl;
 pub mod runtime;
 pub mod ssa_builder;
 pub mod ty_promoter;
+
+pub use self::ctx::{CoreContext, FuncContext};
 
 use crate::prelude::*;
 use std::io::Write;
@@ -47,10 +51,19 @@ impl CompilerPass for SSAPass {
             ast_to_ssa::convert_ast_to_ssa(ast_ctx, ast_root, module_name)
                 .map_err(|e| CompilerError::ssa_error(&e))?;
 
+        // 核心上下文
+        let core_ctx = CoreContext::from_builder_ctx(builder_ctx);
+
+        // 函数上下文
+        let func_ctxs = functions
+            .into_iter()
+            .map(|f| FuncContext::from_function(f))
+            .collect::<Vec<_>>();
+
         // 存储结果
         ctx.cur_stage = CompilerStage::SSA;
-        ctx.ssa_builder_context = Some(builder_ctx);
-        ctx.ssa_functions = Some(functions);
+        ctx.core_ctx = Some(core_ctx);
+        ctx.func_ctxs = Some(func_ctxs);
 
         Ok(())
     }
@@ -60,23 +73,23 @@ impl CompilerPass for SSAPass {
     }
 
     fn write_output(&self, ctx: &CompilerContext, writer: &mut dyn Write) -> CEResult<()> {
-        let builder_ctx = ctx
-            .ssa_builder_context
+        let core_ctx = ctx
+            .core_ctx
             .as_ref()
-            .ok_or_else(|| CompilerError::ssa_error("No SSA builder context"))?;
+            .ok_or_else(|| CompilerError::ssa_error("No SSA core context"))?;
         let functions = ctx
-            .ssa_functions
+            .func_ctxs
             .as_ref()
             .ok_or_else(|| CompilerError::ssa_error("No SSA functions"))?;
 
         // 打印全局变量和外部函数声明
-        let ctx_formatter = ir_fmt::BuilderContextFormatter::new(builder_ctx);
+        let ctx_formatter = ir_fmt::BuilderContextFormatter::new(core_ctx);
         write!(writer, "{}", ctx_formatter)
             .map_err(|e| CompilerError::ssa_error(&format!("Write error: {}", e)))?;
 
         // 打印每个函数
-        for func in functions {
-            let func_formatter = ir_fmt::FunctionFormatter::new(func, builder_ctx);
+        for ctx in functions {
+            let func_formatter = ir_fmt::FunctionFormatter::new(&ctx.func, core_ctx);
             write!(writer, "{}\n", func_formatter)
                 .map_err(|e| CompilerError::ssa_error(&format!("Write error: {}", e)))?;
         }

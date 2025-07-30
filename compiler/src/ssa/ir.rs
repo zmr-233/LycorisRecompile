@@ -127,6 +127,17 @@
 use crate::prelude::*;
 use core::fmt;
 
+/// 函数调用规范
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CallConv {
+    /// 标准 C 调用规范
+    C,
+    /// 快速调用规范（寄存器优先）
+    Fast,
+    /// C 可变参数调用规范（如 printf）
+    CVarArgs,
+}
+
 /// 别名
 pub type ValueVecData = Vec<ValueData>;
 pub type U32OptVecData = Vec<Option<u32>>;
@@ -215,7 +226,9 @@ pub enum Type {
     Unit,
     Bool,
     Int32,
+    Int64, // 添加 64 位整数支持
     Float32,
+    Float64, // 添加 64 位浮点支持
     // 多维数组平铺为单层 ArrayPtr
     // 例如 int[2][3]   => ArrayPtr { elem: Int32, dims: [2, 3] }
     //      int[][3]    => ArrayPtr { elem: Int32, dims: [None, 3] }
@@ -515,6 +528,37 @@ pub enum InstructionData {
         sdims: ValueVec, // 切片索引 -- 每个元素是一个Value，可以是常量或变量
     },
 
+    // // === 低级内存操作 (用于降级后的表示) ===
+    // /// 内存加载
+    // Load {
+    //     addr: Value,  // 内存地址 (i64)
+    //     offset: i32,  // 偏移量
+    //     ty: Type,     // 加载的类型
+    // },
+    // /// 内存存储
+    // Store {
+    //     addr: Value,  // 内存地址 (i64)
+    //     offset: i32,  // 偏移量
+    //     value: Value, // 要存储的值
+    // },
+    // /// 栈槽分配 (返回 i64 地址)
+    // StackSlot {
+    //     size: u32,  // 字节大小
+    //     align: u32, // 对齐要求 (2的幂)
+    // },
+    // /// 内存分配 (返回 i64 地址) - 用于堆分配或其他分配策略
+    // Alloc {
+    //     size: Value,  // 字节大小 (可以是动态的)
+    //     align: u32,   // 对齐要求 (2的幂)
+    // },
+    // /// 地址计算 (base + index * scale + offset)
+    // AddressOf {
+    //     base: Value,          // 基地址
+    //     index: Option<Value>, // 可选的索引
+    //     scale: u8,            // 比例因子 (1, 2, 4, 8)
+    //     offset: i32,          // 常量偏移
+    // },
+
     // === 全局标量操作 ===
     /// 读取全局标量
     GlobalScalarGet {
@@ -555,7 +599,7 @@ pub struct InstNode {
 /// 跳转表
 #[derive(Debug, Clone, PartialEq, Hash)]
 pub struct JumpTableData {
-    table: Vec<BlockCall>,
+    pub table: Vec<BlockCall>,
 }
 
 impl JumpTableData {
@@ -603,9 +647,9 @@ impl BlockData {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlockCall {
     /// 调用的块
-    block: Block,
+    pub block: Block,
     /// 块参数
-    args: ValueVec,
+    pub args: ValueVec,
 }
 
 impl BlockCall {

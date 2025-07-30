@@ -7,25 +7,25 @@ use super::{
     memory::{MemoryId, RuntimeElement},
 };
 use crate::prelude::*;
-use crate::ssa::{builder::BuilderContext, function::Function, ir::*};
+use crate::ssa::{ctx::CoreContext, function::Function, ir::*};
 use crate::utils::prelude::*;
 use std::io::{BufRead, Write};
 
 /// SSA指令执行器
 pub struct Executor<'a> {
-    builder_context: &'a BuilderContext,
+    core_context: &'a CoreContext,
     env: &'a mut Environment,
     functions: &'a [Function],
 }
 
 impl<'a> Executor<'a> {
     pub fn new(
-        builder_context: &'a BuilderContext,
+        core_context: &'a CoreContext,
         env: &'a mut Environment,
         functions: &'a [Function],
     ) -> Self {
         Self {
-            builder_context,
+            core_context,
             env,
             functions,
         }
@@ -496,7 +496,7 @@ impl<'a> Executor<'a> {
         func: FuncRef,
         args: &ValueVec,
     ) -> CEResult<()> {
-        let func_name = &self.builder_context.names[func];
+        let func_name = &self.core_context.names[func];
 
         // 获取参数值
         let arg_values: Vec<RuntimeValue> = function.dfg.value_vecs[*args]
@@ -670,17 +670,21 @@ impl<'a> Executor<'a> {
                         // 获取指令实际声明的结果数量
                         let declared_results = function.dfg.inst_results(inst).len();
                         let actual_results = results.len();
-                        
+
                         // 只设置指令声明的结果数量，避免类型不匹配
-                        for (idx, result_value) in results.into_iter().take(declared_results).enumerate() {
+                        for (idx, result_value) in
+                            results.into_iter().take(declared_results).enumerate()
+                        {
                             let value_key = function.dfg.inst_result(inst, idx as u32);
                             self.env.set_value(value_key, result_value)?;
                         }
-                        
+
                         // 如果实际返回值多于声明的结果，发出警告但不crash
                         if actual_results > declared_results {
-                            eprintln!("Warning: Function {} returned {} values but only {} were expected", 
-                                     func_name, actual_results, declared_results);
+                            eprintln!(
+                                "Warning: Function {} returned {} values but only {} were expected",
+                                func_name, actual_results, declared_results
+                            );
                         }
                     }
                 } else {
@@ -830,7 +834,7 @@ impl<'a> Executor<'a> {
         init: &ArrayInit,
     ) -> CEResult<()> {
         // 计算维度
-        let concrete_dims: Vec<u32> = self.builder_context.type_dims[*dims]
+        let concrete_dims: Vec<u32> = self.core_context.type_dims[*dims]
             .iter()
             .map(|d| {
                 d.ok_or_else(|| CompilerError::runtime_error("Array dimension must be constant"))
@@ -1595,7 +1599,7 @@ impl<'a> Executor<'a> {
         func: FuncRef,
         args: &ValueVec,
     ) -> CEResult<Vec<RuntimeValue>> {
-        let func_name = &self.builder_context.names[func];
+        let func_name = &self.core_context.names[func];
 
         // 获取参数值
         let arg_values: Vec<RuntimeValue> = function.dfg.value_vecs[*args]
@@ -1845,7 +1849,7 @@ impl<'a> Executor<'a> {
         if !self.env.stats.call_count.is_empty() {
             println!("\nFunction call counts:");
             for (func, count) in &self.env.stats.call_count {
-                let name = &self.builder_context.names[*func];
+                let name = &self.core_context.names[*func];
                 println!("  {}: {}", name, count);
             }
         }
