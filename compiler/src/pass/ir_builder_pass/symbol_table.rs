@@ -176,6 +176,13 @@ impl SymbolTable {
         }
     }
 
+    /// 新增：为符号设置其缓存的退化指针值。
+    pub fn set_decayed_ptr(&mut self, name: &str, ptr: ssa::Value) {
+        if let Some(symbol) = self.lookup_mut(name) {
+            symbol.decayed_ptr = Some(ptr);
+        }
+    }
+
     /// 获取当前的作用域嵌套深度。
     pub fn get_current_scope_depth(&self) -> usize {
         self.current_depth

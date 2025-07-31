@@ -146,6 +146,7 @@ impl Function {
             entry: BlockRef::default(), // 临时值
             block_list: Vec::new(),     // FIX: 初始化为 Vec
             instructions: RefMap::with_key(),
+            //array_init_info: HashMap::new(), // 新增：初始化
             spill_costs: RefSecMap::new(),
             memory_layout: MemoryLayout {
                 // 添加这个字段
@@ -212,6 +213,10 @@ impl TypeData {
         } else {
             None
         }
+    }
+    /// 检查类型是否为指针类型。
+    pub fn is_ptr(&self) -> bool {
+        matches!(self, TypeData::Ptr { .. })
     }
 }
 

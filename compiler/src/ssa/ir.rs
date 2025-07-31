@@ -628,6 +628,16 @@ pub struct SSAContext {
     pub f32_ty: TypeRef,
 }
 
+/* /// 这不是核心 IR 的一部分，而是给特定 Pass 的性能提示。
+#[derive(Debug, Clone)]
+pub struct ArrayInitInfo {
+    /// 需要进行稀疏覆写的值列表，格式为 (扁平字节偏移, 值)。
+    pub sparse_writes: Vec<(u32, Value)>,
+    /// 整个初始化序列（清零循环 + 稀疏写入）完成后的第一个块。
+    /// 解释器可以安全地跳转到这个块，跳过对循环的模拟。
+    pub init_exit_block: BlockRef,
+} */
+
 /// 函数体
 #[derive(Debug, Clone)]
 pub struct Function {
@@ -647,6 +657,8 @@ pub struct Function {
 
     /// 这个成本由 SpillCostAnalysisPass 计算，并在寄存器分配期间使用。
     pub spill_costs: RefSecMap<InstRef, u32>,
+
+   // pub array_init_info: HashMap<InstRef, ArrayInitInfo>,
     /// 函数内存信息
     pub memory_layout: MemoryLayout,
 

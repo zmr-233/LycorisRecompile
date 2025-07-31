@@ -155,13 +155,23 @@ impl<'a> Evaluator<'a> {
 
                 compiler_log!(trace, stage, "Evaluating inst {:?}: {:?}", inst_ref, inst);
 
+                // --- 关键修复：捕获指令执行前的状态 ---
+                let block_before_eval = frame.current_block;
+
                 if let Some(result) = self.eval_inst(inst_ref, &inst, &mut frame)? {
                     compiler_log!(trace, stage, "  -> Result for {:?}: {:?}", inst_ref, result);
                     frame.locals.insert(Value::InstValue(inst_ref), result);
                 } else {
                     compiler_log!(trace, stage, "  -> No result produced.");
                 }
-                frame.inst_idx += 1;
+
+                // --- 关键修复：只有在没有发生块内跳转时才递增指令索引 ---
+                // 如果 eval_inst 改变了当前块 (例如，通过我们的快进优化),
+                // 那么 inst_idx 已经被 enter_new_block 重置为 0，我们不应该再递增它。
+                if frame.current_block == block_before_eval {
+                    frame.inst_idx += 1;
+                }
+
                 self.call_stack.push(frame);
                 continue;
             }
@@ -228,6 +238,20 @@ impl<'a> Evaluator<'a> {
         let stage = CompilerStage::SSAOpt;
         match inst {
             Instruction::Op { ty, op, vals } => {
+                // --- 关键修复：为指针到指针的 Bitcast 添加特例处理 ---
+                // 这种 Bitcast 的值就是它自身，以保留其新的类型信息，
+                // 这对于后续的 GEP 等操作至关重要。
+                if *op == Op::Bitcast {
+                    let from_val = &vals.0[0];
+                    let from_ty = self.get_value_type(from_val, frame)?;
+                    if self.ssa_ctx.types[from_ty].is_ptr() && self.ssa_ctx.types[*ty].is_ptr() {
+                        // 对于指针转换，我们返回指令本身作为其值，以保留类型。
+                        // resolve_as_pointer_offset 会正确地“看穿”这个 bitcast。
+                        return Ok(Some(Value::InstValue(inst_ref)));
+                    }
+                }
+                // --- 修复结束 ---
+
                 compiler_log!(trace, stage, "  [Op] op: {:?}, vals: {:?}", op, vals);
                 self.eval_op(*op, vals, *ty, frame).map(Some)
             }
@@ -245,14 +269,50 @@ impl<'a> Evaluator<'a> {
                 compiler_log!(trace, stage, "  [Alloc] type: {:?}", ty);
                 let ptr_val = Value::InstValue(inst_ref);
                 let pointee_ty = self.ssa_ctx.get_pointee_type(*ty)?;
-                let init_val = self.create_uninitialized_value_for_type(pointee_ty)?;
-                self.memory.insert(ptr_val.clone(), init_val);
+
+                // --- 关键优化：检查是否存在快速初始化元数据 ---
+                let func = &self.ssa_ctx.functions[frame.func_ref];
+                if let Some(init_info) = func.array_init_info.get(&inst_ref) {
+                    compiler_log!(
+                        info,
+                        stage,
+                        "    -> Found fast-path init metadata for {:?}. Applying optimized initialization.",
+                        inst_ref
+                    );
+
+                    // 1. 快速清零: 直接创建一个零初始化的值并放入内存，这比递归修改快得多，也避免了借用冲突。
+                    let zero_initialized_val =
+                        self.create_zero_initialized_value_for_type(pointee_ty)?;
+                    self.memory.insert(ptr_val.clone(), zero_initialized_val);
+
+                    // 2. 应用稀疏写入
+                    for (offset, value) in &init_info.sparse_writes {
+                        let target_loc =
+                            self.resolve_and_access_mut_by_offset(&ptr_val, *offset, frame)?;
+                        *target_loc = value.clone();
+                    }
+
+                    // 3. 快进执行：直接跳转到初始化序列的出口块
+                    compiler_log!(
+                        info,
+                        stage,
+                        "    -> Fast-forwarding execution to block {:?}",
+                        init_info.init_exit_block
+                    );
+                    self.enter_new_block(init_info.init_exit_block, &[], frame);
+                } else {
+                    // 正常路径：创建未初始化的值
+                    let init_val = self.create_uninitialized_value_for_type(pointee_ty)?;
+                    self.memory.insert(ptr_val.clone(), init_val);
+                }
+
                 compiler_log!(
                     trace,
                     stage,
                     "    -> Allocated pointer {:?} in memory",
                     ptr_val
                 );
+
                 Ok(Some(ptr_val))
             }
             Instruction::Load { ptr, .. } => {
@@ -286,32 +346,13 @@ impl<'a> Evaluator<'a> {
                 );
                 Ok(None)
             }
-            Instruction::GetElemPtr { base, path, .. } => {
-                compiler_log!(
-                    trace,
-                    stage,
-                    "  [GetElemPtr] base: {:?}, path: {:?}",
-                    base,
-                    path
-                );
-                let mut current_ptr = self.resolve_val(base, frame)?;
-                for step in path {
-                    if let ssa::GepStep::Index { idx, .. } = step {
-                        let index_val = self.resolve_val(idx, frame)?;
-                        current_ptr = Value::Aggregate(vec![current_ptr, index_val]);
-                    } else {
-                        return Err(EvalError::InvalidOperation(
-                            "Interpreter only supports GEP with Index step".to_string(),
-                        ));
-                    }
-                }
-                compiler_log!(
-                    trace,
-                    stage,
-                    "    -> Created aggregate pointer representation: {:?}",
-                    current_ptr
-                );
-                Ok(Some(current_ptr))
+            Instruction::GetElemPtr { .. } => {
+                // A GetElemPtr instruction's result is a pointer. Its value is represented
+                // by its own instruction reference. The logic to calculate the actual
+                // address/offset is handled by functions that consume pointers, like
+                // `resolve_as_pointer_offset`. This avoids creating an ambiguous
+                // `Value::Aggregate` that conflates symbolic pointers with actual data.
+                Ok(Some(Value::InstValue(inst_ref)))
             }
             Instruction::LoadSymbol { symbol, .. } => {
                 compiler_log!(trace, stage, "  [LoadSymbol] symbol: {:?}", symbol);
@@ -564,7 +605,32 @@ impl<'a> Evaluator<'a> {
             }
         }
     }
-
+    /// 递归地创建一个代表指定类型的零初始化值。
+    /// 这是 `recursive_zero_fill` 的一个更快、更安全的替代方案，
+    /// 它通过一次性构建新值来避免遍历和复杂的借用问题。
+    fn create_zero_initialized_value_for_type(&self, ty: TypeRef) -> Result<Value, EvalError> {
+        match &self.ssa_ctx.types[ty] {
+            TypeData::Aggregate(agg) => {
+                if let AggKind::Array(ArrayLen::Const(len)) = agg.kind {
+                    let elem_ty = agg.fields[0];
+                    let mut elements = Vec::with_capacity(len as usize);
+                    for _ in 0..len {
+                        elements.push(self.create_zero_initialized_value_for_type(elem_ty)?);
+                    }
+                    Ok(Value::Aggregate(elements))
+                } else {
+                    Err(EvalError::InvalidOperation(
+                        "Cannot initialize dynamic array".to_string(),
+                    ))
+                }
+            }
+            TypeData::Int32 | TypeData::UInt32 => Ok(Value::Int32(0)),
+            TypeData::Float32 => Ok(Value::Float32(0.0)),
+            TypeData::Bool => Ok(Value::Bool(false)),
+            // 对于指针或其他类型，Unit 是一个安全的默认值，代表 null 或未定义
+            _ => Ok(Value::Unit),
+        }
+    }
     fn handle_call(
         &mut self,
         func_ref: FnRef,
@@ -803,51 +869,184 @@ impl<'a> Evaluator<'a> {
         Ok(current_val)
     }
 
+    /// 递归地将一个 Value (及其子值) 设置为零。
+    fn recursive_zero_fill(&self, value: &mut Value) -> Result<(), EvalError> {
+        match value {
+            Value::Aggregate(elements) => {
+                for elem in elements {
+                    self.recursive_zero_fill(elem)?;
+                }
+            }
+            _ => {
+                *value = match value {
+                    Value::Int32(_) => Value::Int32(0),
+                    Value::Float32(_) => Value::Float32(0.0),
+                    Value::Bool(_) => Value::Bool(false),
+                    _ => Value::Unit,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    /// 根据基指针和扁平字节偏移量，获取对内存中值的可变引用。
+    fn resolve_and_access_mut_by_offset<'b>(
+        &'b mut self,
+        base_ptr: &Value,
+        offset: u32,
+        frame: &CallFrame,
+    ) -> Result<&'b mut Value, EvalError> {
+        let base_ptr_ty = self.get_value_type(base_ptr, frame)?;
+        let aggregate_ty = self.ssa_ctx.get_pointee_type(base_ptr_ty)?;
+        let indices = self.unflatten_index(aggregate_ty, offset)?;
+
+        let mut current_val = self
+            .memory
+            .get_mut(base_ptr)
+            .ok_or(EvalError::UninitializedValue)?;
+
+        for index in indices {
+            if let Value::Aggregate(values) = current_val {
+                current_val = values.get_mut(index).ok_or(EvalError::OutOfBounds)?;
+            } else {
+                return Err(EvalError::InvalidOperation(
+                    "GEP on non-aggregate".to_string(),
+                ));
+            }
+        }
+        Ok(current_val)
+    }
+
     fn resolve_as_pointer_offset(
         &self,
         val: &Value,
         frame: &CallFrame,
     ) -> Result<(Value, i32), EvalError> {
-        let resolved_val = self.resolve_val(val, frame)?;
-        match resolved_val {
-            Value::InstValue(inst_ref) => {
-                let inst = &self.ssa_ctx.functions[frame.func_ref].instructions[inst_ref];
-                if matches!(inst, Instruction::Alloc { .. })
-                    || matches!(inst, Instruction::LoadSymbol { .. })
-                {
-                    Ok((resolved_val.clone(), 0))
-                } else if let Instruction::Op {
-                    op: Op::Bitcast,
-                    vals,
-                    ..
-                } = inst
-                {
-                    self.resolve_as_pointer_offset(&vals.0[0], frame)
-                } else {
-                    Err(EvalError::InvalidValueType(
-                        "Expected a base pointer (Alloc, LoadSymbol, or Bitcast from them)"
-                            .to_string(),
-                    ))
+        let stage = CompilerStage::SSAOpt;
+        compiler_log!(
+            trace,
+            stage,
+            "  [resolve_ptr_offset] Resolving pointer offset for value: {:?}",
+            val
+        );
+        let mut current_ptr = self.resolve_val(val, frame)?;
+        let mut total_offset: i32 = 0;
+        let mut loop_detector = 0; // 添加一个简单的循环检测器
+
+        // 使用循环代替递归来解析指针链，避免栈溢出
+        loop {
+            loop_detector += 1;
+            if loop_detector > 1000_000 {
+                // 设置一个合理的上限来捕获失控的循环
+                compiler_log!(
+                    error,
+                    stage,
+                    "  [resolve_ptr_offset] Loop limit exceeded, likely an infinite loop while resolving pointer. Current pointer: {:?}",
+                    current_ptr
+                );
+                return Err(EvalError::MaxIterationsExceeded);
+            }
+            compiler_log!(
+                trace,
+                stage,
+                "    [resolve_ptr_offset] -> iter: {}, current_ptr: {:?}, total_offset: {}",
+                loop_detector,
+                current_ptr,
+                total_offset
+            );
+
+            match &current_ptr {
+                Value::InstValue(inst_ref) => {
+                    let inst = &self.ssa_ctx.functions[frame.func_ref].instructions[*inst_ref];
+                    compiler_log!(
+                        trace,
+                        stage,
+                        "      [resolve_ptr_offset] Unwrapping InstValue, inst: {:?}",
+                        inst
+                    );
+                    match inst {
+                        Instruction::Alloc { .. } | Instruction::LoadSymbol { .. } => {
+                            compiler_log!(
+                                trace,
+                                stage,
+                                "      [resolve_ptr_offset] Found base pointer: {:?}",
+                                current_ptr
+                            );
+                            // 找到基指针 (Alloc 或全局符号)，循环结束
+                            return Ok((current_ptr.clone(), total_offset));
+                        }
+                        Instruction::Op {
+                            op: Op::Bitcast,
+                            vals,
+                            ..
+                        } => {
+                            compiler_log!(
+                                trace,
+                                stage,
+                                "      [resolve_ptr_offset] Following Bitcast..."
+                            );
+                            // "穿透" Bitcast，处理其操作数
+                            current_ptr = self.resolve_val(&vals.0[0], frame)?;
+                        }
+                        Instruction::GetElemPtr { base, path, .. } => {
+                            compiler_log!(
+                                trace,
+                                stage,
+                                "      [resolve_ptr_offset] Following GetElemPtr..."
+                            );
+                            // 累加 GEP 路径中的所有偏移量
+                            for step in path {
+                                if let ssa::GepStep::Index { scale, idx } = step {
+                                    let index_val = self.resolve_val(idx, frame)?;
+                                    let index = index_val.as_int()?;
+
+                                    let offset_delta =
+                                        index.checked_mul(*scale as i32).ok_or_else(|| {
+                                            EvalError::InvalidOperation(
+                                                "指针偏移计算溢出".to_string(),
+                                            )
+                                        })?;
+                                    total_offset = total_offset
+                                        .checked_add(offset_delta)
+                                        .ok_or_else(|| {
+                                            EvalError::InvalidOperation(
+                                                "指针偏移计算溢出".to_string(),
+                                            )
+                                        })?;
+                                } else {
+                                    return Err(EvalError::InvalidOperation(
+                                        "解释器只支持 Index 类型的 GEP 步骤".to_string(),
+                                    ));
+                                }
+                            }
+                            // 移动到 GEP 的基指针，进行下一次循环
+                            current_ptr = self.resolve_val(base, frame)?;
+                        }
+                        _ => {
+                            return Err(EvalError::InvalidValueType(format!(
+                                "期望一个产生指针的指令，但遇到了 {:?}",
+                                inst
+                            )));
+                        }
+                    }
+                }
+                Value::Symbol(_) => {
+                    compiler_log!(
+                        trace,
+                        stage,
+                        "      [resolve_ptr_offset] Found base symbol: {:?}",
+                        current_ptr
+                    );
+                    // 找到基指针 (直接是全局符号)，循环结束
+                    return Ok((current_ptr.clone(), total_offset));
+                }
+                _ => {
+                    return Err(EvalError::InvalidValueType(format!(
+                        "值 {:?} 不是一个有效的指针，无法计算偏移",
+                        current_ptr
+                    )));
                 }
             }
-            Value::Symbol(_) => Ok((resolved_val.clone(), 0)),
-            Value::Aggregate(agg) if agg.len() == 2 => {
-                let base_ptr = &agg[0];
-                let index_val = self.resolve_val(&agg[1], frame)?;
-                let index = index_val.as_int()?;
-
-                let (final_base, base_offset) = self.resolve_as_pointer_offset(base_ptr, frame)?;
-
-                let base_ptr_ty = self.get_value_type(base_ptr, frame)?;
-                let pointee_ty = self.ssa_ctx.get_pointee_type(base_ptr_ty)?;
-                let element_size = self.get_total_element_count(pointee_ty);
-
-                Ok((final_base, base_offset + index * (element_size as i32)))
-            }
-            _ => Err(EvalError::InvalidValueType(format!(
-                "Value {:?} is not a valid pointer for offset calculation",
-                resolved_val
-            ))),
         }
     }
 
@@ -858,7 +1057,23 @@ impl<'a> Evaluator<'a> {
         v1: &Value,
         frame: &CallFrame,
     ) -> Result<Value, EvalError> {
+        let stage = CompilerStage::SSAOpt;
+        compiler_log!(
+            trace,
+            stage,
+            "      [eval_int_or_ptr_cmp] Comparing {:?} vs {:?} with op {:?}",
+            v0,
+            v1,
+            op
+        );
         if let (Ok(i0), Ok(i1)) = (v0.as_int(), v1.as_int()) {
+            compiler_log!(
+                trace,
+                stage,
+                "      [eval_int_or_ptr_cmp] Comparing as integers: {} vs {}",
+                i0,
+                i1
+            );
             let result = match op {
                 Op::EqI | Op::EqU => i0 == i1,
                 Op::NeI | Op::NeU => i0 != i1,
@@ -877,6 +1092,15 @@ impl<'a> Evaluator<'a> {
             self.resolve_as_pointer_offset(v0, frame),
             self.resolve_as_pointer_offset(v1, frame),
         ) {
+            compiler_log!(
+                trace,
+                stage,
+                "      [eval_int_or_ptr_cmp] Comparing as pointers. L: (base: {:?}, offset: {}), R: (base: {:?}, offset: {})",
+                base0,
+                offset0,
+                base1,
+                offset1
+            );
             if base0 != base1 {
                 return Err(EvalError::InvalidOperation(
                     "Comparing pointers with different bases".to_string(),

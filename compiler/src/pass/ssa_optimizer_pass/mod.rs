@@ -4,7 +4,7 @@ use crate::{
         CFG_simplification_pass::CFGSimplificationPass,
         CSE_pass::CsePass,
         builtin_fix_pass::SysyTimePass,
-        compile_eval_pass::CompileTimeEvaluatorPass,
+        //compile_eval_pass::CompileTimeEvaluatorPass,
         dce_pass::DcePass,
         function_simplification_pass::FunctionSimplificationPass,
         inlining_pass::InliningPass,
