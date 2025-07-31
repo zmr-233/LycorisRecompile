@@ -347,6 +347,18 @@ impl Value {
             _ => None,
         }
     }
+
+
+
+
+    /// --- 关键修复：新增 as_symbol 方法 ---
+    /// 如果这个值是全局符号引用，返回符号引用
+    pub fn as_symbol(&self) -> Option<SymbolRef> {
+        match self {
+            Value::Symbol(symbol_ref) => Some(*symbol_ref),
+            _ => None,
+        }
+    }
 }
 impl Control {
     /// 返回一个终止指令的所有可能的后继基本块。

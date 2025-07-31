@@ -29,6 +29,13 @@ struct Renamer<'a> {
     renaming_stacks: HashMap<AliasSetId, Vec<MTRef>>,
 }
 
+// --- 核心修复：将递归转换为迭代 ---
+/// 用于迭代遍历支配树的动作。
+enum WalkerAction {
+    Enter, // 第一次访问块（前序）
+    Exit,  // 第二次访问块（后序）
+}
+
 impl<'a> MemorySSABuilder<'a> {
     // FIX: 更新构造函数签名
     pub fn new(ssa_ctx: &'a mut SSAContext, func_ref: FnRef, dom_tree: &'a DominatorTree) -> Self {
@@ -182,11 +189,13 @@ impl<'a> MemorySSABuilder<'a> {
         compiler_log!(
             info,
             CompilerStage::SSAOpt,
-            "  - Phase 2: Renaming memory states..."
+            "  - Phase 2: Renaming memory states (iterative)..."
         );
         let entry_block = self.ssa_ctx.functions[self.func_ref].entry;
         let mut renamer = Renamer::new(self.ssa_ctx, self.func_ref, self.dom_tree);
-        renamer.rename_walker(entry_block);
+
+        // --- 核心修复：使用迭代式 walker ---
+        renamer.rename_walker_iterative(entry_block);
     }
 }
 
@@ -218,7 +227,145 @@ impl<'a> Renamer<'a> {
         }
     }
 
+    /// 迭代地遍历支配树并重命名内存状态，以避免栈溢出。
+    fn rename_walker_iterative(&mut self, entry_block: BlockRef) {
+        let mut worklist = vec![(entry_block, WalkerAction::Enter)];
+        let mut all_pushed_counts: HashMap<BlockRef, HashMap<AliasSetId, usize>> = HashMap::new();
+
+        while let Some((block_ref, action)) = worklist.pop() {
+            match action {
+                WalkerAction::Enter => {
+                    compiler_log!(
+                        info,
+                        CompilerStage::SSAOpt,
+                        "    - Renaming in block {:?} (Enter)",
+                        block_ref
+                    );
+                    let mut pushed_counts: HashMap<AliasSetId, usize> = HashMap::new();
+
+                    let memory_params = self.ssa_ctx.functions[self.func_ref]
+                        .memory_block_meta
+                        .get(block_ref)
+                        .map(|meta| meta.memory_params.clone())
+                        .unwrap_or_default();
+
+                    for (alias_set_id, mt_ref) in memory_params {
+                        self.renaming_stacks
+                            .get_mut(&alias_set_id)
+                            .unwrap()
+                            .push(mt_ref);
+                        *pushed_counts.entry(alias_set_id).or_default() += 1;
+                    }
+
+                    let inst_refs = self.ssa_ctx.blocks[block_ref]
+                        .as_basic()
+                        .unwrap()
+                        .inst
+                        .clone();
+
+                    for inst_ref in inst_refs {
+                        if let Some(alias_set_id) = self.get_alias_set_for_inst(inst_ref) {
+                            let inst = self.ssa_ctx.functions[self.func_ref].instructions[inst_ref]
+                                .clone();
+                            let mut meta = MemoryInstMeta::default();
+                            meta.alias_set = Some(alias_set_id);
+
+                            if self.is_memory_use(&inst) {
+                                let current_token =
+                                    *self.renaming_stacks[&alias_set_id].last().unwrap();
+                                meta.uses.push(current_token);
+                            }
+
+                            let is_def = self.is_memory_def(&inst);
+                            let func = self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
+                            if is_def {
+                                meta.may_modify_memory = true;
+                                let new_token = MemoryToken::Inst(inst_ref);
+                                let new_mt_ref = func.memory_tokens.insert(new_token);
+                                meta.def = Some(new_mt_ref);
+                                self.renaming_stacks
+                                    .get_mut(&alias_set_id)
+                                    .unwrap()
+                                    .push(new_mt_ref);
+                                *pushed_counts.entry(alias_set_id).or_default() += 1;
+                            }
+                            func.memory_inst_meta.insert(inst_ref, meta);
+                        }
+                    }
+
+                    let term = self.ssa_ctx.blocks[block_ref]
+                        .as_basic()
+                        .unwrap()
+                        .term
+                        .clone();
+                                 if let Some(term) = term {
+                        let successors = get_successors(&term);
+                        for succ_ref in successors {
+                            // --- 核心修复：避免同时持有不可变和可变借用 ---
+                            // 1. 克隆需要的数据，而不是持有对整个 func 的不可变引用。
+                            let succ_meta_clone = self.ssa_ctx.functions[self.func_ref]
+                                .memory_block_meta
+                                .get(succ_ref)
+                                .cloned();
+
+                            if let Some(succ_meta) = succ_meta_clone {
+                                for (alias_set_id, phi_mt_ref) in &succ_meta.memory_params {
+                                    let incoming_token =
+                                        *self.renaming_stacks[alias_set_id].last().unwrap();
+                                    
+                                    // 2. 现在可以安全地获取可变借用，因为没有活跃的不可变借用。
+                                    let func_mut =
+                                        self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
+                                    if let Some(MemoryToken::BlockParam { uses, .. }) =
+                                        func_mut.memory_tokens.get_mut(*phi_mt_ref)
+                                    {
+                                        uses.push(incoming_token);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                            all_pushed_counts.insert(block_ref, pushed_counts);
+                    worklist.push((block_ref, WalkerAction::Exit));
+
+                    // FIX: Call .into_iter() to convert the slice to an iterator before calling .cloned()
+                    let children: Vec<BlockRef> = self
+                        .dom_tree
+                        .children_of(block_ref)
+                        .into_iter()
+                        .cloned()
+                        .collect();
+                    for &child_block in children.iter().rev() {
+                        worklist.push((child_block, WalkerAction::Enter));
+                    }
+                }
+                WalkerAction::Exit => {
+                    let pushed_counts = all_pushed_counts.remove(&block_ref).unwrap();
+                    let total_pops: usize = pushed_counts.values().sum();
+                    if total_pops > 0 {
+                        compiler_log!(
+                            info,
+                            CompilerStage::SSAOpt,
+                            "    - Finished block {:?}, popping {} stack values. (Exit)",
+                            block_ref,
+                            total_pops
+                        );
+                    }
+                    for (alias_set_id, count) in pushed_counts {
+                        let stack = self.renaming_stacks.get_mut(&alias_set_id).unwrap();
+                        for _ in 0..count {
+                            stack.pop();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// 递归地遍历支配树并重命名内存状态。
+    /// THIS FUNCTION IS NOW DEPRECATED AND REPLACED BY `rename_walker_iterative`
+    #[allow(dead_code)]
     fn rename_walker(&mut self, block_ref: BlockRef) {
         compiler_log!(
             info,

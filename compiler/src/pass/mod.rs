@@ -10,3 +10,5 @@ pub mod function_simplification_pass;
 pub mod CSE_pass;
 pub mod reassociation_pass;
 pub mod inlining_pass;
+pub mod builtin_fix_pass;
+pub mod compile_eval_pass;

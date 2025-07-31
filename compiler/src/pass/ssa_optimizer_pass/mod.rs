@@ -4,6 +4,7 @@ use crate::{
         CFG_simplification_pass::CFGSimplificationPass,
         dce_pass::DcePass,
         function_simplification_pass::FunctionSimplificationPass,
+        builtin_fix_pass::SysyTimePass,
         inst_combine_pass::InstCombinePass,
         mem2reg_pass::Mem2RegPass,
         reassociation_pass::ReassociationPass,
@@ -11,6 +12,7 @@ use crate::{
         spill_cost_analysis_pass::SpillCostAnalysisPass,
         CSE_pass::CsePass,
         inlining_pass::InliningPass,
+        compile_eval_pass::CompileTimeEvaluatorPass,
     },
     prelude::*,
 };
@@ -53,6 +55,7 @@ impl SSAOptimizerPass {
             passes: vec![
                 // 阶段 1: 将栈变量提升为 SSA 寄存器。这是几乎所有其他优化的基础。
                 // --- 1. 规范化 ---
+                Box::new(SysyTimePass::new()),
                 Box::new(Mem2RegPass::new()),
                 Box::new(DcePass::new()),
 
@@ -63,15 +66,19 @@ impl SSAOptimizerPass {
                 Box::new(DcePass::new()),
 
                 // --- 3. 控制流图优化 ---
-             
+            
               Box::new(InliningPass::new()),
                Box::new(FunctionSimplificationPass::new()),
-                //Box::new(CFGSimplificationPass::new()),
+             //  Box::new(CompileTimeEvaluatorPass::new()),
+                // Box::new(CFGSimplificationPass::new()),
+
+
+               // Box::new(CFGSimplificationPass::new()),
 
                 // --- 4. 内存优化 ---
                 Box::new(MemorySSAAnalysis::new()),
                Box::new(MemorySSAOptimizer::new()),
-                //Box::new(InstCombinePass::new()),
+               // Box::new(InstCombinePass::new()),
                 Box::new(DcePass::new()),
 
                 // --- 5. 代码生成准备 ---

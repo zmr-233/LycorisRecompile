@@ -132,6 +132,16 @@ impl SSAGenPass {
                 BuiltinReturnType::Void,
             ),
             (
+                "_sysy_starttime",
+                vec![BuiltinParamType::Int],
+                BuiltinReturnType::Void,
+            ),
+            (
+                "_sysy_stoptime",
+                vec![BuiltinParamType::Int],
+                BuiltinReturnType::Void,
+            ),
+            (
                 "putch",
                 vec![BuiltinParamType::Int],
                 BuiltinReturnType::Void,

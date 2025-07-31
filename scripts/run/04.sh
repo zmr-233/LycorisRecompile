@@ -56,7 +56,7 @@ run_and_check_tests() {
     local timing_results=()
 
     # --- 新增功能：根据前缀筛选测试集 ---
-    local all_categories=("functional" "performance" "hidden_functional" "final_performance")
+    local all_categories=("functional" "performance" "hidden_functional" "final_performance" "h_functional")
     local categories_to_run=()
     if [ -n "$filter_prefix" ]; then
         INFO "Running tests with filter: '$filter_prefix*'"
