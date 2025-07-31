@@ -58,7 +58,7 @@ impl<'a, W: Write + ?Sized> Writer<'a, W> {
             FmvS(rd, rs) => self.write_real_inst("fmv.s", &[rd, rs])?,
             J(label) => self.write_real_inst("j", &[&label.to_string()])?,
             Call(label) => self.write_real_inst("call", &[&label.to_string()])?,
-            Ret => self.write_real_inst("call", &[])?,
+            Ret => self.write_real_inst("ret", &[])?,
             Seqz(rd, rs) => self.write_real_inst("seqz", &[rd, rs])?,
             Snez(rd, rs) => self.write_real_inst("snez", &[rd, rs])?,
 

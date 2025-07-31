@@ -150,6 +150,10 @@ pub enum AsmDirective {
     Align(u32),
     /// `.string "<str>"`: 定义一个以 null 结尾的字符串。
     Asciz(String),
+    /// `.type <str>, @function`: mark label as function to aid gdb
+    TypeFunction(String),
+    /// `.size <str>, .END_<str>-<str>`: mark function range to aid gdb
+    Size(String),
 }
 
 //==============================================================================
@@ -336,14 +340,16 @@ impl fmt::Display for AsmInst {
 impl fmt::Display for AsmDirective {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AsmDirective::Text => write!(f, "    .text"),
-            AsmDirective::Data => write!(f, "    .data"),
-            AsmDirective::Globl(l) => write!(f, "    .globl {}", l),
+            AsmDirective::Text => write!(f, ".text"),
+            AsmDirective::Data => write!(f, ".data"),
+            AsmDirective::Globl(l) => write!(f, ".globl {}", l),
             AsmDirective::Word(v) => write!(f, "    .word {}", v),
             AsmDirective::DWord(v) => write!(f, "    .dword {}", v),
             AsmDirective::Space(n) => write!(f, "    .space {}", n),
-            AsmDirective::Align(n) => write!(f, "    .align {}", n),
+            AsmDirective::Align(n) => write!(f, ".p2align {}", n),
             AsmDirective::Asciz(s) => write!(f, "    .asciz \"{}\"", s.escape_default()),
+            AsmDirective::TypeFunction(s) => write!(f, ".type {}, @function", s),
+            AsmDirective::Size(s) => write!(f, ".size {}, .END_{}-{}", s, s, s),
         }
     }
 }

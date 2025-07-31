@@ -216,6 +216,8 @@ impl<'a> Lowerer<'a> {
     fn lower_func(&mut self, func: &vr::VirtRvFunc) -> CEResult<()> {
         self.asm_prog
             .add_directive(AsmDirective::Globl(func.name.0.clone()));
+        self.asm_prog
+            .add_directive(AsmDirective::TypeFunction(func.name.0.clone()));
         self.asm_prog.add_label(func.name.0.clone());
 
         let mut sorted_blocks: Vec<_> = func.blocks.values().collect();
@@ -224,6 +226,10 @@ impl<'a> Lowerer<'a> {
         for block in sorted_blocks {
             self.lower_block(block)?;
         }
+        self.asm_prog
+            .add_label(format!(".END_{}", func.name.0.clone()));
+        self.asm_prog
+            .add_directive(AsmDirective::Size(func.name.0.clone()));
         Ok(())
     }
 
