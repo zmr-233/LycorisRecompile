@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - master
-      - lux-dev-tu-reg
+      - legacy-ir
 
 jobs:
   build:
