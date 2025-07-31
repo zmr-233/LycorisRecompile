@@ -138,7 +138,6 @@ impl CompilerPipeline {
             MainPass::SSAToVirtRv(SSAToVirtRvPass::new()),
             MainPass::Peephole(PeepholePass::new()),
             MainPass::StackLayout(StackLayoutPass::new()), // 添加新 Pass 到管线
-            
             MainPass::RegisterAlloc(GraphColorAllocPass::new()),
             MainPass::PostAllocCleanup(PostAllocCleanupPass::new()),
             MainPass::AsmEmitter(AsmEmitterPass::new()),

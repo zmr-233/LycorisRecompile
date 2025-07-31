@@ -11,7 +11,7 @@ fn main() {
         eprintln!("错误：编译时间超过120秒，已超时。");
         std::process::exit(1);
     });
-    
+
     let text = vec![
         " 君が持ってきた漫画\n",
         "くれた知らない名前のお花\n",

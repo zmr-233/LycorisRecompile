@@ -6,9 +6,9 @@
 //! 其设计深受 RISC-V 架构（特别是 RV64）的启发，拥有独立的整数和浮点虚拟寄存器，
 //! 以及能够直接映射到真实硬件能力的指令集。
 
-use crate::{prelude::*, register_alloc::PhysicalReg};
 use crate::register_alloc::liveness::LiveReg;
 use crate::ssa::ir as ssa;
+use crate::{prelude::*, register_alloc::PhysicalReg};
 use std::collections::{HashMap, HashSet};
 
 //==============================================================================

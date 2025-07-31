@@ -35,7 +35,7 @@ impl CompilerPass for MemorySSAOptimizer {
 
         let func_refs: Vec<FnRef> = ssa_ctx.functions.keys().collect();
         for func_ref in func_refs {
-             if ssa_ctx.functions[func_ref].block_list.is_empty() {
+            if ssa_ctx.functions[func_ref].block_list.is_empty() {
                 continue;
             }
             compiler_log!(
@@ -123,7 +123,14 @@ impl<'a> OptimizerWalker<'a> {
         let all_insts: Vec<InstRef> = func
             .block_list
             .iter()
-            .flat_map(|br| self.ssa_ctx.blocks[*br].as_basic().unwrap().inst.iter().copied())
+            .flat_map(|br| {
+                self.ssa_ctx.blocks[*br]
+                    .as_basic()
+                    .unwrap()
+                    .inst
+                    .iter()
+                    .copied()
+            })
             .collect();
 
         for inst_ref in all_insts {
@@ -172,7 +179,7 @@ impl<'a> OptimizerWalker<'a> {
     }
 
     /// 将收集到的更改应用到 IR。
-     fn apply_changes(&mut self) {
+    fn apply_changes(&mut self) {
         if self.vals_to_replace.is_empty() && self.insts_to_remove.is_empty() {
             return;
         }
@@ -183,7 +190,7 @@ impl<'a> OptimizerWalker<'a> {
             self.vals_to_replace.len(),
             self.insts_to_remove.len()
         );
-        
+
         let replacements = self.vals_to_replace.clone();
         // FIX: 克隆 block_list 以避免借用冲突
         let block_list = self.ssa_ctx.functions[self.func_ref].block_list.clone();
@@ -201,7 +208,13 @@ impl<'a> OptimizerWalker<'a> {
         }
         // 1b: 终止符
         for &block_ref in &block_list {
-            let bb = self.ssa_ctx.blocks.get_mut(block_ref).unwrap().as_basic_mut().unwrap();
+            let bb = self
+                .ssa_ctx
+                .blocks
+                .get_mut(block_ref)
+                .unwrap()
+                .as_basic_mut()
+                .unwrap();
             if let Some(term) = &mut bb.term {
                 Self::replace_uses_in_control(term, &replacements);
             }
@@ -209,7 +222,13 @@ impl<'a> OptimizerWalker<'a> {
 
         // 阶段 2: 从基本块中移除死指令
         for block_ref in block_list {
-            let bb = self.ssa_ctx.blocks.get_mut(block_ref).unwrap().as_basic_mut().unwrap();
+            let bb = self
+                .ssa_ctx
+                .blocks
+                .get_mut(block_ref)
+                .unwrap()
+                .as_basic_mut()
+                .unwrap();
             bb.inst
                 .retain(|inst_ref| !self.insts_to_remove.contains(inst_ref));
         }

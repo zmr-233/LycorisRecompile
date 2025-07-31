@@ -346,7 +346,7 @@ impl<'a> Allocator<'a> {
             }
         }
 
-             while let Some(n) = self.select_stack.pop() {
+        while let Some(n) = self.select_stack.pop() {
             let k = self.get_k(n);
 
             // --- 关键修复：根据 live_across_call 标志直接限制颜色池 ---

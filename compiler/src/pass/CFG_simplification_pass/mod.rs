@@ -1,3 +1,4 @@
+use crate::pass::CFG_simplification_pass::evaluator::EvalResult;
 use crate::{
     compiler_log,
     prelude::*,
@@ -6,7 +7,6 @@ use crate::{
         log::Timer,
     },
 };
-use crate::pass::CFG_simplification_pass::evaluator::EvalResult;
 
 mod analysis;
 mod evaluator;

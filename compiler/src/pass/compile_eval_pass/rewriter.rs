@@ -34,19 +34,39 @@ impl<'a> Rewriter<'a> {
         for event in &result.trace {
             match event {
                 ExecutionEvent::PutInt(val) => {
-                    self.add_call_data("putint", vec![Value::Int32(*val)], &mut instructions_to_create);
+                    self.add_call_data(
+                        "putint",
+                        vec![Value::Int32(*val)],
+                        &mut instructions_to_create,
+                    );
                 }
                 ExecutionEvent::PutCh(val) => {
-                    self.add_call_data("putch", vec![Value::Int32(*val as i32)], &mut instructions_to_create);
+                    self.add_call_data(
+                        "putch",
+                        vec![Value::Int32(*val as i32)],
+                        &mut instructions_to_create,
+                    );
                 }
                 ExecutionEvent::PutFloat(val) => {
-                    self.add_call_data("putfloat", vec![Value::Float32(*val)], &mut instructions_to_create);
+                    self.add_call_data(
+                        "putfloat",
+                        vec![Value::Float32(*val)],
+                        &mut instructions_to_create,
+                    );
                 }
                 ExecutionEvent::StartTime => {
-                    self.add_call_data("_sysy_starttime", vec![Value::Int32(0)], &mut instructions_to_create);
+                    self.add_call_data(
+                        "_sysy_starttime",
+                        vec![Value::Int32(0)],
+                        &mut instructions_to_create,
+                    );
                 }
                 ExecutionEvent::StopTime => {
-                    self.add_call_data("_sysy_stoptime", vec![Value::Int32(0)], &mut instructions_to_create);
+                    self.add_call_data(
+                        "_sysy_stoptime",
+                        vec![Value::Int32(0)],
+                        &mut instructions_to_create,
+                    );
                 }
                 ExecutionEvent::PutArray(n, arr) => {
                     self.add_putarray_calls(*n, arr, &mut instructions_to_create);
@@ -80,7 +100,7 @@ impl<'a> Rewriter<'a> {
                 val: result.return_value.clone(),
             }),
         }));
-        
+
         if let Some(Block::BasicBlock(bb)) = self.ssa_ctx.blocks.get_mut(new_entry_block_ref) {
             bb.id = new_entry_block_ref;
         }
@@ -88,14 +108,22 @@ impl<'a> Rewriter<'a> {
         // 更新 main 函数的入口
         main_func.entry = new_entry_block_ref;
         main_func.block_list.push(new_entry_block_ref);
-        self.ssa_ctx.block_owner.insert(new_entry_block_ref, main_fn_ref);
+        self.ssa_ctx
+            .block_owner
+            .insert(new_entry_block_ref, main_fn_ref);
 
         Ok(())
     }
 
     /// 辅助函数：查找所有需要的内建函数并缓存它们的 `FnRef`。
     fn find_and_cache_builtin_functions(&mut self) -> CEResult<()> {
-        let required_functions = [ "putint", "putch", "putfloat", "_sysy_starttime", "_sysy_stoptime" ];
+        let required_functions = [
+            "putint",
+            "putch",
+            "putfloat",
+            "_sysy_starttime",
+            "_sysy_stoptime",
+        ];
         for (fn_ref, func) in &self.ssa_ctx.functions {
             if required_functions.contains(&func.name.as_str()) {
                 self.builtin_fn_refs.insert(func.name.clone(), fn_ref);
@@ -110,11 +138,17 @@ impl<'a> Rewriter<'a> {
         self.add_call_data("putch", vec![Value::Int32(':' as i32)], instructions);
 
         for (i, item) in arr.iter().enumerate() {
-            if i >= (n as usize) { break; }
+            if i >= (n as usize) {
+                break;
+            }
             self.add_call_data("putch", vec![Value::Int32(' ' as i32)], instructions);
             match item {
-                Value::Int32(i_val) => self.add_call_data("putint", vec![Value::Int32(*i_val)], instructions),
-                Value::Float32(f_val) => self.add_call_data("putfloat", vec![Value::Float32(*f_val)], instructions),
+                Value::Int32(i_val) => {
+                    self.add_call_data("putint", vec![Value::Int32(*i_val)], instructions)
+                }
+                Value::Float32(f_val) => {
+                    self.add_call_data("putfloat", vec![Value::Float32(*f_val)], instructions)
+                }
                 _ => {}
             }
         }

@@ -12,7 +12,7 @@ use crate::{
     asm_emitter::ir::{AsmDirective, AsmInst, AsmItem, AsmProg},
     prelude::*,
     register_alloc::target_info::PhysicalReg,
-     ssa::ir as ssa,
+    ssa::ir as ssa,
 };
 use std::fmt;
 use std::io::{Result as IoResult, Write};

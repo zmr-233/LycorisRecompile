@@ -128,8 +128,7 @@ impl SSAContext {
         output
     }
 
-
-        pub fn find_block_func(&self, block_ref: BlockRef) -> Option<&Function> {
+    pub fn find_block_func(&self, block_ref: BlockRef) -> Option<&Function> {
         self.block_owner
             .get(&block_ref)
             .map(|fn_ref| &self.functions[*fn_ref])
@@ -347,9 +346,6 @@ impl Value {
             _ => None,
         }
     }
-
-
-
 
     /// --- 关键修复：新增 as_symbol 方法 ---
     /// 如果这个值是全局符号引用，返回符号引用

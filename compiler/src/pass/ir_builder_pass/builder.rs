@@ -357,7 +357,7 @@ impl<'a> FunctionBuilder<'a> {
         let current_ptr_phi = ssa::Value::BlockParam(header_block, 0);
         let is_less = self.append_inst(ssa::Instruction::Op {
             ty: self.ssa_ctx.bool_ty,
-            op: ssa::Op::LtU, // 指针比较应该使用无符号比较 (LtI -> LtU)
+            op: ssa::Op::LtI, 
             vals: ssa::Values::from(vec![current_ptr_phi.clone(), end_ptr_i32.clone()]),
         });
         self.terminate_block(ssa::Control::Branch {

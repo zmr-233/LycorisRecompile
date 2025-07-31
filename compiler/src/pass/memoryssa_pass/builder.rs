@@ -298,7 +298,7 @@ impl<'a> Renamer<'a> {
                         .unwrap()
                         .term
                         .clone();
-                                 if let Some(term) = term {
+                    if let Some(term) = term {
                         let successors = get_successors(&term);
                         for succ_ref in successors {
                             // --- 核心修复：避免同时持有不可变和可变借用 ---
@@ -312,7 +312,7 @@ impl<'a> Renamer<'a> {
                                 for (alias_set_id, phi_mt_ref) in &succ_meta.memory_params {
                                     let incoming_token =
                                         *self.renaming_stacks[alias_set_id].last().unwrap();
-                                    
+
                                     // 2. 现在可以安全地获取可变借用，因为没有活跃的不可变借用。
                                     let func_mut =
                                         self.ssa_ctx.functions.get_mut(self.func_ref).unwrap();
@@ -326,7 +326,7 @@ impl<'a> Renamer<'a> {
                         }
                     }
 
-                            all_pushed_counts.insert(block_ref, pushed_counts);
+                    all_pushed_counts.insert(block_ref, pushed_counts);
                     worklist.push((block_ref, WalkerAction::Exit));
 
                     // FIX: Call .into_iter() to convert the slice to an iterator before calling .cloned()

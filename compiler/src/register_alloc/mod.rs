@@ -7,8 +7,8 @@
 //    使用 `pub` 关键字，以便其他模块 (如 virtual_rv_pass) 可以访问它们。
 pub mod graph_color;
 pub mod graph_color_pass;
-pub mod liveness;
 pub mod live_interval;
+pub mod liveness;
 pub mod target_info;
 
 // 2. (推荐) 为了方便，可以将最常用的类型重新导出到此模块的顶层。

@@ -11,7 +11,7 @@ pub mod eval;
 pub mod rewriter;
 
 // 从子模块导入核心组件。
-use eval::{Evaluator, EvaluationResult};
+use eval::{EvaluationResult, Evaluator};
 use rewriter::Rewriter;
 
 /// 一个在编译期对 SSA IR 进行求值的 Pass。
@@ -78,7 +78,11 @@ impl CompilerPass for CompileTimeEvaluatorPass {
         {
             Some((fn_ref, _)) => fn_ref,
             None => {
-                compiler_log!(warn, stage, "No 'main' function found. Skipping evaluation.");
+                compiler_log!(
+                    warn,
+                    stage,
+                    "No 'main' function found. Skipping evaluation."
+                );
                 return Ok(());
             }
         };
@@ -110,7 +114,11 @@ impl CompilerPass for CompileTimeEvaluatorPass {
         };
 
         // 3. 函数重写
-        compiler_log!(trace, stage, "Rewriting 'main' function based on evaluation results...");
+        compiler_log!(
+            trace,
+            stage,
+            "Rewriting 'main' function based on evaluation results..."
+        );
         let mut rewriter = Rewriter::new(ssa_ctx);
         rewriter.run(main_fn_ref, &eval_result)?;
         compiler_log!(info, stage, "Successfully rewrote 'main' function.");
@@ -127,22 +135,19 @@ impl CompilerPass for CompileTimeEvaluatorPass {
 /// 检查整个 SSA 上下文是否不包含任何运行时输入函数。
 fn is_evaluatable(ssa_ctx: &ssa::SSAContext) -> bool {
     // 定义一组无法在编译期模拟的“不纯”函数
-    let impure_functions: HashSet<&str> = [
-        "getint",
-        "getch",
-        "getarray",
-        "getfloat",
-        "getfarray",
-    ]
-    .iter()
-    .cloned()
-    .collect();
+    let impure_functions: HashSet<&str> = ["getint", "getch", "getarray", "getfloat", "getfarray"]
+        .iter()
+        .cloned()
+        .collect();
 
     // 遍历所有函数的所有指令
     for func in ssa_ctx.functions.values() {
         for inst in func.instructions.values() {
             // 只关心直接函数调用
-            if let Instruction::CallDirect { func: callee_ref, .. } = inst {
+            if let Instruction::CallDirect {
+                func: callee_ref, ..
+            } = inst
+            {
                 let callee_name = &ssa_ctx.functions[*callee_ref].name;
                 // 如果调用了任何一个不纯的函数，则整个程序都无法在编译期求值
                 if impure_functions.contains(callee_name.as_str()) {

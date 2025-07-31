@@ -28,11 +28,7 @@ impl CompilerPass for FunctionSimplificationPass {
 
     fn run(&mut self, ctx: &mut CompilerContext) -> CEResult<()> {
         let stage = self.stage();
-        compiler_log!(
-            info,
-            stage,
-            "--- Running Function Simplification Pass ---"
-        );
+        compiler_log!(info, stage, "--- Running Function Simplification Pass ---");
 
         let ssa_ctx = ctx.ssa_context.as_mut().ok_or_else(|| {
             CompilerError::ssa_gen_error("SSA context not found for function simplification pass.")
@@ -59,16 +55,16 @@ impl CompilerPass for FunctionSimplificationPass {
 
             // 设置一个迭代上限，防止无限循环（尽管在正常情况下不应发生）
             if iteration > 10 {
-                compiler_log!(warn, stage, "Function simplification reached iteration limit (10). Bailing out.");
+                compiler_log!(
+                    warn,
+                    stage,
+                    "Function simplification reached iteration limit (10). Bailing out."
+                );
                 break;
             }
         }
 
-        compiler_log!(
-            info,
-            stage,
-            "--- Finished Function Simplification Pass ---"
-        );
+        compiler_log!(info, stage, "--- Finished Function Simplification Pass ---");
 
         ctx.cur_stage = stage;
         Ok(())

@@ -1,6 +1,6 @@
 use super::ir::*; // 导入 ir.rs 中定义的所有公共类型
 use crate::register_alloc::target_info::PhysicalReg; // 导入物理寄存器定义
-use crate::ssa::ir as ssa; 
+use crate::ssa::ir as ssa;
 use std::fmt; // 导入格式化相关的特质和类型
 
 // --- 新增：为 Operand 实现 From Trait，简化 Rewriter 中的代码 ---

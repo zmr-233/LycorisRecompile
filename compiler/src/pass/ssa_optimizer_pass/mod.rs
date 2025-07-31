@@ -2,17 +2,17 @@ use crate::{
     compiler_log,
     pass::{
         CFG_simplification_pass::CFGSimplificationPass,
+        CSE_pass::CsePass,
+        builtin_fix_pass::SysyTimePass,
+        compile_eval_pass::CompileTimeEvaluatorPass,
         dce_pass::DcePass,
         function_simplification_pass::FunctionSimplificationPass,
-        builtin_fix_pass::SysyTimePass,
+        inlining_pass::InliningPass,
         inst_combine_pass::InstCombinePass,
         mem2reg_pass::Mem2RegPass,
-        reassociation_pass::ReassociationPass,
         memoryssa_pass::{MemorySSAAnalysis, MemorySSAOptimizer},
+        reassociation_pass::ReassociationPass,
         spill_cost_analysis_pass::SpillCostAnalysisPass,
-        CSE_pass::CsePass,
-        inlining_pass::InliningPass,
-        compile_eval_pass::CompileTimeEvaluatorPass,
     },
     prelude::*,
 };
@@ -58,29 +58,24 @@ impl SSAOptimizerPass {
                 Box::new(SysyTimePass::new()),
                 Box::new(Mem2RegPass::new()),
                 Box::new(DcePass::new()),
-
                 // --- 2. 表达式优化 ---
-               // Box::new(InstCombinePass::new()),
+                // Box::new(InstCombinePass::new()),
                 //Box::new(ReassociationPass::new()),
                 Box::new(CsePass::new()),
                 Box::new(DcePass::new()),
-
                 // --- 3. 控制流图优化 ---
-            
-              Box::new(InliningPass::new()),
-               Box::new(FunctionSimplificationPass::new()),
-             //  Box::new(CompileTimeEvaluatorPass::new()),
+                Box::new(InliningPass::new()),
+                Box::new(FunctionSimplificationPass::new()),
+                //  Box::new(CompileTimeEvaluatorPass::new()),
                 // Box::new(CFGSimplificationPass::new()),
 
-
-               // Box::new(CFGSimplificationPass::new()),
+                 Box::new(CFGSimplificationPass::new()),
 
                 // --- 4. 内存优化 ---
                 Box::new(MemorySSAAnalysis::new()),
-               Box::new(MemorySSAOptimizer::new()),
-               // Box::new(InstCombinePass::new()),
+                Box::new(MemorySSAOptimizer::new()),
+                // Box::new(InstCombinePass::new()),
                 Box::new(DcePass::new()),
-
                 // --- 5. 代码生成准备 ---
                 Box::new(SpillCostAnalysisPass::new()),
             ],

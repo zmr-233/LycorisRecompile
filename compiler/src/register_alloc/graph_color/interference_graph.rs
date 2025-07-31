@@ -178,10 +178,18 @@ impl InterferenceGraph {
             }
 
             // 关键修复：同样处理终结符中的调用
-            if matches!(&block.term, crate::virtual_rv::ir::VirtRvTerm::TailCall { .. } | crate::virtual_rv::ir::VirtRvTerm::TailCallIndirect { .. }) {
+            if matches!(
+                &block.term,
+                crate::virtual_rv::ir::VirtRvTerm::TailCall { .. }
+                    | crate::virtual_rv::ir::VirtRvTerm::TailCallIndirect { .. }
+            ) {
                 let term_index = intervals.block_boundaries[&label].1 - 2;
                 for (i, interval) in intervals.int_intervals.iter().enumerate() {
-                    if interval.ranges.iter().any(|r| r.start <= term_index && term_index < r.end) {
+                    if interval
+                        .ranges
+                        .iter()
+                        .any(|r| r.start <= term_index && term_index < r.end)
+                    {
                         let vreg = LiveReg::Int(Slot(i as u32));
                         graph.get_node_mut(vreg).live_across_call = true;
                         for &preg in &caller_saved_general_pregs {
@@ -190,7 +198,11 @@ impl InterferenceGraph {
                     }
                 }
                 for (i, interval) in intervals.float_intervals.iter().enumerate() {
-                    if interval.ranges.iter().any(|r| r.start <= term_index && term_index < r.end) {
+                    if interval
+                        .ranges
+                        .iter()
+                        .any(|r| r.start <= term_index && term_index < r.end)
+                    {
                         let vreg = LiveReg::Float(FSlot(i as u32));
                         graph.get_node_mut(vreg).live_across_call = true;
                         for &preg in &caller_saved_float_pregs {
