@@ -255,43 +255,44 @@ impl<'a> FunctionTranslator<'a> {
             let fp_slot = vr::Slot(crate::register_alloc::target_info::PhysicalReg::S0 as u32);
             let mut int_arg_count = 0;
             let mut float_arg_count = 0;
+            // 修复：引入一个统一的栈偏移量计数器
+            let mut stack_arg_offset = 0;
 
             for (i, &param_ty) in params.iter().enumerate() {
                 let ssa_val = Value::FnParam(self.ssa_func.id, i);
 
                 if self.ssa_ctx.types[param_ty].is_float() {
-                    // 这个虚拟寄存器将用于在函数内部持有参数的值。它没有预着色限制。
                     let value_fslot = self.new_fslot();
                     self.fvalue_map.insert(ssa_val, value_fslot);
 
                     if float_arg_count < 8 {
-                        // 这个虚拟寄存器代表物理参数寄存器(如 fa0)，它将被预着色，生命周期极短。
                         let abi_arg_fslot = self.new_fslot();
                         self.vr_func.fargs.push(abi_arg_fslot);
-                        // 立即将值从ABI寄存器移动到我们长生命周期的虚拟寄存器中。
                         entry_insts.push(vr::VirtRvInst::FmvS(value_fslot, abi_arg_fslot));
                     } else {
-                        // 从栈加载超过8个的参数
-                        let stack_offset = ((float_arg_count - 8) * 8) as i32;
-                        entry_insts.push(vr::VirtRvInst::Flw(value_fslot, fp_slot, stack_offset));
+                        // 修复：使用统一的栈偏移量，并为下一个参数增加偏移
+                        // 注意：根据ABI，参数在栈上的位置是从 0(s0), 8(s0) ... 开始的
+                        entry_insts.push(vr::VirtRvInst::Flw(
+                            value_fslot,
+                            fp_slot,
+                            stack_arg_offset,
+                        ));
+                        stack_arg_offset += 8; // RV64中每个栈槽占8字节
                     }
                     float_arg_count += 1;
                 } else {
                     // Integer/Pointer
-                    // 这个虚拟寄存器将用于在函数内部持有参数的值。
                     let value_slot = self.new_slot();
                     self.value_map.insert(ssa_val, value_slot);
 
                     if int_arg_count < 8 {
-                        // 这个虚拟寄存器代表物理参数寄存器(如 a0)。
                         let abi_arg_slot = self.new_slot();
                         self.vr_func.args.push(abi_arg_slot);
-                        // 立即将值从ABI寄存器移动到我们长生命周期的虚拟寄存器中。
                         entry_insts.push(vr::VirtRvInst::Mv(value_slot, abi_arg_slot));
                     } else {
-                        // 从栈加载超过8个的参数
-                        let stack_offset = ((int_arg_count - 8) * 8) as i32;
-                        entry_insts.push(vr::VirtRvInst::Ld(value_slot, fp_slot, stack_offset));
+                        // 修复：使用统一的栈偏移量，并为下一个参数增加偏移
+                        entry_insts.push(vr::VirtRvInst::Ld(value_slot, fp_slot, stack_arg_offset));
+                        stack_arg_offset += 8; // RV64中每个栈槽占8字节
                     }
                     int_arg_count += 1;
                 }
@@ -987,6 +988,8 @@ impl<'a> FunctionTranslator<'a> {
         let mut call_freg_args = Vec::new();
         let mut int_arg_count = 0;
         let mut float_arg_count = 0;
+        // 修复：引入一个统一的栈偏移量计数器 (以字节为单位)
+        let mut stack_arg_offset = 0;
         let sp_slot = vr::Slot(crate::register_alloc::target_info::PhysicalReg::Sp as u32);
 
         for arg in args {
@@ -1000,8 +1003,9 @@ impl<'a> FunctionTranslator<'a> {
                     call_freg_args.push(temp_fslot);
                 } else {
                     // 参数通过栈传递
-                    let stack_offset = ((float_arg_count - 8) * 8) as i32;
-                    insts.push(vr::VirtRvInst::Fsw(src_fslot, sp_slot, stack_offset));
+                    // 修复：使用统一的偏移量，并为下一个参数增加偏移
+                    insts.push(vr::VirtRvInst::Fsw(src_fslot, sp_slot, stack_arg_offset));
+                    stack_arg_offset += 8; // 在 RV64 中，每个栈槽占8字节
                 }
                 float_arg_count += 1;
             } else {
@@ -1013,8 +1017,9 @@ impl<'a> FunctionTranslator<'a> {
                     call_reg_args.push(temp_slot);
                 } else {
                     // 参数通过栈传递
-                    let stack_offset = ((int_arg_count - 8) * 8) as i32;
-                    insts.push(vr::VirtRvInst::Sd(src_slot, sp_slot, stack_offset));
+                    // 修复：使用统一的偏移量，并为下一个参数增加偏移
+                    insts.push(vr::VirtRvInst::Sd(src_slot, sp_slot, stack_arg_offset));
+                    stack_arg_offset += 8; // 在 RV64 中，每个栈槽占8字节
                 }
                 int_arg_count += 1;
             }

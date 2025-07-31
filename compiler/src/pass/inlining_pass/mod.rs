@@ -355,21 +355,35 @@ impl<'a> Inliner<'a> {
             self.remap_blocks.insert(block_ref, new_block_ref);
         }
 
-        // 克隆并重映射所有指令
+        // --- 核心修复：采用两阶段克隆指令，避免依赖 HashMap 迭代顺序 ---
+
+        // 阶段 1: 克隆所有指令，并建立完整的 `remap_insts` 映射。
+        // 此时，新克隆的指令内部的操作数仍然是旧的 InstRef。
         for (old_inst_ref, old_inst) in &callee.instructions {
-            let mut new_inst = old_inst.clone();
-            self.remap_instruction(&mut new_inst);
             let new_inst_ref = self
                 .ssa_ctx
                 .functions
                 .get_mut(self.caller_ref)
                 .unwrap()
                 .instructions
-                .insert(new_inst);
+                .insert(old_inst.clone());
             self.remap_insts.insert(old_inst_ref, new_inst_ref);
         }
 
-        // --- BUG 修复 ---
+        // 阶段 2: 现在 `remap_insts` 已经完整，遍历所有新克隆的指令，
+        // 并使用完整的映射来更新它们的操作数。
+        for &new_inst_ref in self.remap_insts.values() {
+            let mut inst_clone =
+                self.ssa_ctx.functions[self.caller_ref].instructions[new_inst_ref].clone();
+            self.remap_instruction(&mut inst_clone);
+            // 将更新后的指令写回
+            self.ssa_ctx
+                .functions
+                .get_mut(self.caller_ref)
+                .unwrap()
+                .instructions[new_inst_ref] = inst_clone;
+        }
+
         // 遍历所有克隆的块，用新的 InstRef 更新它们的指令列表。
         // 这是至关重要的一步，确保克隆的块指向克隆的指令。
         for (&old_block_ref, &new_block_ref) in &self.remap_blocks {
@@ -758,6 +772,8 @@ fn get_builtin_function_names() -> HashSet<&'static str> {
         "putfarray",
         "starttime",
         "stoptime",
+        "_sysy_starttime",
+        "_sysy_stoptime",
     ]
     .iter()
     .cloned()
