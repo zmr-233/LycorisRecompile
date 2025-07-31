@@ -68,9 +68,7 @@ impl SSAOptimizerPass {
                 Box::new(FunctionSimplificationPass::new()),
                 //  Box::new(CompileTimeEvaluatorPass::new()),
                 // Box::new(CFGSimplificationPass::new()),
-
-                 Box::new(CFGSimplificationPass::new()),
-
+                //Box::new(CFGSimplificationPass::new()),
                 // --- 4. 内存优化 ---
                 Box::new(MemorySSAAnalysis::new()),
                 Box::new(MemorySSAOptimizer::new()),
