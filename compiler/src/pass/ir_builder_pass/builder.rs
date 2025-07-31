@@ -7,7 +7,6 @@ use crate::{
     ssa::ir::{self as ssa, Instruction},
 };
 
-
 const LARGE_ARRAY_THRESHOLD: u32 = 100;
 
 /// 追踪当前循环的头部和出口块，用于处理 `break` 和 `continue`。
@@ -128,7 +127,7 @@ impl<'a> FunctionBuilder<'a> {
 
         // 5. 确保最后一个基本块被正确终止。
         if let Some(block_ref) = self.cur_block {
-                 let block = self
+            let block = self
                 .ssa_ctx // FIX: 从全局上下文查找块
                 .blocks
                 .get(block_ref)
@@ -143,7 +142,7 @@ impl<'a> FunctionBuilder<'a> {
                 } else {
                     ssa::Control::Unreachable
                 };
-                 self.ssa_ctx // FIX: 从全局上下文修改块
+                self.ssa_ctx // FIX: 从全局上下文修改块
                     .blocks
                     .get_mut(block_ref)
                     .unwrap()
@@ -311,7 +310,12 @@ impl<'a> FunctionBuilder<'a> {
         Ok(())
     }
     /// 新增：为大型数组生成优化的初始化代码（循环清零 + 稀疏覆写）。
-    fn initialize_large_array(&mut self, base_ptr: ssa::Value, ty_ref: TypeRef, init_expr: &ast::Expr) -> CEResult<()> {
+    fn initialize_large_array(
+        &mut self,
+        base_ptr: ssa::Value,
+        ty_ref: TypeRef,
+        init_expr: &ast::Expr,
+    ) -> CEResult<()> {
         // --- 阶段 1: 生成批量清零循环 ---
         println!("[INFO] initialize_large_array: Phase 1: Generating bulk-zeroing loop.");
         let i32_ty = self.ssa_ctx.int32_ty;
@@ -321,7 +325,13 @@ impl<'a> FunctionBuilder<'a> {
         let array_size_bytes = self.ssa_ctx.get_type_size(ty_ref);
         let num_words = array_size_bytes / 4;
         let start_ptr_i32 = self.append_bitcast(base_ptr.clone(), i32_ptr_ty)?;
-        let end_ptr_i32 = self.append_gep(start_ptr_i32.clone(), vec![ssa::GepStep::Index { scale: 4, idx: ssa::Value::Int32(num_words as i32) }])?;
+        let end_ptr_i32 = self.append_gep(
+            start_ptr_i32.clone(),
+            vec![ssa::GepStep::Index {
+                scale: 4,
+                idx: ssa::Value::Int32(num_words as i32),
+            }],
+        )?;
         let zero_i32 = ssa::Value::Int32(0);
 
         // 1.2 创建循环块
@@ -329,11 +339,21 @@ impl<'a> FunctionBuilder<'a> {
         let body_block = self.create_block();
         let exit_block = self.create_block();
 
-        self.terminate_block(ssa::Control::Jump { target: header_block, args: ssa::Values::from(vec![start_ptr_i32]) });
+        self.terminate_block(ssa::Control::Jump {
+            target: header_block,
+            args: ssa::Values::from(vec![start_ptr_i32]),
+        });
 
         // 1.3 构建循环头 (带PHI节点)
         self.switch_to_block(header_block);
-        self.ssa_ctx.blocks.get_mut(header_block).unwrap().as_basic_mut().unwrap().params.push(i32_ptr_ty);
+        self.ssa_ctx
+            .blocks
+            .get_mut(header_block)
+            .unwrap()
+            .as_basic_mut()
+            .unwrap()
+            .params
+            .push(i32_ptr_ty);
         let current_ptr_phi = ssa::Value::BlockParam(header_block, 0);
         let is_less = self.append_inst(ssa::Instruction::Op {
             ty: self.ssa_ctx.bool_ty,
@@ -351,20 +371,33 @@ impl<'a> FunctionBuilder<'a> {
         // 1.4 构建循环体
         self.switch_to_block(body_block);
         self.append_store(current_ptr_phi.clone(), zero_i32);
-        let next_ptr = self.append_gep(current_ptr_phi, vec![ssa::GepStep::Index { scale: 4, idx: ssa::Value::Int32(1) }])?;
-        self.terminate_block(ssa::Control::Jump { target: header_block, args: ssa::Values::from(vec![next_ptr]) });
+        let next_ptr = self.append_gep(
+            current_ptr_phi,
+            vec![ssa::GepStep::Index {
+                scale: 4,
+                idx: ssa::Value::Int32(1),
+            }],
+        )?;
+        self.terminate_block(ssa::Control::Jump {
+            target: header_block,
+            args: ssa::Values::from(vec![next_ptr]),
+        });
 
         // 1.5 切换到出口块，准备进行阶段 2
         self.switch_to_block(exit_block);
 
         // --- 阶段 2: 生成稀疏覆写指令 ---
-        println!("[INFO] initialize_large_array: Phase 2: Generating sparse overwrites for explicit initializers.");
+        println!(
+            "[INFO] initialize_large_array: Phase 2: Generating sparse overwrites for explicit initializers."
+        );
         if let ast::ExprKind::InitList(init_list) = &init_expr.kind {
             let mut init_iter = init_list.iter().peekable();
             self.generate_explicit_stores(base_ptr, ty_ref, &mut init_iter)?;
         } else {
             // 理论上不会到达这里，因为我们在 build_decl 中已经检查过
-            return Err(CompilerError::ssa_gen_error("大型数组初始化需要一个初始化列表".to_string()));
+            return Err(CompilerError::ssa_gen_error(
+                "大型数组初始化需要一个初始化列表".to_string(),
+            ));
         }
 
         Ok(())
@@ -387,11 +420,17 @@ impl<'a> FunctionBuilder<'a> {
             let elem_ty_ref = agg_ty.fields[0];
             let len = match agg_ty.kind {
                 ssa::AggKind::Array(ssa::ArrayLen::Const(l)) => l,
-                _ => return Err(CompilerError::ssa_gen_error("动态数组不支持稀疏初始化".to_string())),
+                _ => {
+                    return Err(CompilerError::ssa_gen_error(
+                        "动态数组不支持稀疏初始化".to_string(),
+                    ));
+                }
             };
 
             for i in 0..len {
-                if init_iter.peek().is_none() { break; }
+                if init_iter.peek().is_none() {
+                    break;
+                }
 
                 let next_init_expr_ref = **init_iter.peek().unwrap();
                 let next_init_expr = self.ast_ctx.get_expr(next_init_expr_ref).unwrap();
@@ -496,8 +535,15 @@ impl<'a> FunctionBuilder<'a> {
                             let total_elements = self.get_total_element_count(var_ty_ref);
 
                             if total_elements > LARGE_ARRAY_THRESHOLD {
-                                println!("[INFO] build_decl: Using optimized loop-based initialization for large array '{}'.", item.name);
-                                self.initialize_large_array(alloc_ptr.clone(), var_ty_ref, init_expr)?;
+                                println!(
+                                    "[INFO] build_decl: Using optimized loop-based initialization for large array '{}'.",
+                                    item.name
+                                );
+                                self.initialize_large_array(
+                                    alloc_ptr.clone(),
+                                    var_ty_ref,
+                                    init_expr,
+                                )?;
                             } else {
                                 // 对小型数组使用原始的、简单的递归初始化
                                 let mut init_iter = init_list.iter().peekable();
@@ -1246,7 +1292,7 @@ impl<'a> FunctionBuilder<'a> {
                     return Err(CompilerError::ssa_gen_error(format!(
                         "表达式 {:?} 不是一个有效的左值",
                         expr.kind
-                    )))
+                    )));
                 }
             }
         }
@@ -1298,10 +1344,8 @@ impl<'a> FunctionBuilder<'a> {
         Ok(())
     }
 
-
-
     // FIXME : 需要彻底被修改的局部变量
-                    fn build_while_stmt(&mut self, cond_ref: ast::ExprRef, body_ref: ast::StmtRef) -> CEResult<()> {
+    fn build_while_stmt(&mut self, cond_ref: ast::ExprRef, body_ref: ast::StmtRef) -> CEResult<()> {
         // 1. 创建循环所需的三个基本块：header (条件), body (循环体), exit (循环后)。
         let header_block = self.create_block();
         let body_block = self.create_block();
@@ -1324,7 +1368,7 @@ impl<'a> FunctionBuilder<'a> {
         let cond_val = self.build_expr(cond_ref)?; // build_expr 会生成 load 指令
         let cond_ty = self.get_value_type(&cond_val)?;
         let cond_bool = self.append_val_to_bool(cond_val, cond_ty)?;
-        
+
         // 根据条件结果，分支到循环体或循环出口。
         self.terminate_block(ssa::Control::Branch {
             cond: cond_bool,
@@ -1355,7 +1399,6 @@ impl<'a> FunctionBuilder<'a> {
 
     // --- IR 构建与转换辅助函数 ---
 
-
     /// 新增：辅助函数，追加一个 GEP (GetElementPtr) 指令。
     /// 这个函数在 `initialize_large_array` 中被用来计算循环中的指针地址。
     fn append_gep(&mut self, base: ssa::Value, path: Vec<ssa::GepStep>) -> CEResult<ssa::Value> {
@@ -1381,7 +1424,7 @@ impl<'a> FunctionBuilder<'a> {
         Ok(ssa::Value::InstValue(inst_ref))
     }
 
-     fn build_binary_expr(
+    fn build_binary_expr(
         &mut self,
         lhs_ref: ast::ExprRef,
         op: ast::BinOp,
@@ -1400,8 +1443,10 @@ impl<'a> FunctionBuilder<'a> {
             let is_lhs_float = self.ssa_ctx.types[lhs_ty].is_float();
             let is_rhs_float = self.ssa_ctx.types[rhs_ty].is_float();
             // --- 关键 1: 将 Bool 视为可提升的整数类型 ---
-            let is_lhs_int_like = self.ssa_ctx.types[lhs_ty].is_integer() || lhs_ty == self.ssa_ctx.bool_ty;
-            let is_rhs_int_like = self.ssa_ctx.types[rhs_ty].is_integer() || rhs_ty == self.ssa_ctx.bool_ty;
+            let is_lhs_int_like =
+                self.ssa_ctx.types[lhs_ty].is_integer() || lhs_ty == self.ssa_ctx.bool_ty;
+            let is_rhs_int_like =
+                self.ssa_ctx.types[rhs_ty].is_integer() || rhs_ty == self.ssa_ctx.bool_ty;
 
             if is_lhs_float && is_rhs_int_like {
                 rhs_val = self.append_type_cast(rhs_val, rhs_ty, lhs_ty)?;
@@ -1543,7 +1588,8 @@ impl<'a> FunctionBuilder<'a> {
         to_ty: TypeRef,
     ) -> CEResult<ssa::Value> {
         // --- 关键 2: 确保 Bool -> Float 的转换也能生成 I2D ---
-        let from_is_int_like = self.ssa_ctx.types[from_ty].is_integer() || from_ty == self.ssa_ctx.bool_ty;
+        let from_is_int_like =
+            self.ssa_ctx.types[from_ty].is_integer() || from_ty == self.ssa_ctx.bool_ty;
         let to_is_int = self.ssa_ctx.types[to_ty].is_integer();
         let from_is_float = self.ssa_ctx.types[from_ty].is_float();
         let to_is_float = self.ssa_ctx.types[to_ty].is_float();
@@ -1582,7 +1628,7 @@ impl<'a> FunctionBuilder<'a> {
             }
             // ：param_idx 现在直接是 usize，不再是 Ref 类型。
             ssa::Value::BlockParam(block_ref, param_idx) => {
-                      let block = self.ssa_ctx.blocks[*block_ref].as_basic().unwrap();
+                let block = self.ssa_ctx.blocks[*block_ref].as_basic().unwrap();
                 Ok(block.params[*param_idx])
             }
             _ => Err(CompilerError::ssa_gen_error(format!(
@@ -1602,8 +1648,11 @@ impl<'a> FunctionBuilder<'a> {
         };
 
         // 1. 在全局 ssa_ctx.blocks 中插入，获取唯一 block_ref
-        let block_ref = self.ssa_ctx.blocks.insert(ssa::Block::BasicBlock(block_data));
-        
+        let block_ref = self
+            .ssa_ctx
+            .blocks
+            .insert(ssa::Block::BasicBlock(block_data));
+
         // 2. 回填正确的 ID
         if let Some(block) = self.ssa_ctx.blocks.get_mut(block_ref) {
             if let Some(bb) = block.as_basic_mut() {
@@ -1639,9 +1688,9 @@ impl<'a> FunctionBuilder<'a> {
 
     fn append_inst(&mut self, inst: ssa::Instruction) -> InstRef {
         let inst_ref = self.get_current_function_mut().instructions.insert(inst);
-        
+
         if let Some(block_ref) = self.cur_block {
-                   self.ssa_ctx
+            self.ssa_ctx
                 .blocks
                 .get_mut(block_ref)
                 .unwrap()

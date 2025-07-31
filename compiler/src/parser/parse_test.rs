@@ -86,16 +86,22 @@ mod tests {
         if let DeclKind::Var(var_decl) = &decl.kind {
             assert_eq!(var_decl.items[0].name, "matrix");
             assert_eq!(var_decl.items[0].ty.dimensions.len(), 2);
-            
+
             // 测试不再检查计算出的值，而是检查表达式的结构。
             // 这验证了解析器正确地将表达式存储为 ExprRef。
             let dim1_expr_ref = var_decl.items[0].ty.dimensions[0].unwrap();
             let dim1_expr = ctx.get_expr(dim1_expr_ref).unwrap();
-            assert!(matches!(dim1_expr.kind, ExprKind::Binary { op: BinOp::Mul, .. }));
+            assert!(matches!(
+                dim1_expr.kind,
+                ExprKind::Binary { op: BinOp::Mul, .. }
+            ));
 
             let dim2_expr_ref = var_decl.items[0].ty.dimensions[1].unwrap();
             let dim2_expr = ctx.get_expr(dim2_expr_ref).unwrap();
-            assert!(matches!(dim2_expr.kind, ExprKind::Binary { op: BinOp::Add, .. }));
+            assert!(matches!(
+                dim2_expr.kind,
+                ExprKind::Binary { op: BinOp::Add, .. }
+            ));
         } else {
             panic!("Expected variable declaration");
         }

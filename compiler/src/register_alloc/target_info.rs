@@ -106,7 +106,6 @@ impl fmt::Display for PhysicalReg {
     }
 }
 
-
 pub const INT_ARG_REGS: [u32; 8] = [10, 11, 12, 13, 14, 15, 16, 17]; // a0-a7
 // 修复：使用正确的浮点物理寄存器编号 (fa0-fa7 对应 42-49)
 pub const FLOAT_ARG_REGS: [u32; 8] = [42, 43, 44, 45, 46, 47, 48, 49]; // fa0-fa7
@@ -177,7 +176,7 @@ impl TargetInfo {
             .filter(|&r| r != Ra && r != S0)
             // --- 关键：为 Rewriter 保留 t5 和 t6 ---
             // 这两个寄存器将永远不会被分配器分配，从而避免了冲突。
-           // .filter(|&r| r != T5 && r != T6)
+            // .filter(|&r| r != T5 && r != T6)
             .collect();
 
         let allocatable_float_regs = caller_saved_float_list

@@ -35,7 +35,11 @@ impl<'a> Cleaner<'a> {
 
     fn eliminate_dead_functions(&mut self) -> bool {
         let stage = CompilerStage::SSAOpt;
-        compiler_log!(trace, stage, "Cleaner: --- Running Dead Function Elimination ---");
+        compiler_log!(
+            trace,
+            stage,
+            "Cleaner: --- Running Dead Function Elimination ---"
+        );
         let mut live_functions = HashSet::new();
         let mut worklist = Vec::new();
 
@@ -47,9 +51,13 @@ impl<'a> Cleaner<'a> {
                 }
             }
         }
-        if let Some(main_fn_ref) = self.ssa_ctx.functions.iter().find_map(
-            |(fn_ref, func)| if func.name == "main" { Some(fn_ref) } else { None },
-        ) {
+        if let Some(main_fn_ref) = self.ssa_ctx.functions.iter().find_map(|(fn_ref, func)| {
+            if func.name == "main" {
+                Some(fn_ref)
+            } else {
+                None
+            }
+        }) {
             if live_functions.insert(main_fn_ref) {
                 worklist.push(main_fn_ref);
             }
@@ -175,7 +183,11 @@ impl<'a> Cleaner<'a> {
 
     fn eliminate_dead_calls(&mut self) -> bool {
         let stage = CompilerStage::SSAOpt;
-        compiler_log!(trace, stage, "Cleaner: --- Running Dead Call Elimination ---");
+        compiler_log!(
+            trace,
+            stage,
+            "Cleaner: --- Running Dead Call Elimination ---"
+        );
         let mut changed = false;
         let mut dead_calls = Vec::new();
 
@@ -195,7 +207,15 @@ impl<'a> Cleaner<'a> {
                         if let Value::InstValue(used_inst_ref) = used_val {
                             let count = use_counts.entry(*used_inst_ref).or_default();
                             *count += 1;
-                            compiler_log!(trace, stage, "DCE:   Inst {:?} in '{}' uses {:?}. New use count: {}", inst_ref, func.name, used_inst_ref, *count);
+                            compiler_log!(
+                                trace,
+                                stage,
+                                "DCE:   Inst {:?} in '{}' uses {:?}. New use count: {}",
+                                inst_ref,
+                                func.name,
+                                used_inst_ref,
+                                *count
+                            );
                         }
                     }
                 }
@@ -204,7 +224,15 @@ impl<'a> Cleaner<'a> {
                         if let Value::InstValue(used_inst_ref) = used_val {
                             let count = use_counts.entry(*used_inst_ref).or_default();
                             *count += 1;
-                            compiler_log!(trace, stage, "DCE:   Term in block {:?} of '{}' uses {:?}. New use count: {}", block_ref, func.name, used_inst_ref, *count);
+                            compiler_log!(
+                                trace,
+                                stage,
+                                "DCE:   Term in block {:?} of '{}' uses {:?}. New use count: {}",
+                                block_ref,
+                                func.name,
+                                used_inst_ref,
+                                *count
+                            );
                         }
                     }
                 }
@@ -218,8 +246,9 @@ impl<'a> Cleaner<'a> {
             for &block_ref in &func.block_list {
                 let block = self.ssa_ctx.blocks[block_ref].as_basic().unwrap();
                 for &inst_ref in &block.inst {
-                    if let Instruction::CallDirect { func: callee_ref, .. } =
-                        func.instructions[inst_ref]
+                    if let Instruction::CallDirect {
+                        func: callee_ref, ..
+                    } = func.instructions[inst_ref]
                     {
                         let use_count = use_counts.get(&inst_ref).copied().unwrap_or(0);
                         let is_result_unused = use_count == 0;
@@ -228,14 +257,22 @@ impl<'a> Cleaner<'a> {
                         let is_callee_pure =
                             callee_summary.map_or(false, |summary| !summary.has_side_effects);
 
-                        compiler_log!(trace, stage, "DCE: Checking call {:?} in '{}': call @{}", inst_ref, func.name, self.ssa_ctx.functions[callee_ref].name);
+                        compiler_log!(
+                            trace,
+                            stage,
+                            "DCE: Checking call {:?} in '{}': call @{}",
+                            inst_ref,
+                            func.name,
+                            self.ssa_ctx.functions[callee_ref].name
+                        );
                         compiler_log!(trace, stage, "DCE:   - Use count: {}", use_count);
                         compiler_log!(
                             trace,
                             stage,
                             "DCE:   - Callee pure: {} (side_effects: {})",
                             is_callee_pure,
-                            callee_summary.map_or("N/A".to_string(), |s| s.has_side_effects.to_string())
+                            callee_summary
+                                .map_or("N/A".to_string(), |s| s.has_side_effects.to_string())
                         );
 
                         if is_result_unused && is_callee_pure {
@@ -262,11 +299,7 @@ impl<'a> Cleaner<'a> {
 
         if !changed {
             compiler_log!(trace, stage, "DCE: No dead calls found.");
-            compiler_log!(
-                trace,
-                stage,
-                "DCE: --- Finished Dead Call Elimination ---"
-            );
+            compiler_log!(trace, stage, "DCE: --- Finished Dead Call Elimination ---");
             return false;
         }
 
@@ -277,8 +310,7 @@ impl<'a> Cleaner<'a> {
             "DCE: Removing {} dead calls...",
             dead_calls.len()
         );
-        let mut calls_by_func: HashMap<FnRef, HashMap<BlockRef, HashSet<InstRef>>> =
-            HashMap::new();
+        let mut calls_by_func: HashMap<FnRef, HashMap<BlockRef, HashSet<InstRef>>> = HashMap::new();
         for (fn_ref, block_ref, inst_ref) in dead_calls {
             calls_by_func
                 .entry(fn_ref)
@@ -304,11 +336,7 @@ impl<'a> Cleaner<'a> {
                 }
             }
         }
-        compiler_log!(
-            trace,
-            stage,
-            "DCE: --- Finished Dead Call Elimination ---"
-        );
+        compiler_log!(trace, stage, "DCE: --- Finished Dead Call Elimination ---");
         changed
     }
 
@@ -328,24 +356,38 @@ impl<'a> Cleaner<'a> {
                 continue;
             }
             let func = &self.ssa_ctx.functions[*fn_ref];
-            let is_signature_fixed = func.name == "main"
-                || self
-                    .ssa_ctx
-                    .globals
-                    .values()
-                    .any(|s| s.thunk == Some(*fn_ref) && matches!(s.linkage, Linkage::External));
+            let is_signature_fixed =
+                func.name == "main"
+                    || self.ssa_ctx.globals.values().any(|s| {
+                        s.thunk == Some(*fn_ref) && matches!(s.linkage, Linkage::External)
+                    });
             if is_signature_fixed {
-                compiler_log!(trace, stage, "UPE: Skipping function '{}' because its signature is fixed (main or external).", func.name);
+                compiler_log!(
+                    trace,
+                    stage,
+                    "UPE: Skipping function '{}' because its signature is fixed (main or external).",
+                    func.name
+                );
                 continue;
             }
-            compiler_log!(trace, stage, "UPE: Function '{}' has unused parameters at indices: {:?}", func.name, summary.unused_params);
+            compiler_log!(
+                trace,
+                stage,
+                "UPE: Function '{}' has unused parameters at indices: {:?}",
+                func.name,
+                summary.unused_params
+            );
             let mut params_to_remove: Vec<usize> = summary.unused_params.iter().copied().collect();
             params_to_remove.sort_unstable_by(|a, b| b.cmp(a));
             mods_by_func.insert(*fn_ref, params_to_remove);
         }
 
         if mods_by_func.is_empty() {
-            compiler_log!(trace, stage, "UPE: No functions with removable parameters found.");
+            compiler_log!(
+                trace,
+                stage,
+                "UPE: No functions with removable parameters found."
+            );
             compiler_log!(
                 trace,
                 stage,
@@ -356,11 +398,22 @@ impl<'a> Cleaner<'a> {
 
         // Step 2: Apply the modifications.
         for (fn_ref, params_to_remove) in mods_by_func {
-            compiler_log!(trace, stage, "UPE: Modifying function '{}' to remove params at original indices {:?}", self.ssa_ctx.functions[fn_ref].name, params_to_remove);
+            compiler_log!(
+                trace,
+                stage,
+                "UPE: Modifying function '{}' to remove params at original indices {:?}",
+                self.ssa_ctx.functions[fn_ref].name,
+                params_to_remove
+            );
             // 2a. Modify all call sites.
             if let Some(callers) = self.analysis.reverse_call_graph.get(&fn_ref) {
                 for &caller_ref in callers {
-                    compiler_log!(trace, stage, "UPE:   Updating call site in caller '{}'", self.ssa_ctx.functions[caller_ref].name);
+                    compiler_log!(
+                        trace,
+                        stage,
+                        "UPE:   Updating call site in caller '{}'",
+                        self.ssa_ctx.functions[caller_ref].name
+                    );
                     let caller_func = self.ssa_ctx.functions.get_mut(caller_ref).unwrap();
                     let blocks_to_scan = caller_func.block_list.clone();
                     for block_ref in blocks_to_scan {

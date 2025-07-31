@@ -102,7 +102,10 @@ impl SymbolTable {
         for scope in self.scopes.iter().rev() {
             for symbol in scope.symbols.values() {
                 // 只关心可变的、在栈上分配的局部变量
-                if symbol.is_mutable && symbol.kind == SymbolKind::LocalVar && !seen.contains(&symbol.name) {
+                if symbol.is_mutable
+                    && symbol.kind == SymbolKind::LocalVar
+                    && !seen.contains(&symbol.name)
+                {
                     vars.push(symbol.clone());
                     seen.insert(symbol.name.clone());
                 }

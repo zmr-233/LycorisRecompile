@@ -4,15 +4,12 @@
 //! 遍历其中的所有条目（指令、伪指令、汇编器指令、标签），
 //! 并将它们格式化为符合 GNU Assembler (GAS) 语法的字符串，
 //! 最终写入到一个实现了 `std::io::Write` 的输出流中。
-//!
-//! 一个关键职责是展开在 `AsmInst` 中定义的伪指令，将其转换为
-//! 一条或多条真实的 RISC-V 指令。
 
 use crate::{
     asm_emitter::ir::{AsmDirective, AsmInst, AsmItem, AsmProg},
     prelude::*,
     register_alloc::target_info::PhysicalReg,
-     ssa::ir as ssa,
+    ssa::ir as ssa,
 };
 use std::fmt;
 use std::io::{Result as IoResult, Write};
@@ -50,20 +47,20 @@ impl<'a, W: Write + ?Sized> Writer<'a, W> {
         Ok(())
     }
 
-    /// 写入单条指令，处理伪指令的展开。
+    /// 写入指令
     fn write_inst(&mut self, inst: &AsmInst) -> IoResult<()> {
         use AsmInst::*;
         match inst {
-            // --- 伪指令展开 ---
-            Li(rd, imm) => self.expand_li(*rd, *imm)?,
+            // --- 伪指令 ---
+            Li(rd, imm) => self.write_real_inst("li", &[rd, &imm.to_string()])?,
             La(rd, label) => self.write_real_inst("la", &[rd, &label.to_string()])?,
-            Mv(rd, rs) => self.write_real_inst("addi", &[rd, rs, &0])?,
-            FmvS(rd, rs) => self.write_real_inst("fsgnj.s", &[rd, rs, rs])?,
-            J(label) => self.write_real_inst("jal", &[&PhysicalReg::Zero, &label.to_string()])?,
-            Call(label) => self.write_real_inst("jal", &[&PhysicalReg::Ra, &label.to_string()])?,
-            Ret => self.write_real_inst("jalr", &[&PhysicalReg::Zero, &PhysicalReg::Ra, &0])?,
-            Seqz(rd, rs) => self.write_real_inst("sltiu", &[rd, rs, &1])?,
-            Snez(rd, rs) => self.write_real_inst("sltu", &[rd, &PhysicalReg::Zero, rs])?,
+            Mv(rd, rs) => self.write_real_inst("mv", &[rd, rs])?,
+            FmvS(rd, rs) => self.write_real_inst("fmv.s", &[rd, rs])?,
+            J(label) => self.write_real_inst("j", &[&label.to_string()])?,
+            Call(label) => self.write_real_inst("call", &[&label.to_string()])?,
+            Ret => self.write_real_inst("call", &[])?,
+            Seqz(rd, rs) => self.write_real_inst("seqz", &[rd, rs])?,
+            Snez(rd, rs) => self.write_real_inst("snez", &[rd, rs])?,
 
             // --- 真实指令 ---
             Add(d, s1, s2) => self.write_real_inst("add", &[d, s1, s2])?,
@@ -146,36 +143,7 @@ impl<'a, W: Write + ?Sized> Writer<'a, W> {
         Ok(())
     }
 
-    /// 展开 `li` 伪指令。
-    /// 此实现处理 32 位立即数，这对于大多数 C 编译器是足够的。
-    fn expand_li(&mut self, rd: PhysicalReg, imm: i64) -> IoResult<()> {
-        let imm32 = imm as i32;
-
-        // 检查立即数是否可以直接用一条 `addi` 加载。
-        if (-(1 << 11)..(1 << 11)).contains(&imm32) {
-            return self.write_real_inst("addi", &[&rd, &PhysicalReg::Zero, &imm32]);
-        }
-
-        // 否则，使用 `lui` 和 `addi` 的标准组合。
-        // 计算 %hi 和 %lo。
-        let hi20 = (imm32.wrapping_add(0x800)) >> 12;
-        let mut lo12 = imm32 & 0xFFF;
-
-        if lo12 >= 2048 {
-            lo12 -= 4096;
-        }
-
-        // 关键：lui 的立即数必须是无符号的 20 位值。
-        // 我们将计算出的 hi20 (可能为负) 转换为正确的无符号 20 位表示。
-        let lui_imm = hi20 as u32 & 0xFFFFF;
-
-        self.write_real_inst("lui", &[&rd, &lui_imm])?;
-        self.write_real_inst("addi", &[&rd, &rd, &lo12])?;
-
-        Ok(())
-    }
-
-    /// 格式化并写入一条真实指令。
+    /// 格式化并写入一条指令。
     fn write_real_inst(&mut self, name: &str, args: &[&dyn std::fmt::Display]) -> IoResult<()> {
         write!(self.writer, "    {}", name)?;
         if !args.is_empty() {

@@ -51,7 +51,7 @@ impl CompilerPass for MemorySSAAnalysis {
             // 步骤 1: 运行别名分析
             let alias_sets = {
                 let func = &ssa_ctx.functions[func_ref];
-                 if func.block_list.is_empty() {
+                if func.block_list.is_empty() {
                     compiler_log!(
                         info,
                         self.stage(),
@@ -60,7 +60,7 @@ impl CompilerPass for MemorySSAAnalysis {
                     );
                     continue;
                 }
-                 let mut alias_analysis = alias::AliasAnalysis::new(func, ssa_ctx);
+                let mut alias_analysis = alias::AliasAnalysis::new(func, ssa_ctx);
                 alias_analysis.run()
             };
 
@@ -96,7 +96,7 @@ impl CompilerPass for MemorySSAAnalysis {
                 self.stage(),
                 "  - Step 3/3: Running MemorySSABuilder..."
             );
-          let mut builder = builder::MemorySSABuilder::new(ssa_ctx, func_ref, &dom_tree);
+            let mut builder = builder::MemorySSABuilder::new(ssa_ctx, func_ref, &dom_tree);
             builder.run();
             compiler_log!(
                 info,

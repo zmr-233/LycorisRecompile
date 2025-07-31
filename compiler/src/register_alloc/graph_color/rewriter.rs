@@ -443,7 +443,7 @@ impl Remapable for VirtRvInst {
                 remap_f(d);
                 remap_s(s);
             }
-               FcvtWS(d, s, _) => { 
+            FcvtWS(d, s, _) => {
                 remap_s(d);
                 remap_f(s);
             }

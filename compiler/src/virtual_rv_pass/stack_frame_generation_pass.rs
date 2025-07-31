@@ -53,7 +53,7 @@ impl CompilerPass for StackLayoutPass {
 
 impl StackLayoutPass {
     /// 处理单个函数。
-        fn layout_function(func: &mut VirtRvFunc, target: &TargetInfo) -> CEResult<()> {
+    fn layout_function(func: &mut VirtRvFunc, target: &TargetInfo) -> CEResult<()> {
         let mut local_offsets = HashMap::new();
         let mut allocs = Vec::new();
 

@@ -1,7 +1,7 @@
 //| 一个简单的Id
 
-use slotmap::{ SecondaryMap, SlotMap, new_key_type};
 pub use slotmap::Key;
+use slotmap::{SecondaryMap, SlotMap, new_key_type};
 // 使用SlotMap解决enum递归的Box/Rc/Arc装箱麻烦
 new_key_type! {
     pub struct RefKey;
@@ -9,7 +9,7 @@ new_key_type! {
     // === AST节点引用 ===
     /// 编译单元引用
     pub struct CompUnitRef;
-    /// 声明引用  
+    /// 声明引用
     pub struct DeclRef;
     /// 语句引用
     pub struct StmtRef;
@@ -41,7 +41,7 @@ new_key_type! {
     /// 内存令牌 -- 用于Memory SSA
     pub struct MTRef;
 
-    
+
 
     // pub struct ;
     // pub struct ;

@@ -128,8 +128,7 @@ impl SSAContext {
         output
     }
 
-
-        pub fn find_block_func(&self, block_ref: BlockRef) -> Option<&Function> {
+    pub fn find_block_func(&self, block_ref: BlockRef) -> Option<&Function> {
         self.block_owner
             .get(&block_ref)
             .map(|fn_ref| &self.functions[*fn_ref])

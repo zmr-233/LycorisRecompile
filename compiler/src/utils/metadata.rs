@@ -42,14 +42,14 @@ impl CompilerMetadata {
                 self.phase_timings.get(&stage).map(|duration| {
                     let ms = duration.as_millis();
                     // 大于 5s 就认为有大问题
-                    let color = if ms > 5000 { "\\e[31m" } else { "\\e[90m" };
+                    let color = if ms > 5000 { "\x1b[31m" } else { "\x1b[90m" };
                     let stage_name = format!("{:?}", stage).to_lowercase();
-                    format!("{}: {}{}ms\\e[0m", stage_name, color, ms)
+                    format!("{}: {}{}ms\x1b[0m", stage_name, color, ms)
                 })
             })
             .collect();
 
-        format!("\\e[90m[{}ms] {}\\e[0m", total_ms, phase_parts.join(", "))
+        format!("\x1b[90m[{}ms] {}\x1b[0m", total_ms, phase_parts.join(", "))
     }
 }
 

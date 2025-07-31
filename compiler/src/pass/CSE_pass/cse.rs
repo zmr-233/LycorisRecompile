@@ -455,7 +455,7 @@ pub fn replace_uses_in_inst(inst: &mut Instruction, old_val: &Value, new_val: &V
 /// 计算一个值在指令中被使用的次数。
 pub fn count_uses_in_inst(inst: &Instruction, val_to_find: &Value) -> usize {
     let mut count = 0;
-    
+
     // 定义一个辅助闭包来检查单个值。
     // 它会可变地捕获 `count`。
     let mut count_in_val = |v: &Value| {
@@ -468,17 +468,25 @@ pub fn count_uses_in_inst(inst: &Instruction, val_to_find: &Value) -> usize {
     // 这可以避免对 `count_in_val` 的重叠可变借用。
     match inst {
         Instruction::Op { vals, .. } => {
-            for v in &vals.0 { count_in_val(v); }
+            for v in &vals.0 {
+                count_in_val(v);
+            }
         }
         Instruction::CallDirect { args, .. } => {
-            for v in &args.0 { count_in_val(v); }
+            for v in &args.0 {
+                count_in_val(v);
+            }
         }
         Instruction::CallClosure { func, args, .. } => {
             count_in_val(func);
-            for v in &args.0 { count_in_val(v); }
+            for v in &args.0 {
+                count_in_val(v);
+            }
         }
         Instruction::CallExtern { args, .. } => {
-            for v in &args.0 { count_in_val(v); }
+            for v in &args.0 {
+                count_in_val(v);
+            }
         }
         Instruction::GetElemPtr { base, path, .. } => {
             count_in_val(base);
@@ -509,11 +517,13 @@ pub fn count_uses_in_control(term: &Control, val_to_find: &Value) -> usize {
             count += 1;
         }
     };
-    
+
     // FIX: 移除嵌套的 `count_in_vals` 闭包，直接在 match 臂中循环。
     match term {
         Control::Jump { args, .. } => {
-            for v in &args.0 { count_in_val(v); }
+            for v in &args.0 {
+                count_in_val(v);
+            }
         }
         Control::Branch {
             cond,
@@ -522,8 +532,12 @@ pub fn count_uses_in_control(term: &Control, val_to_find: &Value) -> usize {
             ..
         } => {
             count_in_val(cond);
-            for v in &then_args.0 { count_in_val(v); }
-            for v in &else_args.0 { count_in_val(v); }
+            for v in &then_args.0 {
+                count_in_val(v);
+            }
+            for v in &else_args.0 {
+                count_in_val(v);
+            }
         }
         Control::Return { val } => {
             if let Some(v) = val {

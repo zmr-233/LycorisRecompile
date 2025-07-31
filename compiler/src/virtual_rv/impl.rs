@@ -58,7 +58,7 @@ impl CompilerPass for SSAToVirtRvPass {
         };
 
         // --- 1. 输出全局变量 ---
-                if !prog.globals.is_empty() {
+        if !prog.globals.is_empty() {
             writeln!(writer, "\n=== Globals ===").map_err(map_io_err)?;
             let mut sorted_globals: Vec<_> = prog.globals.values().collect();
             sorted_globals.sort_by_key(|g| &g.label);
@@ -119,9 +119,4 @@ impl CompilerPass for SSAToVirtRvPass {
 
         Ok(())
     }
-
-
 }
-
-
-
