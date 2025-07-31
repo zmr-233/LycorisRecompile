@@ -12,6 +12,7 @@ pub mod ir;
 pub mod ir_fmt;
 pub mod ir_impl;
 pub mod loop_analysis;
+// pub mod mem_analysis;
 pub mod opts1;
 pub mod opts2;
 pub mod runtime;
@@ -19,7 +20,7 @@ pub mod ssa_builder;
 pub mod ty_promoter;
 
 pub use self::cfg::{BlockPredecessor, ControlFlowGraph};
-pub use self::ctx::{CoreContext, FuncContext};
+pub use self::ctx::*;
 pub use self::cursor::{Cursor, CursorPosition, FuncCursor};
 pub use self::domtree::{DominatorTree, DominatorTreePreorder};
 pub use self::loop_analysis::{LoopAnalysis, LoopLevel};
@@ -61,16 +62,16 @@ impl CompilerPass for SSAPass {
                 .map_err(|e| CompilerError::ssa_error(&e))?;
 
         // 函数上下文
-        let mut func_ctxs = functions
-            .into_iter()
-            .map(|f| FuncContext::from_function(f))
-            .collect::<Vec<_>>();
-
-        for func_ctx in &mut func_ctxs {
-            func_ctx
-                .optimize(&mut core_ctx)
-                .map_err(|e| CompilerError::ssa_error(&e))?;
+        let mut func_ctxs = FuncContexts::new();
+        for function in functions {
+            let func_ctx = FuncContext::from_function(function);
+            func_ctxs.with_func_ctx(func_ctx, &mut core_ctx);
         }
+
+        // 执行优化
+        func_ctxs
+            .optimize(&mut core_ctx)
+            .map_err(|e| CompilerError::ssa_error(&e))?;
 
         // 存储结果
         ctx.cur_stage = CompilerStage::SSA;
@@ -105,9 +106,6 @@ impl CompilerPass for SSAPass {
             write!(writer, "{}\n", func_formatter)
                 .map_err(|e| CompilerError::ssa_error(&format!("Write error: {}", e)))?;
         }
-
-        //
-
         Ok(())
     }
 }

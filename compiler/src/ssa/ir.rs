@@ -528,28 +528,26 @@ pub enum InstructionData {
         sdims: ValueVec, // 切片索引 -- 每个元素是一个Value，可以是常量或变量
     },
 
-    // // === 低级内存操作 (用于降级后的表示) ===
+    // === 低级内存操作 ===
+    // 注意: 第一阶段数组操作仍然通过高级指令，在后续pass才会展开为地址计算
     // /// 内存加载
     // Load {
     //     addr: Value,  // 内存地址 (i64)
     //     offset: i32,  // 偏移量
     //     ty: Type,     // 加载的类型
+    //     token: Value, // 内存令牌
     // },
     // /// 内存存储
     // Store {
     //     addr: Value,  // 内存地址 (i64)
     //     offset: i32,  // 偏移量
     //     value: Value, // 要存储的值
-    // },
-    // /// 栈槽分配 (返回 i64 地址)
-    // StackSlot {
-    //     size: u32,  // 字节大小
-    //     align: u32, // 对齐要求 (2的幂)
+    //     token: Value, // 内存令牌
     // },
     // /// 内存分配 (返回 i64 地址) - 用于堆分配或其他分配策略
     // Alloc {
-    //     size: Value,  // 字节大小 (可以是动态的)
-    //     align: u32,   // 对齐要求 (2的幂)
+    //     size: Value, // 字节大小 (可以是动态的)
+    //     align: u32,  // 对齐要求 (2的幂)
     // },
     // /// 地址计算 (base + index * scale + offset)
     // AddressOf {

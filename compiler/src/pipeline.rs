@@ -51,7 +51,7 @@ pub struct CompilerContext {
     pub ast_root: Option<parser::ast::CompUnitRef>,
     // SSA IR 相关
     pub core_ctx: Option<ssa::CoreContext>,
-    pub func_ctxs: Option<Vec<ssa::FuncContext>>,
+    pub func_ctxs: Option<ssa::FuncContexts>,
     // 解释器执行结果（包含所有输出和返回值的完整字符串）
     pub interp_results: Option<String>,
     pub cur_stage: CompilerStage,

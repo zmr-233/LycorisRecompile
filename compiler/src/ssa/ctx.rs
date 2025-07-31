@@ -11,8 +11,10 @@ use super::function::*;
 use super::globals::*;
 use super::ir::*;
 use super::loop_analysis::*;
+// use super::mem_analysis::*;
 use super::ssa_builder::*;
 use crate::prelude::*;
+use std::iter::FromIterator;
 
 //==============================================================================
 // 全局核心上下文
@@ -59,6 +61,7 @@ impl CoreContext {
             ssa_builder: SSABuilder::new(),
             loop_stack: Vec::new(),
             current_block: None,
+            // memory_analyzer: MemoryAnalyzer::new(),
         }
     }
 
@@ -68,6 +71,7 @@ impl CoreContext {
         self.ssa_builder.clear();
         self.loop_stack.clear();
         self.current_block = None;
+        // self.memory_analyzer.clear();
     }
 
     /// 检查是否为空
@@ -172,5 +176,58 @@ impl FuncContext {
         self.compute_loop_analysis(core_ctx)?;
         self.eliminate_unreachable_code(core_ctx)?;
         Ok(())
+    }
+}
+
+//==============================================================================
+// 用于过程间分析的函数上下文
+//==============================================================================
+
+#[derive(Debug)]
+pub struct FuncContexts {
+    pub ctxs: RefSparseMap<FuncRef, FuncContext>,
+    // === 过程间分析 ===
+    // pub call_graph: CallGraph,
+
+    // === 内存分析 ===
+    // pub memory_analyzer: MemoryAnalyzer,
+}
+
+impl FuncContexts {
+    pub fn new() -> Self {
+        Self {
+            ctxs: RefSparseMap::new(),
+        }
+    }
+
+    pub fn with_func_ctx(&mut self, func_ctx: FuncContext, core_ctx: &mut CoreContext) {
+        let func_ref = core_ctx.name_ref(&func_ctx.func.name);
+        self.ctxs.insert(func_ref, func_ctx);
+    }
+
+    pub fn optimize(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        // 过程内优化
+        for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
+            func_ctx.optimize(core_ctx)?;
+        }
+        // 过程间优化
+        Ok(())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &FuncContext> {
+        self.ctxs.values()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut FuncContext> {
+        self.ctxs.values_mut()
+    }
+}
+
+impl<'a> IntoIterator for &'a FuncContexts {
+    type Item = &'a FuncContext;
+    type IntoIter = Box<dyn Iterator<Item = &'a FuncContext> + 'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.ctxs.values())
     }
 }
