@@ -1,7 +1,9 @@
 //! 指令构建器
+use super::ctx::*;
 use super::dfg::*;
 use super::ir::*;
 use crate::prelude::*;
+use core::marker::PhantomData;
 
 //==============================================================================
 // 抽象构建器trait
@@ -34,9 +36,15 @@ use crate::prelude::*;
 /// - 职责分离：类型推导逻辑集中在 Function::infer_inst_result_types() 中
 /// - 设计缺陷：先创建指令，再根据指令内容推导类型，要反复获取两次
 pub trait InstBuilderBase<'f>: Sized {
-    fn data_flow_graph(&self) -> &DataFlowGraph;
+    fn dfg(&self) -> &DataFlowGraph;
 
-    fn data_flow_graph_mut(&mut self) -> &mut DataFlowGraph;
+    fn dfg_mut(&mut self) -> &mut DataFlowGraph;
+
+    fn core_ctx(&self) -> &CoreContext;
+
+    fn core_ctx_mut(&mut self) -> &mut CoreContext;
+
+    fn dfg_ctx_mut(&mut self) -> (&mut DataFlowGraph, &mut CoreContext);
 
     /// 插入一个新的指令，返回指令引用Inst
     /// 它会消耗掉调用它的 builder 对象，这通常意味着这是一个构建过程的终结步骤
@@ -52,21 +60,19 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         block_call_label: Block,
         block_call_args: impl IntoIterator<Item = &'a Value>,
     ) -> Inst {
-        let block_call = self
-            .data_flow_graph_mut()
-            .block_call(block_call_label, block_call_args);
+        let block_call = self.dfg_mut().block_call(block_call_label, block_call_args);
         let (inst, _dfg) = self.Jump(block_call);
         inst
     }
 
     fn return_<'a>(mut self, returns: impl IntoIterator<Item = &'a Value>) -> Inst {
-        let returns = self.data_flow_graph_mut().make_valuevec(returns);
+        let returns = self.dfg_mut().make_valuevec(returns);
         let (inst, _dfg) = self.Return_(returns);
         inst
     }
 
     fn return_call<'a>(mut self, func: FuncRef, args: impl IntoIterator<Item = &'a Value>) -> Inst {
-        let args = self.data_flow_graph_mut().make_valuevec(args);
+        let args = self.dfg_mut().make_valuevec(args);
         let (inst, _dfg) = self.ReturnCall(func, args);
         inst
     }
@@ -79,8 +85,8 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         else_block: Block,
         else_args: impl IntoIterator<Item = &'a Value>,
     ) -> Inst {
-        let then_call = self.data_flow_graph_mut().block_call(then_block, then_args);
-        let else_call = self.data_flow_graph_mut().block_call(else_block, else_args);
+        let then_call = self.dfg_mut().block_call(then_block, then_args);
+        let else_call = self.dfg_mut().block_call(else_block, else_args);
         let (inst, _dfg) = self.Brif(cond, [then_call, else_call]);
         inst
     }
@@ -197,7 +203,7 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
             ty: Type::Int32,
             c: const_val,
         };
-        self.data_flow_graph_mut().make_value(value_data)
+        self.dfg_mut().make_value(value_data)
     }
 
     fn fconst(mut self, val: f32) -> Value {
@@ -206,7 +212,7 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
             ty: Type::Float32,
             c: const_val,
         };
-        self.data_flow_graph_mut().make_value(value_data)
+        self.dfg_mut().make_value(value_data)
     }
 
     fn bconst(mut self, val: bool) -> Value {
@@ -215,12 +221,12 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
             ty: Type::Bool,
             c: const_val,
         };
-        self.data_flow_graph_mut().make_value(value_data)
+        self.dfg_mut().make_value(value_data)
     }
 
     // 函数调用
     fn call<'a>(mut self, func: FuncRef, args: impl IntoIterator<Item = &'a Value>) -> Inst {
-        let args = self.data_flow_graph_mut().make_valuevec(args);
+        let args = self.dfg_mut().make_valuevec(args);
         let (inst, _dfg) = self.Call(func, args);
         inst
     }
@@ -250,7 +256,7 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         indices: impl IntoIterator<Item = &'a Value>,
         token: Value,
     ) -> Value {
-        let indices = self.data_flow_graph_mut().make_valuevec(indices);
+        let indices = self.dfg_mut().make_valuevec(indices);
         let (inst, dfg) = self.ArrayGet(ptr, indices, token);
         dfg.first_result(inst)
     }
@@ -262,13 +268,13 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         value: Value,
         token: Value,
     ) -> Value {
-        let indices = self.data_flow_graph_mut().make_valuevec(indices);
+        let indices = self.dfg_mut().make_valuevec(indices);
         let (inst, dfg) = self.ArrayPut(ptr, indices, value, token);
         dfg.first_result(inst)
     }
 
     fn array_slice<'a>(mut self, ptr: Value, sdims: impl IntoIterator<Item = &'a Value>) -> Value {
-        let sdims = self.data_flow_graph_mut().make_valuevec(sdims);
+        let sdims = self.dfg_mut().make_valuevec(sdims);
         let (inst, dfg) = self.ArraySlice(ptr, sdims);
         dfg.first_result(inst)
     }
@@ -412,4 +418,206 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         };
         self.build(data)
     }
+}
+
+//==============================================================================
+// 插入构建
+//==============================================================================
+
+pub trait InstInserterBase<'f>: Sized {
+    fn dfg(&self) -> &DataFlowGraph;
+
+    fn dfg_mut(&mut self) -> &mut DataFlowGraph;
+
+    fn core_ctx(&self) -> &CoreContext;
+
+    fn core_ctx_mut(&mut self) -> &mut CoreContext;
+
+    fn dfg_ctx_mut(&mut self) -> (&mut DataFlowGraph, &mut CoreContext);
+
+    /// Insert a new instruction which belongs to the DFG.
+    fn insert_built_inst(self, inst: Inst) -> &'f mut DataFlowGraph;
+}
+
+/// 插入构建器 - 用于在函数中插入指令
+pub struct InsertBuilder<'f, IIB: InstInserterBase<'f>> {
+    inserter: IIB,
+    unused: PhantomData<&'f u32>,
+}
+
+impl<'f, IIB: InstInserterBase<'f>> InsertBuilder<'f, IIB> {
+    pub fn new(inserter: IIB) -> Self {
+        Self {
+            inserter,
+            unused: PhantomData,
+        }
+    }
+
+    pub fn with_results<Array>(self, reuse: Array) -> InsertReuseBuilder<'f, IIB, Array>
+    where
+        Array: AsRef<[Option<Value>]>,
+    {
+        InsertReuseBuilder {
+            inserter: self.inserter,
+            reuse,
+            unused: PhantomData,
+        }
+    }
+
+    pub fn with_result(self, v: Value) -> InsertReuseBuilder<'f, IIB, [Option<Value>; 1]> {
+        self.with_results([Some(v)])
+    }
+}
+
+impl<'f, IIB: InstInserterBase<'f>> InstBuilderBase<'f> for InsertBuilder<'f, IIB> {
+    fn dfg(&self) -> &DataFlowGraph {
+        self.inserter.dfg()
+    }
+
+    fn dfg_mut(&mut self) -> &mut DataFlowGraph {
+        self.inserter.dfg_mut()
+    }
+
+    fn core_ctx(&self) -> &CoreContext {
+        self.inserter.core_ctx()
+    }
+
+    fn core_ctx_mut(&mut self) -> &mut CoreContext {
+        self.inserter.core_ctx_mut()
+    }
+
+    fn dfg_ctx_mut(&mut self) -> (&mut DataFlowGraph, &mut CoreContext) {
+        self.inserter.dfg_ctx_mut()
+    }
+
+    fn build(mut self, data: InstructionData) -> (Inst, &'f mut DataFlowGraph) {
+        let inst;
+        {
+            let (dfg, ctx) = self.inserter.dfg_ctx_mut();
+            inst = dfg.make_inst(data);
+            let types = infer_inst_result_types(dfg, ctx, inst);
+            dfg.make_inst_results(inst, types);
+        }
+        (inst, self.inserter.insert_built_inst(inst))
+    }
+}
+
+//==============================================================================
+// 重用插入构建
+//==============================================================================
+
+/// 重用插入构建
+pub struct InsertReuseBuilder<'f, IIB, Array>
+where
+    IIB: InstInserterBase<'f>,
+    Array: AsRef<[Option<Value>]>,
+{
+    inserter: IIB,
+    reuse: Array,
+    unused: PhantomData<&'f u32>,
+}
+
+impl<'f, IIB, Array> InstBuilderBase<'f> for InsertReuseBuilder<'f, IIB, Array>
+where
+    IIB: InstInserterBase<'f>,
+    Array: AsRef<[Option<Value>]>,
+{
+    fn dfg(&self) -> &DataFlowGraph {
+        self.inserter.dfg()
+    }
+
+    fn dfg_mut(&mut self) -> &mut DataFlowGraph {
+        self.inserter.dfg_mut()
+    }
+
+    fn core_ctx(&self) -> &CoreContext {
+        self.inserter.core_ctx()
+    }
+
+    fn core_ctx_mut(&mut self) -> &mut CoreContext {
+        self.inserter.core_ctx_mut()
+    }
+
+    fn dfg_ctx_mut(&mut self) -> (&mut DataFlowGraph, &mut CoreContext) {
+        self.inserter.dfg_ctx_mut()
+    }
+
+    fn build(mut self, data: InstructionData) -> (Inst, &'f mut DataFlowGraph) {
+        let inst;
+        {
+            let (dfg, ctx) = self.inserter.dfg_ctx_mut();
+            inst = dfg.make_inst(data);
+            let types = infer_inst_result_types(dfg, ctx, inst);
+            // Make an `Iterator<Item = Option<Value>>`.
+            // let ru = self.reuse.as_ref().iter().cloned();
+            // dfg.make_inst_results_reusing(inst, ctrl_typevar, ru);
+        }
+        (inst, self.inserter.insert_built_inst(inst))
+    }
+}
+
+//==============================================================================
+// 替换构建器
+//==============================================================================
+
+/// 替换构建器 - 用于替换现有指令
+pub struct ReplaceBuilder<'f> {
+    core_ctx: &'f mut CoreContext,
+    dfg: &'f mut DataFlowGraph,
+    inst: Inst,
+}
+
+impl<'f> ReplaceBuilder<'f> {
+    /// Create a `ReplaceBuilder` that will overwrite `inst`.
+    pub fn new(core_ctx: &'f mut CoreContext, dfg: &'f mut DataFlowGraph, inst: Inst) -> Self {
+        Self {
+            core_ctx,
+            dfg,
+            inst,
+        }
+    }
+}
+
+impl<'f> InstBuilderBase<'f> for ReplaceBuilder<'f> {
+    fn dfg(&self) -> &DataFlowGraph {
+        self.dfg
+    }
+
+    fn dfg_mut(&mut self) -> &mut DataFlowGraph {
+        self.dfg
+    }
+
+    fn core_ctx(&self) -> &CoreContext {
+        self.core_ctx
+    }
+
+    fn core_ctx_mut(&mut self) -> &mut CoreContext {
+        self.core_ctx
+    }
+
+    fn dfg_ctx_mut(&mut self) -> (&mut DataFlowGraph, &mut CoreContext) {
+        (self.dfg, self.core_ctx)
+    }
+
+    fn build(self, data: InstructionData) -> (Inst, &'f mut DataFlowGraph) {
+        // Splat the new instruction on top of the old one.
+        self.dfg.insts[self.inst] = data;
+
+        if !self.dfg.has_results(self.inst) {
+            // The old result values were either detached or non-existent.
+            // Construct new ones.
+            let types = infer_inst_result_types(self.dfg, self.core_ctx, self.inst);
+            self.dfg.make_inst_results(self.inst, types);
+        }
+
+        (self.inst, self.dfg)
+    }
+}
+
+// 为各种Builder实现InstBuilder trait
+impl<'f> InstBuilder<'f> for ReplaceBuilder<'f> {}
+impl<'f, IIB: InstInserterBase<'f>> InstBuilder<'f> for InsertBuilder<'f, IIB> {}
+impl<'f, IIB: InstInserterBase<'f>, Array: AsRef<[Option<Value>]>> InstBuilder<'f>
+    for InsertReuseBuilder<'f, IIB, Array>
+{
 }

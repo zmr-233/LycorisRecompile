@@ -53,8 +53,7 @@ impl<'a> FunctionBuilder<'a> {
     pub fn create_block(&mut self) -> Block {
         let block = self.func.dfg.make_block();
         self.ctx.ssa_builder.declare_block(block);
-        // 初始化 BlockNode
-        self.func.block_nodes.insert(block, BlockNode::default());
+        // 不需要初始化BlockNode，布局会在需要时自动管理
         block
     }
 
@@ -109,15 +108,21 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     /// 获取指令构建器
-    pub fn ins(&mut self) -> FuncInstBuilder<'_, 'a> {
+    pub fn ins(&mut self) -> FuncInstBuilder<'_> {
         let block = self.ctx.current_block.expect("No current block");
-        FuncInstBuilder::new(self, block)
+        // eprintln!("DEBUG: builder.ins() - current_block = {:?}", block);
+        FuncInstBuilder::new(self.func, self.ctx, block)
     }
 
     /// 检查指定块是否已经有终结指令
     pub fn is_block_terminated(&self, block: Block) -> bool {
-        if let Some(block_node) = self.func.block_nodes.get(block) {
-            block_node.is_terminated
+        // 检查块的最后一条指令是否为终结指令
+        if let Some(last_inst) = self.func.layout.last_inst(block) {
+            if let Some(inst_data) = self.func.dfg.insts.get(last_inst) {
+                Self::is_terminator(inst_data)
+            } else {
+                false
+            }
         } else {
             false
         }
@@ -287,28 +292,38 @@ impl<'a> FunctionBuilder<'a> {
         }
     }
 
-    /// 计算并填充逆后序信息
+    /// 计算并设置块布局
     pub fn compute_block_layout(&mut self) {
         let entry = self.func.entry;
         let reverse_postorder = Self::compute_reverse_postorder(entry, &self.func);
 
-        // 设置 prev/next 链接
-        for i in 0..reverse_postorder.len() {
-            let current = reverse_postorder[i];
-            let prev = if i > 0 {
-                Some(reverse_postorder[i - 1])
-            } else {
-                None
-            };
-            let next = if i + 1 < reverse_postorder.len() {
-                Some(reverse_postorder[i + 1])
-            } else {
-                None
-            };
+        // 保存现有的指令信息
+        let mut block_instructions: std::collections::HashMap<Block, Vec<Inst>> =
+            std::collections::HashMap::new();
 
-            if let Some(block_node) = self.func.block_nodes.get_mut(current) {
-                block_node.prev = prev;
-                block_node.next = next;
+        // 收集每个块的指令
+        for &block in &reverse_postorder {
+            let mut insts = Vec::new();
+            for inst in self.func.layout.block_insts(block) {
+                insts.push(inst);
+            }
+            if !insts.is_empty() {
+                block_instructions.insert(block, insts);
+            }
+        }
+
+        // 清理并重新设置布局 -- 不会影响dfg中的数据
+        self.func.layout.clear();
+
+        // 按逆后序顺序重新构建布局
+        for &block in &reverse_postorder {
+            self.func.layout.append_block(block);
+
+            // 重新添加该块的所有指令
+            if let Some(insts) = block_instructions.get(&block) {
+                for &inst in insts {
+                    self.func.layout.append_inst(inst, block);
+                }
             }
         }
     }
@@ -331,16 +346,13 @@ impl<'a> FunctionBuilder<'a> {
             }
 
             // 找到块的终结指令并遍历后继块
-            for (inst, node) in func.inst_nodes.iter() {
-                if node.block == block {
-                    let inst_data = &func.dfg.insts[inst];
-                    if FunctionBuilder::is_terminator(inst_data) {
-                        let successors =
-                            FunctionBuilder::get_successors(inst_data, &func.dfg.jump_tables);
-                        for succ in successors {
-                            dfs(succ, func, visited, postorder);
-                        }
-                        break;
+            if let Some(last_inst) = func.layout.last_inst(block) {
+                let inst_data = &func.dfg.insts[last_inst];
+                if FunctionBuilder::is_terminator(inst_data) {
+                    let successors =
+                        FunctionBuilder::get_successors(inst_data, &func.dfg.jump_tables);
+                    for succ in successors {
+                        dfs(succ, func, visited, postorder);
                     }
                 }
             }
@@ -401,78 +413,94 @@ impl<'a> FunctionBuilder<'a> {
 //==============================================================================
 
 /// 函数指令构建器 - 负责在特定块中构建指令
-pub struct FuncInstBuilder<'short, 'long: 'short> {
-    builder: &'short mut FunctionBuilder<'long>,
+pub struct FuncInstBuilder<'a> {
+    /// 引用的函数
+    pub func: &'a mut Function,
+    /// 核心上下文 -- 用于类型推导
+    pub ctx: &'a mut CoreContext,
+    // builder: &'short mut FunctionBuilder<'long>,
     block: Block,
 }
 
-impl<'short, 'long> FuncInstBuilder<'short, 'long> {
-    pub fn new(builder: &'short mut FunctionBuilder<'long>, block: Block) -> Self {
-        Self { builder, block }
+// impl<'short> FuncInstBuilder<'short> {
+//     pub fn new<'long: 'short>(builder: &'short mut FunctionBuilder<'long>, block: Block) -> Self {
+//         eprintln!("DEBUG: FuncInstBuilder::new - block = {:?}", block);
+//         Self {
+//             func: builder.func,
+//             ctx: builder.ctx,
+//             block,
+//         }
+//     }
+// }
+
+impl<'a> FuncInstBuilder<'a> {
+    pub fn new(func: &'a mut Function, ctx: &'a mut CoreContext, block: Block) -> Self {
+        // eprintln!("DEBUG: FuncInstBuilder::new - block = {:?}", block);
+        Self { func, ctx, block }
     }
 }
 
-impl<'short, 'long> InstBuilderBase<'short> for FuncInstBuilder<'short, 'long> {
-    fn data_flow_graph(&self) -> &DataFlowGraph {
-        &self.builder.func.dfg
+impl<'a> InstBuilderBase<'a> for FuncInstBuilder<'a> {
+    fn dfg(&self) -> &DataFlowGraph {
+        &self.func.dfg
     }
 
-    fn data_flow_graph_mut(&mut self) -> &mut DataFlowGraph {
-        &mut self.builder.func.dfg
+    fn dfg_mut(&mut self) -> &mut DataFlowGraph {
+        &mut self.func.dfg
     }
 
-    fn build(self, data: InstructionData) -> (Inst, &'short mut DataFlowGraph) {
+    fn core_ctx(&self) -> &CoreContext {
+        self.ctx
+    }
+
+    fn core_ctx_mut(&mut self) -> &mut CoreContext {
+        self.ctx
+    }
+
+    fn dfg_ctx_mut(&mut self) -> (&mut DataFlowGraph, &mut CoreContext) {
+        (&mut self.func.dfg, &mut self.ctx)
+    }
+
+    fn build(self, data: InstructionData) -> (Inst, &'a mut DataFlowGraph) {
+        // eprintln!(
+        //     "DEBUG: FuncInstBuilder::build - block = {:?}, data = {:?}",
+        //     self.block,
+        //     std::mem::discriminant(&data)
+        // );
         // 检查块是否已经终结
-        if let Some(block_node) = self.builder.func.block_nodes.get(self.block) {
-            if block_node.is_terminated {
-                panic!(
-                    "Attempted to add instruction to already terminated block {:?}",
-                    self.block
-                );
-            }
-        }
+        // if self.is_block_terminated(self.block) {
+        //     panic!(
+        //         "Attempted to add instruction to already terminated block {:?}",
+        //         self.block
+        //     );
+        // }
 
         // 创建指令
-        let inst = self.builder.func.dfg.insts.insert(data);
-        self.builder
-            .func
-            .inst_nodes
-            .insert(inst, InstNode { block: self.block });
+        let inst = self.func.dfg.insts.insert(data);
+        // eprintln!("DEBUG: 创建了指令 {:?}", inst);
 
-        // 将指令添加到块的指令列表中，并更新终结状态
-        if let Some(block_node) = self.builder.func.block_nodes.get_mut(self.block) {
-            block_node.insts.push(inst);
-            // 如果是终结指令，标记块为已终结
-            if FunctionBuilder::is_terminator(&data) {
-                block_node.is_terminated = true;
-            }
-        }
+        // 将指令添加到布局中（这应该由布局管理器自动处理）
+        // eprintln!("DEBUG: 将指令添加到布局中");
+        self.func.layout.append_inst(inst, self.block);
+        // eprintln!("DEBUG: 指令已添加到布局");
 
         // 推导类型并创建结果
-        let types = self
-            .builder
-            .func
-            .infer_inst_result_types(inst, self.builder.ctx);
-        self.builder.func.dfg.make_inst_results(inst, types);
+        let types = infer_inst_result_types(&self.func.dfg, self.ctx, inst);
+        self.func.dfg.make_inst_results(inst, types);
 
         // 处理控制流指令
-        match &self.builder.func.dfg.insts[inst] {
+        match &self.func.dfg.insts[inst] {
             InstructionData::Jump { target } => {
                 let block = target.block();
-                self.builder
-                    .ctx
-                    .ssa_builder
-                    .declare_block_predecessor(block, inst);
+                self.ctx.ssa_builder.declare_block_predecessor(block, inst);
             }
             InstructionData::Brif { targets, .. } => {
                 let [then_block, else_block] = targets;
-                self.builder
-                    .ctx
+                self.ctx
                     .ssa_builder
                     .declare_block_predecessor(then_block.block(), inst);
                 if then_block.block() != else_block.block() {
-                    self.builder
-                        .ctx
+                    self.ctx
                         .ssa_builder
                         .declare_block_predecessor(else_block.block(), inst);
                 }
@@ -483,8 +511,8 @@ impl<'short, 'long> InstBuilderBase<'short> for FuncInstBuilder<'short, 'long> {
             _ => {}
         }
 
-        (inst, &mut self.builder.func.dfg)
+        (inst, &mut self.func.dfg)
     }
 }
 
-impl<'short, 'long> InstBuilder<'short> for FuncInstBuilder<'short, 'long> {}
+impl<'short> InstBuilder<'short> for FuncInstBuilder<'short> {}
