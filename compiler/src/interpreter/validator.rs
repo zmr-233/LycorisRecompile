@@ -80,7 +80,7 @@ impl<'a> Validator<'a> {
         // 检查是否有错误
         if !self.errors.is_empty() {
             let error_msg = self.errors.join("\n");
-            return Err(CompilerError::runtime_error(&format!(
+            return Err(CErr::runtime_err(format!(
                 "SSA validation failed:\n{}",
                 error_msg
             )));
@@ -93,10 +93,10 @@ impl<'a> Validator<'a> {
     fn compute_predecessors(&self, func: &Function) -> HashMap<Block, Vec<Block>> {
         let mut preds = HashMap::new();
 
-        for (block, block_node) in func.block_nodes.iter() {
+        for block in func.layout.blocks() {
             // 遍历块的终结指令
-            if let Some(last_inst) = block_node.insts.last() {
-                let inst_data = &func.dfg.insts[*last_inst];
+            if let Some(last_inst) = func.layout.last_inst(block) {
+                let inst_data = &func.dfg.insts[last_inst];
 
                 match inst_data {
                     InstructionData::Jump { target } => {
@@ -176,7 +176,7 @@ impl<'a> Validator<'a> {
                     };
                     ctx.token_tracker
                         .current_tokens
-                        .insert(mem_obj.clone(), (*param_value, 0));
+                        .insert(mem_obj, (*param_value, 0));
                     ctx.token_tracker
                         .token_objects
                         .insert(*param_value, mem_obj);
@@ -200,28 +200,26 @@ impl<'a> Validator<'a> {
             self.validate_block(func, block, ctx);
 
             // 添加后继块到工作列表
-            if let Some(block_node) = func.block_nodes.get(block) {
-                if let Some(last_inst) = block_node.insts.last() {
-                    let inst_data = &func.dfg.insts[*last_inst];
+            if let Some(last_inst) = func.layout.last_inst(block) {
+                let inst_data = &func.dfg.insts[last_inst];
 
-                    match inst_data {
-                        InstructionData::Jump { target } => {
+                match inst_data {
+                    InstructionData::Jump { target } => {
+                        worklist.push(target.block());
+                    }
+                    InstructionData::Brif { targets, .. } => {
+                        for target in targets {
                             worklist.push(target.block());
                         }
-                        InstructionData::Brif { targets, .. } => {
-                            for target in targets {
-                                worklist.push(target.block());
-                            }
-                        }
-                        InstructionData::BranchTable { table, .. } => {
-                            if let Some(jump_table) = func.dfg.jump_tables.get(*table) {
-                                for branch in jump_table.all_branches() {
-                                    worklist.push(branch.block());
-                                }
-                            }
-                        }
-                        _ => {}
                     }
+                    InstructionData::BranchTable { table, .. } => {
+                        if let Some(jump_table) = func.dfg.jump_tables.get(*table) {
+                            for branch in jump_table.all_branches() {
+                                worklist.push(branch.block());
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -229,8 +227,7 @@ impl<'a> Validator<'a> {
 
     /// 验证单个块
     fn validate_block(&mut self, func: &Function, block: Block, ctx: &mut ValidationContext) {
-        let block_node = &func.block_nodes[block];
-        let block_data = &func.dfg.blocks[block];
+        let _block_data = &func.dfg.blocks[block];
 
         // 验证块参数（跳过入口块，因为入口块参数已经在register_entry_params中注册）
         if block != func.entry {
@@ -249,12 +246,22 @@ impl<'a> Validator<'a> {
         }
 
         // 验证指令
-        for (idx, inst) in block_node.insts.iter().enumerate() {
-            self.validate_instruction(func, *inst, block, idx, ctx);
+        for (idx, inst) in func.layout.block_insts(block).enumerate() {
+            self.validate_instruction(func, inst, block, idx, ctx);
         }
 
         // 验证块必须有终结指令
-        if !block_node.is_terminated {
+        let is_terminated = if let Some(last_inst) = func.layout.last_inst(block) {
+            if let Some(inst_data) = func.dfg.insts.get(last_inst) {
+                inst_data.is_terminator()
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if !is_terminated {
             self.errors
                 .push(format!("Block {:?} is not terminated", block));
         }
@@ -284,8 +291,8 @@ impl<'a> Validator<'a> {
         self.register_instruction_results(func, inst, inst_data, ctx);
 
         // 验证终结指令位置
-        if inst_idx < func.block_nodes[block].insts.len() - 1 {
-            if matches!(
+        let block_insts: Vec<_> = func.layout.block_insts(block).collect();
+        if inst_idx < block_insts.len() - 1 && matches!(
                 inst_data,
                 InstructionData::Jump { .. }
                     | InstructionData::Brif { .. }
@@ -293,11 +300,10 @@ impl<'a> Validator<'a> {
                     | InstructionData::Return { .. }
                     | InstructionData::Unreachable
             ) {
-                self.errors.push(format!(
-                    "Terminator instruction {:?} is not at the end of block",
-                    inst
-                ));
-            }
+            self.errors.push(format!(
+                "Terminator instruction {:?} is not at the end of block",
+                inst
+            ));
         }
     }
 
@@ -410,14 +416,17 @@ impl<'a> Validator<'a> {
         // 验证所有块都可达 - 不可达块发出警告但放行
         for (block, _) in &func.dfg.blocks {
             if block != func.entry && !ctx.visited_blocks.contains(&block) {
-                eprintln!("⚠️  警告: Block {:?} is unreachable", block);
+                eprintln!(
+                    "⚠️  警告: func: {}, Block {:?} is unreachable",
+                    func.name, block
+                );
             }
         }
 
         // 验证跳转目标的块参数匹配
-        for (block, block_node) in func.block_nodes.iter() {
-            if let Some(last_inst) = block_node.insts.last() {
-                let inst_data = &func.dfg.insts[*last_inst];
+        for block in func.layout.blocks() {
+            if let Some(last_inst) = func.layout.last_inst(block) {
+                let inst_data = &func.dfg.insts[last_inst];
 
                 match inst_data {
                     InstructionData::Jump { target } => {
@@ -451,7 +460,8 @@ impl<'a> Validator<'a> {
 
         if args.len() != param_count {
             self.errors.push(format!(
-                "Block call argument count mismatch: expected {}, got {}",
+                "Block call argument count mismatch: target block {:?}, expected {}, got {}",
+                target_block,
                 param_count,
                 args.len()
             ));

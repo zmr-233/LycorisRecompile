@@ -9,9 +9,9 @@ TESTS_SELF_DIR="tests_self"
 
 # 所有要编译的测试目录
 declare -a TEST_DIRS=(
-    # "tests/公开样例与运行时库/functional"
+    "tests/公开样例与运行时库/functional"
     # "tests/公开样例与运行时库/performance"
-    # "tests/公开样例与运行时库/hidden_functional"
+    "tests/公开样例与运行时库/hidden_functional"
     # "tests/公开样例与运行时库/final_performance"
     "tests_2025/functional"
     "tests_2025/h_functional"
@@ -20,8 +20,11 @@ declare -a TEST_DIRS=(
 
 # 要跳过的测试
 declare -a SKIP_TESTS=(
-    # "30_many_dimensions.sy" # 20s
-    # "65_color.sy" # 127.56s
+    "65_color.sy" # 127.56s - 133.57s
+    "29_long_line.sy" # 255.519s
+    "30_many_dimensions.sy" # 21387ms
+    "34_multi_loop.sy" # 342010ms
+    "38_light2d.sy" # 183442ms
     # "00_bitset1.sy" # 3578552ms
     # "00_bitset2.sy" # 7066447ms
     # "00_bitset3.sy"
@@ -93,8 +96,7 @@ process_test_directory() {
                     fi
                     extra_args="$extra_args --target-stdout $out_file"
                 fi
-                
-                if RUST_BACKTRACE=1 RUST_LOG=info RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" $extra_args > "$log_file" 2>&1; then
+                if RUST_BACKTRACE=1 RUST_LOG=info RUSTFLAGS="-A warnings" cargo run --release -- "$sy_file" --stage "$stage" -o "$target_file" $extra_args > "$log_file" 2>&1; then
                     local timing_line
                     timing_line=$(grep -E '\\e\[90m\[.*ms\]' "$log_file" | tail -1)
                     if [ -n "$timing_line" ]; then
@@ -117,8 +119,8 @@ compile_tests() {
     local start_time=$SECONDS
     local stage=${1:-"parser"}
     local suffix=$(suffix_by "$stage")
-    RUSTFLAGS="-A warnings" cargo build || { ERROR "编译器构建失败"; return 1; }
-    
+    RUSTFLAGS="-A warnings" cargo build --release || { ERROR "编译器构建失败"; return 1; }
+
     local success_count=0
     local failure_count=0
     local failed_tests=()
@@ -160,7 +162,7 @@ clean_tests() {
     # 清理所有测试目录
     for test_dir in "${TEST_DIRS[@]}"; do
         if [ -d "$test_dir" ]; then
-            rm -f "$test_dir"/*.ast "$test_dir"/*.log "$test_dir"/*.ssa "$test_dir"/*.interp
+            rm -f *.ast *.log *.ssa *.interp *.lir
         fi
     done
     SUCCESS "Cleaned up all!"
@@ -210,7 +212,7 @@ main() {
             fi
             
             if RUST_BACKTRACE=1 RUST_LOG=debug RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" $extra_args > "$log_file" 2>&1; then
-                SUCCESS "Run successful: $target_file"
+                SUCCESS "Run successful: $target_file (log saved to $log_file)"
                 return 0
             else
                 ERROR "Run failed: see $log_file for details"

@@ -16,10 +16,10 @@ fn collect_blocks_in_reverse_postorder(entry: Block, func: &Function) -> Vec<Blo
     let mut blocks = Vec::new();
     let mut current = Some(entry);
 
-    // 从入口块开始，沿着 next 链接收集所有块
+    // 从入口块开始，使用Layout API收集所有块
     while let Some(block) = current {
         blocks.push(block);
-        current = func.block_nodes.get(block).and_then(|node| node.next);
+        current = func.layout.next_block(block);
     }
 
     blocks
@@ -64,7 +64,7 @@ impl<'a> FunctionFormatter<'a> {
             "()".to_string()
         } else {
             let mut returns = Vec::new();
-            for (_i, (ty, name)) in sig.returns.iter().zip(&sig.return_names).enumerate() {
+            for (ty, name) in sig.returns.iter().zip(&sig.return_names) {
                 if let Some(name_ref) = name {
                     let name = self.ctx.ref_name(*name_ref);
                     if *ty == Type::MemToken {
@@ -73,7 +73,7 @@ impl<'a> FunctionFormatter<'a> {
                         returns.push(format!("%{}:{}", name, self.format_type(ty)));
                     }
                 } else {
-                    returns.push(format!("{}", self.format_type(ty)));
+                    returns.push(self.format_type(ty).to_string());
                 }
             }
             format!("({})", returns.join(", "))
@@ -360,10 +360,11 @@ impl<'a> FunctionFormatter<'a> {
                 }
             }
             InstructionData::ReturnCall { func, args } => {
+                let func_name = self.ctx.ref_name(*func);
                 let args_vec = self.func.dfg.valuevec(*args);
                 let args_str: Vec<String> =
                     args_vec.iter().map(|v| self.format_value(*v)).collect();
-                write!(s, "return_call @{}({})", func, args_str.join(", ")).unwrap();
+                write!(s, "return_call @{}({})", func_name, args_str.join(", ")).unwrap();
             }
             InstructionData::Unreachable => {
                 write!(s, "unreachable").unwrap();
@@ -394,7 +395,7 @@ impl<'a> FunctionFormatter<'a> {
     }
 }
 
-impl<'a> fmt::Display for FunctionFormatter<'a> {
+impl fmt::Display for FunctionFormatter<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         // 打印函数签名
         writeln!(
@@ -414,11 +415,16 @@ impl<'a> fmt::Display for FunctionFormatter<'a> {
             let block_params = self.format_block_params(block);
             writeln!(f, "bb{}{}:", block.index(), block_params)?;
 
-            // 打印块中的指令（使用 BlockNode 中的指令列表）
-            if let Some(block_node) = self.func.block_nodes.get(block) {
-                for &inst in &block_node.insts {
-                    writeln!(f, "    {}", self.format_instruction(inst))?;
-                }
+            // 打印块中的指令（使用Layout API）
+            let insts: Vec<_> = self.func.layout.block_insts(block).collect();
+            // eprintln!(
+            //     "DEBUG: ir_fmt - block {:?} 有 {} 个指令",
+            //     block,
+            //     insts.len()
+            // );
+            for inst in insts {
+                // eprintln!("DEBUG: ir_fmt - 格式化指令 {:?}", inst);
+                writeln!(f, "    {}", self.format_instruction(inst))?;
             }
         }
 
@@ -486,7 +492,7 @@ impl<'a> BuilderContextFormatter<'a> {
     }
 }
 
-impl<'a> fmt::Display for BuilderContextFormatter<'a> {
+impl fmt::Display for BuilderContextFormatter<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         // 打印全局变量
         if !self.ctx.globals.is_empty() {
@@ -498,44 +504,44 @@ impl<'a> fmt::Display for BuilderContextFormatter<'a> {
         }
 
         // 打印外部函数声明
-        if !self.ctx.ext_funcs.is_empty() {
-            writeln!(f, ";; External Functions")?;
-            for (func_ref, ext_func) in self.ctx.ext_funcs.iter() {
-                write!(f, "declare @{}(", ext_func.name)?;
+        // if !self.ctx.ext_funcs.is_empty() {
+        //     writeln!(f, ";; External Functions")?;
+        //     for (func_ref, ext_func) in self.ctx.ext_funcs.iter() {
+        //         write!(f, "declare @{}(", ext_func.name)?;
 
-                // 格式化参数
-                let mut params = Vec::new();
-                for (ty, name) in ext_func
-                    .signature
-                    .params
-                    .iter()
-                    .zip(&ext_func.signature.param_names)
-                {
-                    if let Some(name_ref) = name {
-                        let name = self.ctx.ref_name(*name_ref);
-                        params.push(format!("%{}:{:?}", name, ty));
-                    } else {
-                        params.push(format!("{:?}", ty));
-                    }
-                }
-                write!(f, "{}", params.join(", "))?;
+        //         // 格式化参数
+        //         let mut params = Vec::new();
+        //         for (ty, name) in ext_func
+        //             .signature
+        //             .params
+        //             .iter()
+        //             .zip(&ext_func.signature.param_names)
+        //         {
+        //             if let Some(name_ref) = name {
+        //                 let name = self.ctx.ref_name(*name_ref);
+        //                 params.push(format!("%{}:{:?}", name, ty));
+        //             } else {
+        //                 params.push(format!("{:?}", ty));
+        //             }
+        //         }
+        //         write!(f, "{}", params.join(", "))?;
 
-                // 格式化返回类型
-                write!(f, ") -> ")?;
-                if ext_func.signature.returns.is_empty() {
-                    writeln!(f, "()")?;
-                } else {
-                    let returns: Vec<String> = ext_func
-                        .signature
-                        .returns
-                        .iter()
-                        .map(|ty| format!("{:?}", ty))
-                        .collect();
-                    writeln!(f, "({})", returns.join(", "))?;
-                }
-            }
-            writeln!(f)?;
-        }
+        //         // 格式化返回类型
+        //         write!(f, ") -> ")?;
+        //         if ext_func.signature.returns.is_empty() {
+        //             writeln!(f, "()")?;
+        //         } else {
+        //             let returns: Vec<String> = ext_func
+        //                 .signature
+        //                 .returns
+        //                 .iter()
+        //                 .map(|ty| format!("{:?}", ty))
+        //                 .collect();
+        //             writeln!(f, "({})", returns.join(", "))?;
+        //         }
+        //     }
+        //     writeln!(f)?;
+        // }
 
         Ok(())
     }

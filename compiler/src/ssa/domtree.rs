@@ -475,7 +475,7 @@ pub struct ChildIter<'a> {
     next: Option<Block>,
 }
 
-impl<'a> Iterator for ChildIter<'a> {
+impl Iterator for ChildIter<'_> {
     type Item = Block;
 
     fn next(&mut self) -> Option<Block> {

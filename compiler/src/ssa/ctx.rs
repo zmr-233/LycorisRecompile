@@ -12,9 +12,11 @@ use super::globals::*;
 use super::ir::*;
 use super::loop_analysis::*;
 // use super::mem_analysis::*;
+use super::call_graph::*;
+use super::scc::*;
 use super::ssa_builder::*;
+use super::stratify::*;
 use crate::prelude::*;
-use std::iter::FromIterator;
 
 //==============================================================================
 // 全局核心上下文
@@ -42,6 +44,12 @@ pub struct CoreContext {
     pub loop_stack: Vec<(Block, Block)>,
     /// 当前块
     pub current_block: Option<Block>,
+}
+
+impl Default for CoreContext {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CoreContext {
@@ -126,6 +134,12 @@ pub struct FuncContext {
     pub loop_analysis: LoopAnalysis,
 }
 
+impl Default for FuncContext {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FuncContext {
     pub fn new() -> Self {
         Self::from_function(Function::new())
@@ -171,10 +185,17 @@ impl FuncContext {
     }
 
     pub fn optimize(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        // 不可达代码消除
+        self.intraproc_analyses(core_ctx)?;
+        self.eliminate_unreachable_code(core_ctx)?;
+        Ok(())
+    }
+
+    /// 过程内分析
+    pub fn intraproc_analyses(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         self.compute_cfg(core_ctx)?;
         self.compute_domtree(core_ctx)?;
         self.compute_loop_analysis(core_ctx)?;
-        self.eliminate_unreachable_code(core_ctx)?;
         Ok(())
     }
 }
@@ -187,16 +208,26 @@ impl FuncContext {
 pub struct FuncContexts {
     pub ctxs: RefSparseMap<FuncRef, FuncContext>,
     // === 过程间分析 ===
-    // pub call_graph: CallGraph,
-
+    pub call_graph: CallGraph,
+    pub sccs: Option<StrongConnecComps>,
+    pub strata: Option<Strata>,
     // === 内存分析 ===
     // pub memory_analyzer: MemoryAnalyzer,
+}
+
+impl Default for FuncContexts {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl FuncContexts {
     pub fn new() -> Self {
         Self {
             ctxs: RefSparseMap::new(),
+            call_graph: CallGraph::new(),
+            sccs: None,
+            strata: None,
         }
     }
 
@@ -210,7 +241,51 @@ impl FuncContexts {
         for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
             func_ctx.optimize(core_ctx)?;
         }
-        // 过程间优化
+
+        // 过程间：执行函数内联
+        self.interproc_analyses(core_ctx)?;
+        let mut inliner = super::opts1::Inliner::new(core_ctx, self);
+        inliner.run()?;
+        self.recompute_all_analyses(core_ctx)?;
+
+        Ok(())
+    }
+
+    /// 重新计算所有分析信息
+    pub fn recompute_all_analyses(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        // 过程中分析
+        for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
+            func_ctx.intraproc_analyses(core_ctx)?;
+        }
+        // 过程间分析
+        self.interproc_analyses(core_ctx)?;
+        Ok(())
+    }
+
+    /// 过程间分析
+    pub fn interproc_analyses(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        // 构建调用图
+        self.call_graph = CallGraph::build_from(self)?;
+
+        // 查找强连通分量
+        let sccs = StrongConnecComps::find(&self.call_graph);
+
+        // 构建凝聚图并进行分层
+        let scc_graph = sccs.build_condensation(&self.call_graph);
+        let strata = Strata::from_sccs(&sccs, &scc_graph);
+
+        // 打印统计信息
+        // if std::env::var("RUST_LOG")
+        //     .unwrap_or_default()
+        //     .contains("debug")
+        // {
+        //     self.call_graph.print_stats(core_ctx);
+        //     sccs.print_stats(core_ctx, &self.call_graph);
+        //     strata.print_stats(&sccs, core_ctx);
+        // }
+
+        self.sccs = Some(sccs);
+        self.strata = Some(strata);
         Ok(())
     }
 

@@ -57,6 +57,12 @@ impl CompilerMetadata {
 #[derive(Debug)]
 pub struct MetadataPass;
 
+impl Default for MetadataPass {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MetadataPass {
     pub fn new() -> Self {
         Self

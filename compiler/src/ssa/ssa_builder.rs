@@ -61,6 +61,12 @@ impl Default for Sealed {
     }
 }
 
+impl Default for SSABuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SSABuilder {
     pub fn new() -> Self {
         Self {
@@ -189,9 +195,9 @@ impl SSABuilder {
         self.use_var_nonlocal(func, block, var, ty);
 
         // 运行状态机
-        let value = self.run_state_machine(func, var, ty);
+        
 
-        value
+        self.run_state_machine(func, var, ty)
     }
 
     /// 非本地变量使用 - 填入查找任务

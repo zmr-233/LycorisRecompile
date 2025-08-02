@@ -1,6 +1,6 @@
 //! Data Flow Graph
 use super::{
-    inst_builder::{InstBuilder, InstBuilderBase},
+    ctx::CoreContext,
     ir::*,
 };
 use crate::prelude::*;
@@ -13,6 +13,12 @@ pub struct DataFlowGraph {
     pub value_vecs: ValueVecPool,
     values: RefMap<Value, ValueData>,
     pub jump_tables: JumpTables,
+}
+
+impl Default for DataFlowGraph {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DataFlowGraph {
@@ -88,6 +94,10 @@ impl DataFlowGraph {
 
     pub fn valuedata_mut(&mut self, value: Value) -> &mut ValueData {
         &mut self.values[value]
+    }
+
+    pub fn all_values(&self) -> &RefMap<Value, ValueData> {
+        &self.values
     }
 
     pub fn make_valuevec<'a>(&mut self, values: impl IntoIterator<Item = &'a Value>) -> ValueVec {
@@ -186,9 +196,9 @@ impl DataFlowGraph {
     }
 
     /// 创建一个替换现有指令的构建器
-    pub fn replace(&mut self, inst: Inst) -> DfgReplaceBuilder<'_> {
-        DfgReplaceBuilder::new(self, inst)
-    }
+    // pub fn replace(&mut self, inst: Inst) -> DfgReplaceBuilder<'_> {
+    //     DfgReplaceBuilder::new(self, inst)
+    // }
 
     /// 指令参数 -- 只包括指令参数，不包括块参数
     pub fn inst_args(&self, inst: Inst) -> Vec<Value> {
@@ -203,7 +213,7 @@ impl DataFlowGraph {
             .chain(
                 self.insts[inst]
                     .branch_destination(&self.jump_tables)
-                    .into_iter()
+                    .iter()
                     .flat_map(|branch| branch.args(&self.value_vecs).iter().copied()),
             )
             .collect()
@@ -233,7 +243,7 @@ impl DataFlowGraph {
     }
 
     pub fn has_results(&self, inst: Inst) -> bool {
-        self.results(inst).len() > 0
+        !self.results(inst).is_empty()
     }
 
     /// 获取指令的所有结果值
@@ -264,13 +274,9 @@ impl DataFlowGraph {
         self.valuevec_mut(value_vec)
     }
 
-    pub fn clear_results(&mut self, inst: Inst) {
-        self.results_mut(inst).clear();
-    }
-
     /// 直接设置指令结果类型 & 并设置results数据
     pub fn make_inst_results(&mut self, inst: Inst, types: Vec<Type>) -> usize {
-        self.clear_results(inst);
+        self.detach_inst_results(inst);
         for (idx, ty) in types.iter().enumerate() {
             let value_data = ValueData::Inst {
                 ty: *ty,
@@ -281,6 +287,17 @@ impl DataFlowGraph {
             self.results_mut(inst).push(value);
         }
         types.len()
+    }
+
+    /// 设置指令的结果值列表
+    pub fn set_inst_results(&mut self, inst: Inst, results: Vec<Value>) {
+        let value_vec = self.value_vecs.insert(results);
+        self.results.insert(inst, value_vec);
+    }
+
+    /// 清空指令结果
+    pub fn detach_inst_results(&mut self, inst: Inst) {
+        self.results_mut(inst).clear();
     }
 }
 
@@ -318,45 +335,129 @@ fn maybe_resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Opt
 }
 
 //==============================================================================
-// DFG 替换构建器
+// 类型推断
 //==============================================================================
 
-/// 专门用于 DataFlowGraph 的替换构建器
-///
-/// 这个构建器比通用的 ReplaceBuilder 更简单，只需要 DataFlowGraph 引用
-pub struct DfgReplaceBuilder<'a> {
-    dfg: &'a mut DataFlowGraph,
+pub fn infer_inst_result_types(
+    dfg: &DataFlowGraph,
+    ctx: &mut CoreContext,
     inst: Inst,
-}
+) -> Vec<Type> {
+    if let Some(inst_data) = dfg.insts.get(inst) {
+        match inst_data {
+            InstructionData::Binary { op, lhs, .. } => {
+                use super::ir::BinOp;
+                match op {
+                    // 比较运算总是返回Bool类型
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        vec![Type::Bool]
+                    }
+                    // 逻辑运算返回Bool类型
+                    BinOp::And | BinOp::Or => vec![Type::Bool],
+                    // 算术运算结果类型与操作数相同
+                    _ => vec![dfg.value_type(*lhs)],
+                }
+            }
+            InstructionData::Unary { val, .. } => {
+                // 一元运算结果类型与操作数相同
+                vec![dfg.value_type(*val)]
+            }
+            InstructionData::Call { func, .. } => {
+                // 函数调用返回函数签名中的返回类型
+                if let Some(ext_func) = ctx.ext_funcs.get(*func) {
+                    // 外部函数调用
+                    ext_func.signature.returns.clone()
+                } else {
+                    // 内部函数调用或未知函数
+                    // 在单函数转换模式下，只能处理当前函数和外部函数
+                    // 对于其他情况，返回空向量（可能需要在调用方进行修正）
+                    vec![]
+                }
+            }
+            InstructionData::ReturnCall { func, .. } => {
+                // 尾调用返回被调用函数的返回类型
+                if let Some(ext_func) = ctx.ext_funcs.get(*func) {
+                    ext_func.signature.returns.clone()
+                } else {
+                    // 调试信息：记录哪个函数没有找到
+                    let func_name = &ctx.names[*func];
+                    eprintln!(
+                        "Warning: ReturnCall function '{}' not found in ext_funcs during type inference",
+                        func_name
+                    );
+                    vec![]
+                }
+            }
+            InstructionData::Cast { to, .. } => {
+                // 类型转换返回目标类型
+                vec![*to]
+            }
+            InstructionData::ArrayAlloc { elem, dims, .. } => {
+                // 数组分配返回指针和令牌
+                vec![
+                    Type::ArrayPtr {
+                        elem: ArrayElemType::from_type(*elem).unwrap(),
+                        dims: *dims,
+                    },
+                    Type::MemToken,
+                ]
+            }
+            InstructionData::ArrayGet { ptr, .. } => {
+                // 数组读取返回元素类型
+                if let Some(elem_type) = dfg.value_type(*ptr).elem_type() {
+                    vec![elem_type]
+                } else {
+                    vec![dfg.value_type(*ptr)] // 非数组类型，直接返回
+                }
+            }
+            InstructionData::ArrayPut { .. } => {
+                vec![Type::MemToken] // 数组写入返回新的令牌
+            }
+            InstructionData::ArraySlice { ptr, sdims } => {
+                if let Type::ArrayPtr { elem, dims } = dfg.value_type(*ptr) {
+                    // 数组切片返回新的数组指针
+                    // 计算切片后的维度：如果原始是 N 维，sdims 长度为 M，则结果是 (N-M) 维
+                    let sdims_vec = dfg.valuevec(*sdims);
+                    let sdims_count = sdims_vec.len();
 
-impl<'a> DfgReplaceBuilder<'a> {
-    /// 创建一个将覆盖 `inst` 的 `DfgReplaceBuilder`
-    pub fn new(dfg: &'a mut DataFlowGraph, inst: Inst) -> Self {
-        Self { dfg, inst }
+                    // 获取原始维度数据
+                    if let Some(original_dims) = ctx.type_dims.get(dims) {
+                        // 跳过前 sdims_count 个维度
+                        let new_dims_vec: Vec<Option<u32>> =
+                            original_dims.iter().skip(sdims_count).cloned().collect();
+
+                        // 创建新的维度
+                        let new_dims = ctx.make_u32optvec(new_dims_vec);
+
+                        vec![Type::ArrayPtr {
+                            elem,
+                            dims: new_dims,
+                        }]
+                    } else {
+                        // 无法获取原始维度，返回原始类型
+                        vec![Type::ArrayPtr { elem, dims }]
+                    }
+                } else {
+                    panic!("Expected ArrayPtr type for array slice");
+                }
+            }
+            InstructionData::GlobalScalarGet { global, .. } => {
+                // 全局标量读取返回其类型
+                if let Some(elem_type) = dfg.value_type(*global).elem_type() {
+                    vec![elem_type]
+                } else {
+                    vec![dfg.value_type(*global)]
+                }
+            }
+            InstructionData::GlobalScalarSet { .. } => {
+                vec![Type::MemToken] // 全局标量写入返回新的令牌
+            }
+            _ => {
+                // 其他指令不返回值
+                vec![]
+            }
+        }
+    } else {
+        vec![]
     }
 }
-
-impl<'a> InstBuilderBase<'a> for DfgReplaceBuilder<'a> {
-    fn data_flow_graph(&self) -> &DataFlowGraph {
-        self.dfg
-    }
-
-    fn data_flow_graph_mut(&mut self) -> &mut DataFlowGraph {
-        self.dfg
-    }
-
-    fn build(mut self, data: InstructionData) -> (Inst, &'a mut DataFlowGraph) {
-        // 替换指令数据
-        self.dfg.replace_inst(self.inst, data);
-
-        // TODO: 假设新指令产生相同数量和类型的结果，但应该重新推断
-        unimplemented!("类型没有推导");
-
-        // 返回指令和数据流图
-        let dfg_ptr = self.dfg as *mut DataFlowGraph;
-        (self.inst, unsafe { &mut *dfg_ptr })
-    }
-}
-
-/// DfgReplaceBuilder 自动获得所有 InstBuilder 方法
-impl<'a> InstBuilder<'a> for DfgReplaceBuilder<'a> {}

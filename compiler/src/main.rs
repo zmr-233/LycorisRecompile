@@ -1,7 +1,5 @@
 use clap::Parser as _;
-use ferris_says::say;
 use lycoris::{Settings, args::CompilerArgs, prelude::*};
-use std::io::{BufWriter, stdout};
 
 fn main() {
     // let text = vec![

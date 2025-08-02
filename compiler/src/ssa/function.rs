@@ -2,6 +2,7 @@
 use super::ctx::*;
 use super::dfg::*;
 use super::ir::*;
+use super::layout::*;
 use crate::parser::ast;
 use crate::prelude::*;
 
@@ -46,6 +47,12 @@ pub struct FuncSignature {
 
     /// 调用规范
     pub call_conv: CallConv,
+}
+
+impl Default for FuncSignature {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl FuncSignature {
@@ -101,10 +108,14 @@ pub struct Function {
     pub entry: Block,
     /// 数据流图
     pub dfg: DataFlowGraph,
-    /// 指令辅助信息
-    pub inst_nodes: RefSecMap<Inst, InstNode>,
-    /// 块辅助信息
-    pub block_nodes: RefSecMap<Block, BlockNode>,
+    /// 布局
+    pub layout: Layout,
+}
+
+impl Default for Function {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Function {
@@ -114,143 +125,18 @@ impl Function {
             signature: FuncSignature::new(),
             entry: Block::default(),
             dfg: DataFlowGraph::new(),
-            inst_nodes: RefSecMap::new(),
-            block_nodes: RefSecMap::new(),
+            layout: Layout::new(),
         }
     }
 
     pub fn inst_block(&self, inst: Inst) -> Block {
-        self.inst_nodes[inst].block
-    }
-
-    /// 推导指令结果类型
-    pub fn infer_inst_result_types(&self, inst: Inst, ctx: &mut CoreContext) -> Vec<Type> {
-        if let Some(inst_data) = self.dfg.insts.get(inst) {
-            match inst_data {
-                InstructionData::Binary { op, lhs, .. } => {
-                    use super::ir::BinOp;
-                    match op {
-                        // 比较运算总是返回Bool类型
-                        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                            vec![Type::Bool]
-                        }
-                        // 逻辑运算返回Bool类型
-                        BinOp::And | BinOp::Or => vec![Type::Bool],
-                        // 算术运算结果类型与操作数相同
-                        _ => vec![self.dfg.value_type(*lhs)],
-                    }
-                }
-                InstructionData::Unary { val, .. } => {
-                    // 一元运算结果类型与操作数相同
-                    vec![self.dfg.value_type(*val)]
-                }
-                InstructionData::Call { func, .. } => {
-                    // 函数调用返回函数签名中的返回类型
-                    if let Some(ext_func) = ctx.ext_funcs.get(*func) {
-                        // 外部函数调用
-                        ext_func.signature.returns.clone()
-                    } else {
-                        // 内部函数调用或未知函数
-                        // 在单函数转换模式下，只能处理当前函数和外部函数
-                        // 对于其他情况，返回空向量（可能需要在调用方进行修正）
-                        vec![]
-                    }
-                }
-                InstructionData::ReturnCall { func, .. } => {
-                    // 尾调用返回被调用函数的返回类型
-                    if let Some(ext_func) = ctx.ext_funcs.get(*func) {
-                        ext_func.signature.returns.clone()
-                    } else {
-                        // 调试信息：记录哪个函数没有找到
-                        let func_name = &ctx.names[*func];
-                        eprintln!(
-                            "Warning: ReturnCall function '{}' not found in ext_funcs during type inference",
-                            func_name
-                        );
-                        vec![]
-                    }
-                }
-                InstructionData::Cast { to, .. } => {
-                    // 类型转换返回目标类型
-                    vec![*to]
-                }
-                InstructionData::ArrayAlloc { elem, dims, .. } => {
-                    // 数组分配返回指针和令牌
-                    vec![
-                        Type::ArrayPtr {
-                            elem: ArrayElemType::from_type(*elem).unwrap(),
-                            dims: *dims,
-                        },
-                        Type::MemToken,
-                    ]
-                }
-                InstructionData::ArrayGet { ptr, .. } => {
-                    // 数组读取返回元素类型
-                    if let Some(elem_type) = self.dfg.value_type(*ptr).elem_type() {
-                        vec![elem_type]
-                    } else {
-                        vec![self.dfg.value_type(*ptr)] // 非数组类型，直接返回
-                    }
-                }
-                InstructionData::ArrayPut { .. } => {
-                    vec![Type::MemToken] // 数组写入返回新的令牌
-                }
-                InstructionData::ArraySlice { ptr, sdims } => {
-                    if let Type::ArrayPtr { elem, dims } = self.dfg.value_type(*ptr) {
-                        // 数组切片返回新的数组指针
-                        // 计算切片后的维度：如果原始是 N 维，sdims 长度为 M，则结果是 (N-M) 维
-                        let sdims_vec = self.dfg.valuevec(*sdims);
-                        let sdims_count = sdims_vec.len();
-
-                        // 获取原始维度数据
-                        if let Some(original_dims) = ctx.type_dims.get(dims) {
-                            // 跳过前 sdims_count 个维度
-                            let new_dims_vec: Vec<Option<u32>> =
-                                original_dims.iter().skip(sdims_count).cloned().collect();
-
-                            // 创建新的维度
-                            let new_dims = ctx.make_u32optvec(new_dims_vec);
-
-                            vec![Type::ArrayPtr {
-                                elem,
-                                dims: new_dims,
-                            }]
-                        } else {
-                            // 无法获取原始维度，返回原始类型
-                            vec![Type::ArrayPtr { elem, dims }]
-                        }
-                    } else {
-                        panic!("Expected ArrayPtr type for array slice");
-                    }
-                }
-                InstructionData::GlobalScalarGet { global, .. } => {
-                    // 全局标量读取返回其类型
-                    if let Some(elem_type) = self.dfg.value_type(*global).elem_type() {
-                        vec![elem_type]
-                    } else {
-                        vec![self.dfg.value_type(*global)]
-                    }
-                }
-                InstructionData::GlobalScalarSet { .. } => {
-                    vec![Type::MemToken] // 全局标量写入返回新的令牌
-                }
-                _ => {
-                    // 其他指令不返回值
-                    vec![]
-                }
-            }
-        } else {
-            vec![]
-        }
+        self.layout.inst_block(inst).unwrap()
     }
 
     /// 获取块的后继迭代器
     pub fn successors(&self, block: Block) -> impl Iterator<Item = Block> + '_ {
         // 获取块的最后一条指令
-        let last_inst = self
-            .block_nodes
-            .get(block)
-            .and_then(|node| node.insts.last().copied());
+        let last_inst = self.layout.last_inst(block);
 
         // 创建一个收集所有后继的向量
         let mut successors = Vec::new();

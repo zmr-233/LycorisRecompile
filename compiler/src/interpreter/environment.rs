@@ -5,10 +5,9 @@ use crate::ssa::{
     ctx::CoreContext,
     dfg::DataFlowGraph,
     function::Function,
-    globals::{GlobalData, GlobalInit},
+    globals::GlobalInit,
     ir::*,
 };
-use crate::{Settings, StageSettings};
 use std::collections::HashMap;
 
 /// 解释器执行环境
@@ -152,7 +151,7 @@ impl Environment {
                         Type::Int32 => ArrayElemType::Int32,
                         Type::Float32 => ArrayElemType::Float32,
                         Type::ArrayPtr { elem, .. } => elem,
-                        _ => return Err(CompilerError::runtime_error("Invalid global array type")),
+                        _ => return Err(CErr::runtime_err("Invalid global array type")),
                     };
 
                     // 获取维度信息
@@ -160,9 +159,7 @@ impl Environment {
                         .iter()
                         .map(|d| {
                             d.ok_or_else(|| {
-                                CompilerError::runtime_error(
-                                    "Global array dimension must be constant",
-                                )
+                                CErr::runtime_err("Global array dimension must be constant")
                             })
                         })
                         .collect::<Result<Vec<_>, _>>()?;
@@ -202,15 +199,13 @@ impl Environment {
                                 .iter()
                                 .map(|d| {
                                     d.ok_or_else(|| {
-                                        CompilerError::runtime_error(
-                                            "Global array dimension must be constant",
-                                        )
+                                        CErr::runtime_err("Global array dimension must be constant")
                                     })
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
                             (elem, dims)
                         }
-                        _ => return Err(CompilerError::runtime_error("Invalid global type")),
+                        _ => return Err(CErr::runtime_err("Invalid global type")),
                     };
 
                     // 分配零初始化的内存
@@ -240,7 +235,7 @@ impl Environment {
                         Type::Int32 => ArrayElemType::Int32,
                         Type::Float32 => ArrayElemType::Float32,
                         _ => {
-                            return Err(CompilerError::runtime_error("Invalid global scalar type"));
+                            return Err(CErr::runtime_err("Invalid global scalar type"));
                         }
                     };
 
@@ -306,34 +301,33 @@ impl Environment {
         match value_data {
             ValueData::Const { ty, c } => Ok(self.const_to_runtime(c)),
 
-            ValueData::Inst { inst, idx, .. } => {
+            ValueData::Inst {   .. } => {
                 let frame = self
                     .current_frame()
-                    .ok_or_else(|| CompilerError::runtime_error("No active call frame"))?;
+                    .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
 
                 // 多返回值指令的每个返回值都用相同的value存储
                 // 因为Value已经包含了idx信息来区分不同的返回值
-                let key = Value::from(value);
+                let key = value;
 
-                frame.locals.get(&key).cloned().ok_or_else(|| {
-                    CompilerError::runtime_error(&format!("Value {:?} not found", value))
-                })
+                frame
+                    .locals
+                    .get(&key)
+                    .cloned()
+                    .ok_or_else(|| CErr::runtime_err(format!("Value {:?} not found", value)))
             }
 
             ValueData::BlockParam { block, idx, .. } => {
                 let frame = self
                     .current_frame()
-                    .ok_or_else(|| CompilerError::runtime_error("No active call frame"))?;
+                    .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
 
                 frame
                     .block_params
                     .get(&(*block, *idx))
                     .cloned()
                     .ok_or_else(|| {
-                        CompilerError::runtime_error(&format!(
-                            "Block param {:?}:{} not found",
-                            block, idx
-                        ))
+                        CErr::runtime_err(format!("Block param {:?}:{} not found", block, idx))
                     })
             }
 
@@ -350,7 +344,7 @@ impl Environment {
                                 version,
                             })
                         } else {
-                            Err(CompilerError::runtime_error(&format!(
+                            Err(CErr::runtime_err(format!(
                                 "Global memory object {:?} not found",
                                 sym
                             )))
@@ -359,7 +353,7 @@ impl Environment {
                     _ => {
                         // 返回全局变量的数组指针
                         self.globals.get(sym).cloned().ok_or_else(|| {
-                            CompilerError::runtime_error(&format!("Global {:?} not found", sym))
+                            CErr::runtime_err(format!("Global {:?} not found", sym))
                         })
                     }
                 }
@@ -373,7 +367,7 @@ impl Environment {
     pub fn set_value(&mut self, value: Value, runtime_value: RuntimeValue) -> CEResult<()> {
         let frame = self
             .current_frame_mut()
-            .ok_or_else(|| CompilerError::runtime_error("No active call frame"))?;
+            .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
 
         frame.locals.insert(value, runtime_value);
         Ok(())

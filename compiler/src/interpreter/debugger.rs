@@ -2,7 +2,7 @@
 
 use super::{Environment, environment::RuntimeValue};
 use crate::prelude::*;
-use crate::ssa::{CoreContext, FuncContext, function::Function, ir::*};
+use crate::ssa::{CoreContext, function::Function};
 use std::collections::{HashMap, HashSet};
 
 /// 调试模式
@@ -222,7 +222,7 @@ impl<'a> Debugger<'a> {
             let mut line = String::new();
             stdin.lock().read_line(&mut line).unwrap();
 
-            let parts: Vec<&str> = line.trim().split_whitespace().collect();
+            let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.is_empty() {
                 continue;
             }
@@ -271,13 +271,13 @@ impl<'a> Debugger<'a> {
 
     /// 打印上下文
     fn print_context(&self, func: &Function, block: Block, inst_idx: usize) {
-        let block_node = &func.block_nodes[block];
+        let insts: Vec<_> = func.layout.block_insts(block).collect();
         let start = inst_idx.saturating_sub(2);
-        let end = (inst_idx + 3).min(block_node.insts.len());
+        let end = (inst_idx + 3).min(insts.len());
 
         println!("Instructions in block {}:", block);
         for i in start..end {
-            let inst = block_node.insts[i];
+            let inst = insts[i];
             let prefix = if i == inst_idx { "=>" } else { "  " };
             println!("{} [{}] {:?}", prefix, i, func.dfg.insts[inst]);
         }

@@ -1,6 +1,6 @@
 //! VecPool - 向量池
 
-use slotmap::{Key, SlotMap, new_key_type};
+use slotmap::{Key, SlotMap};
 use std::ops::{Deref, DerefMut, Index, IndexMut};
 
 /// 向量池 - 用于高效管理和重用向量
@@ -158,7 +158,7 @@ pub struct VecView<'a, T> {
     vec: &'a Vec<T>,
 }
 
-impl<'a, T> Deref for VecView<'a, T> {
+impl<T> Deref for VecView<'_, T> {
     type Target = Vec<T>;
 
     fn deref(&self) -> &Self::Target {
@@ -172,7 +172,7 @@ pub struct VecViewMut<'a, T> {
     vec: &'a mut Vec<T>,
 }
 
-impl<'a, T> Deref for VecViewMut<'a, T> {
+impl<T> Deref for VecViewMut<'_, T> {
     type Target = Vec<T>;
 
     fn deref(&self) -> &Self::Target {
@@ -180,7 +180,7 @@ impl<'a, T> Deref for VecViewMut<'a, T> {
     }
 }
 
-impl<'a, T> DerefMut for VecViewMut<'a, T> {
+impl<T> DerefMut for VecViewMut<'_, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.vec
     }

@@ -13,6 +13,12 @@ pub struct VarRenamer {
     var_counter: u32,
 }
 
+impl Default for VarRenamer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl VarRenamer {
     pub fn new() -> Self {
         Self {
@@ -69,7 +75,7 @@ impl VarRenamer {
     ) -> CEResult<()> {
         let comp_unit = ast_ctx
             .get_comp_unit(comp_unit_ref)
-            .ok_or_else(|| CompilerError::parse_error(0, 0, "Invalid CompUnit reference"))?
+            .ok_or_else(|| CErr::parse_err(0, 0, "Invalid CompUnit reference"))?
             .clone();
 
         for decl_ref in &comp_unit.items {
@@ -82,7 +88,7 @@ impl VarRenamer {
     fn visit_decl(&mut self, ast_ctx: &mut AstContext, decl_ref: DeclRef) -> CEResult<()> {
         let decl = ast_ctx
             .get_decl(decl_ref)
-            .ok_or_else(|| CompilerError::parse_error(0, 0, "Invalid Decl reference"))?
+            .ok_or_else(|| CErr::parse_err(0, 0, "Invalid Decl reference"))?
             .clone();
 
         match &decl.kind {
@@ -211,7 +217,7 @@ impl VarRenamer {
     fn visit_stmt(&mut self, ast_ctx: &mut AstContext, stmt_ref: StmtRef) -> CEResult<()> {
         let stmt = ast_ctx
             .get_stmt(stmt_ref)
-            .ok_or_else(|| CompilerError::parse_error(0, 0, "Invalid Stmt reference"))?
+            .ok_or_else(|| CErr::parse_err(0, 0, "Invalid Stmt reference"))?
             .clone();
 
         match &stmt.kind {
@@ -274,7 +280,7 @@ impl VarRenamer {
     fn visit_expr(&mut self, ast_ctx: &mut AstContext, expr_ref: ExprRef) -> CEResult<()> {
         let expr = ast_ctx
             .get_expr(expr_ref)
-            .ok_or_else(|| CompilerError::parse_error(0, 0, "Invalid Expr reference"))?
+            .ok_or_else(|| CErr::parse_err(0, 0, "Invalid Expr reference"))?
             .clone();
 
         match &expr.kind {

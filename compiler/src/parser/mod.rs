@@ -26,7 +26,7 @@ impl CompilerPass for ParserPass {
         let tokens = ctx
             .tokens
             .as_ref()
-            .ok_or_else(|| CompilerError::parse_error(0, 0, "No tokens?"))?
+            .ok_or_else(|| CErr::parse_err(0, 0, "No tokens?"))?
             .clone();
 
         let parser = Parser::new(tokens);
@@ -52,13 +52,13 @@ impl CompilerPass for ParserPass {
         let ast_ctx = ctx
             .ast_context
             .as_ref()
-            .ok_or_else(|| CompilerError::parse_error(0, 0, "No AST Context"))?;
+            .ok_or_else(|| CErr::parse_err(0, 0, "No AST Context"))?;
         let ast_root = ctx
             .ast_root
-            .ok_or_else(|| CompilerError::parse_error(0, 0, "No AST Root"))?;
+            .ok_or_else(|| CErr::parse_err(0, 0, "No AST Root"))?;
 
         writeln!(writer, "{}", ast_ctx.format_ast(ast_root))
-            .map_err(|e| CompilerError::parse_error(0, 0, &format!("Write error {}", e)))?;
+            .map_err(|e| CErr::parse_err(0, 0, format!("Write error {}", e)))?;
 
         Ok(())
     }

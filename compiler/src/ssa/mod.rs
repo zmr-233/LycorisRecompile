@@ -1,5 +1,6 @@
 pub mod ast_to_ssa;
 pub mod builder;
+pub mod call_graph;
 pub mod cfg;
 pub mod ctx;
 pub mod cursor;
@@ -13,10 +14,13 @@ pub mod ir_fmt;
 pub mod ir_impl;
 pub mod loop_analysis;
 // pub mod mem_analysis;
+pub mod layout;
 pub mod opts1;
 pub mod opts2;
 pub mod runtime;
+pub mod scc;
 pub mod ssa_builder;
+pub mod stratify;
 pub mod ty_promoter;
 
 pub use self::cfg::{BlockPredecessor, ControlFlowGraph};
@@ -42,10 +46,8 @@ impl CompilerPass for SSAPass {
         let ast_ctx = ctx
             .ast_context
             .as_ref()
-            .ok_or_else(|| CompilerError::ssa_error("No AST context"))?;
-        let ast_root = ctx
-            .ast_root
-            .ok_or_else(|| CompilerError::ssa_error("No AST root"))?;
+            .ok_or_else(|| CErr::ssa_err("No AST context"))?;
+        let ast_root = ctx.ast_root.ok_or_else(|| CErr::ssa_err("No AST root"))?;
 
         // 获取模块名
         let module_name = ctx
@@ -59,7 +61,7 @@ impl CompilerPass for SSAPass {
         // 执行 AST 到 SSA 转换
         let (mut core_ctx, functions) =
             ast_to_ssa::convert_ast_to_ssa(ast_ctx, ast_root, module_name)
-                .map_err(|e| CompilerError::ssa_error(&e))?;
+                .map_err(|e| CErr::ssa_err(&e))?;
 
         // 函数上下文
         let mut func_ctxs = FuncContexts::new();
@@ -71,7 +73,7 @@ impl CompilerPass for SSAPass {
         // 执行优化
         func_ctxs
             .optimize(&mut core_ctx)
-            .map_err(|e| CompilerError::ssa_error(&e))?;
+            .map_err(|e| CErr::ssa_err(&e))?;
 
         // 存储结果
         ctx.cur_stage = CompilerStage::SSA;
@@ -89,23 +91,27 @@ impl CompilerPass for SSAPass {
         let core_ctx = ctx
             .core_ctx
             .as_ref()
-            .ok_or_else(|| CompilerError::ssa_error("No SSA core context"))?;
+            .ok_or_else(|| CErr::ssa_err("No SSA core context"))?;
         let functions = ctx
             .func_ctxs
             .as_ref()
-            .ok_or_else(|| CompilerError::ssa_error("No SSA functions"))?;
+            .ok_or_else(|| CErr::ssa_err("No SSA functions"))?;
 
         // 打印全局变量和外部函数声明
         let ctx_formatter = ir_fmt::BuilderContextFormatter::new(core_ctx);
         write!(writer, "{}", ctx_formatter)
-            .map_err(|e| CompilerError::ssa_error(&format!("Write error: {}", e)))?;
+            .map_err(|e| CErr::ssa_err(format!("Write error: {}", e)))?;
 
-        // 打印每个函数
-        for ctx in functions {
-            let func_formatter = ir_fmt::FunctionFormatter::new(&ctx.func, core_ctx);
-            write!(writer, "{}\n", func_formatter)
-                .map_err(|e| CompilerError::ssa_error(&format!("Write error: {}", e)))?;
+        let mut printed_funcs = std::collections::HashSet::new();
+        for (func_ref, _ext_func_data) in core_ctx.ext_funcs.iter() {
+            if let Some(func_ctx) = functions.ctxs.get(func_ref) {
+                let func_formatter = ir_fmt::FunctionFormatter::new(&func_ctx.func, core_ctx);
+                writeln!(writer, "{}", func_formatter)
+                    .map_err(|e| CErr::ssa_err(format!("Write error: {}", e)))?;
+                printed_funcs.insert(func_ref);
+            }
         }
+
         Ok(())
     }
 }
