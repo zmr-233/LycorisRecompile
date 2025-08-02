@@ -66,7 +66,7 @@ fn default_rust_log() -> String {
 }
 
 impl TryFrom<CompilerArgs> for Settings {
-    type Error = CompilerError;
+    type Error = CErr;
 
     fn try_from(args: CompilerArgs) -> Result<Self, Self::Error> {
         let stage = if args.stage_arg.assembly {
@@ -81,7 +81,7 @@ impl TryFrom<CompilerArgs> for Settings {
             match args.optimize_arg.optlevel {
                 0 => HashSet::new(),                 // -O0 -- 不进行任何优化
                 1 => Optimization::iter().collect(), // -O1 -- 所有优化
-                _ => return Err(CompilerError::argument_error("Invalid optimization level")),
+                _ => return Err(CErr::argument_err("Invalid optimization level")),
             }
         };
 
@@ -93,7 +93,7 @@ impl TryFrom<CompilerArgs> for Settings {
             _ => {
                 // 目标非解释器阶段 -- target_stdin 和 target_stdout 应该为 None
                 if args.target_stdin.is_some() || args.target_stdout.is_some() {
-                    return Err(CompilerError::argument_error(
+                    return Err(CErr::argument_err(
                         "target_stdin & target_stdout only valid in Interpreter stage",
                     ));
                 }

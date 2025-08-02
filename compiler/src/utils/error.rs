@@ -2,7 +2,7 @@ use std::fmt::Display;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
-pub enum CompilerError {
+pub enum CErr {
     #[error("Parsing error at {line}:{col} -- {msg}")]
     ParseError {
         line: usize,
@@ -27,8 +27,8 @@ pub enum CompilerError {
     SSAError(String),
 }
 
-impl CompilerError {
-    pub fn parse_error(line: usize, col: usize, msg: impl Display) -> Self {
+impl CErr {
+    pub fn parse_err(line: usize, col: usize, msg: impl Display) -> Self {
         Self::ParseError {
             line,
             col,
@@ -36,7 +36,7 @@ impl CompilerError {
         }
     }
 
-    pub fn lexer_error(line: usize, col: usize, msg: impl Display) -> Self {
+    pub fn lexer_err(line: usize, col: usize, msg: impl Display) -> Self {
         Self::LexerError {
             line,
             col,
@@ -44,7 +44,7 @@ impl CompilerError {
         }
     }
 
-    pub fn argument_error(msg: impl Display) -> Self {
+    pub fn argument_err(msg: impl Display) -> Self {
         Self::ArgumentError {
             msg: msg.to_string(),
         }
@@ -56,24 +56,24 @@ impl CompilerError {
     }
 
     /// 运行时错误
-    pub fn runtime_error(msg: impl Display) -> Self {
+    pub fn runtime_err(msg: impl Display) -> Self {
         Self::Internal(format!("Runtime error: {}", msg))
     }
 
     /// IO错误包装
-    pub fn io_error(msg: impl Display) -> Self {
+    pub fn io_err(msg: impl Display) -> Self {
         Self::Internal(format!("IO error: {}", msg))
     }
 
     /// 阶段错误
-    pub fn stage_error(msg: impl Display) -> Self {
+    pub fn stage_err(msg: impl Display) -> Self {
         Self::Internal(format!("Stage error: {}", msg))
     }
 
     /// SSA 错误
-    pub fn ssa_error(msg: impl Display) -> Self {
+    pub fn ssa_err(msg: impl Display) -> Self {
         Self::SSAError(msg.to_string())
     }
 }
 
-pub type CEResult<V> = Result<V, CompilerError>;
+pub type CEResult<V> = Result<V, CErr>;

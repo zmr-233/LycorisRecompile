@@ -125,7 +125,7 @@ impl CompilerPipeline {
         }
     }
 
-    pub fn run(&mut self) -> Result<&CompilerContext, CompilerError> {
+    pub fn run(&mut self) -> Result<&CompilerContext, CErr> {
         let target_stage = self.ctx.settings.stage;
         let output_file = self.ctx.settings.target.clone();
 
@@ -166,7 +166,7 @@ impl CompilerPipeline {
 
         if let Some(output_file) = output_file {
             let file = File::create(output_file)
-                .map_err(|e| CompilerError::argument_error(&format!("Error crate file {}", e)))?;
+                .map_err(|e| CErr::argument_err(&format!("Error crate file {}", e)))?;
             let mut writer = BufWriter::new(file);
             pass.write_output(ctx, &mut writer)?;
         } else {

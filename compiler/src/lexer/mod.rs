@@ -23,17 +23,12 @@ impl CompilerPass for LexerPass {
         // 检查输入文件
         let input_file = &ctx.settings.sources;
         if !input_file.exists() {
-            return Err(CompilerError::lexer_error(
-                0,
-                0,
-                "Input file does not exist",
-            ));
+            return Err(CErr::lexer_err(0, 0, "Input file does not exist"));
         }
 
         // 读取源代码
-        let source_code = std::fs::read_to_string(input_file).map_err(|e| {
-            CompilerError::lexer_error(0, 0, &format!("Failed to read file: {}", e))
-        })?;
+        let source_code = std::fs::read_to_string(input_file)
+            .map_err(|e| CErr::lexer_err(0, 0, &format!("Failed to read file: {}", e)))?;
 
         // 创建词法分析器并分析
         let mut lexer = Lexer::new(source_code);
@@ -56,14 +51,14 @@ impl CompilerPass for LexerPass {
         let tokens = ctx
             .tokens
             .as_ref()
-            .ok_or_else(|| CompilerError::lexer_error(0, 0, "没有可用的tokens"))?;
+            .ok_or_else(|| CErr::lexer_err(0, 0, "没有可用的tokens"))?;
 
         for token in tokens {
             if token.is_eof() {
                 break;
             }
             writeln!(writer, "{:?}", token)
-                .map_err(|e| CompilerError::lexer_error(0, 0, &format!("写入输出失败: {}", e)))?;
+                .map_err(|e| CErr::lexer_err(0, 0, &format!("写入输出失败: {}", e)))?;
         }
 
         Ok(())
