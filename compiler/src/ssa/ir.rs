@@ -259,6 +259,11 @@ impl Type {
             None
         }
     }
+
+    /// 判断是否为指针类型
+    pub fn is_ptr(&self) -> bool {
+        matches!(self, Type::ArrayPtr { .. })
+    }
 }
 
 //==============================================================================
@@ -588,12 +593,6 @@ pub enum InstructionData {
     Unreachable,
 }
 
-/// 指令辅助信息
-#[derive(Debug, Clone, Copy, Default)]
-pub struct InstNode {
-    pub block: Block,
-}
-
 /// 跳转表
 #[derive(Debug, Clone, PartialEq, Hash)]
 pub struct JumpTableData {
@@ -616,16 +615,6 @@ pub type JumpTables = RefMap<JumpTable, JumpTableData>;
 //==============================================================================
 
 pub type BlockCall2 = [BlockCall; 2];
-
-/// 块辅助信息
-/// 可能需要计算逆后序并填充所有的prev-next关系
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct BlockNode {
-    pub prev: Option<Block>, // 前驱块
-    pub next: Option<Block>, // 后继块
-    pub insts: Vec<Inst>,    // 块内指令列表
-    pub is_terminated: bool, // 是否已经有终结指令
-}
 
 /// 块数据
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

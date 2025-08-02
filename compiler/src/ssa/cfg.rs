@@ -72,15 +72,9 @@ impl ControlFlowGraph {
 
     /// 计算单个块的后继，并更新相应的前驱信息
     fn compute_block(&mut self, func: &Function, block: Block) {
-        // 获取块的辅助信息
-        let block_node = match func.block_nodes.get(block) {
-            Some(node) => node,
-            None => return,
-        };
-
-        // 获取块的最后一条指令（终结指令）
-        let term_inst = match block_node.insts.last() {
-            Some(&inst) => inst,
+        // 获取块的最后一条终结指令
+        let term_inst = match func.layout.last_inst(block) {
+            Some(inst) => inst,
             None => return, // 空块，没有指令
         };
 
