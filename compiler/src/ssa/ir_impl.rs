@@ -159,6 +159,64 @@ impl std::hash::Hash for ConstValue {
 // 指令系统
 //==============================================================================
 
+/// 指令映射器trait
+pub trait InstructionMapper {
+    /// 映射一个Value
+    fn map_value(&mut self, value: Value) -> Value;
+
+    /// 映射一个ValueVec
+    fn map_value_vec(&mut self, value_vec: ValueVec, pool: &mut ValueVecPool) -> ValueVec;
+
+    /// 映射一个块调用
+    fn map_block_call(&mut self, block_call: BlockCall, pool: &mut ValueVecPool) -> BlockCall;
+
+    /// 映射一个FuncRef
+    fn map_func_ref(&mut self, func_ref: FuncRef) -> FuncRef;
+
+    /// 映射一个跳转表  
+    fn map_jump_table(&mut self, table: JumpTable, pool: &mut ValueVecPool) -> JumpTable;
+
+    /// 映射一个Global引用
+    fn map_global(&mut self, global: Global) -> Global {
+        // 默认实现：不改变全局引用
+        global
+    }
+
+    /// 映射一个ArrayInit
+    fn map_array_init(&mut self, init: ArrayInit, pool: &mut ValueVecPool) -> ArrayInit;
+}
+
+/// 为可变引用实现InstructionMapper
+impl<T: InstructionMapper> InstructionMapper for &mut T {
+    fn map_value(&mut self, value: Value) -> Value {
+        (**self).map_value(value)
+    }
+
+    fn map_value_vec(&mut self, value_vec: ValueVec, pool: &mut ValueVecPool) -> ValueVec {
+        (**self).map_value_vec(value_vec, pool)
+    }
+
+    fn map_block_call(&mut self, block_call: BlockCall, pool: &mut ValueVecPool) -> BlockCall {
+        (**self).map_block_call(block_call, pool)
+    }
+
+    fn map_func_ref(&mut self, func_ref: FuncRef) -> FuncRef {
+        (**self).map_func_ref(func_ref)
+    }
+
+    fn map_jump_table(&mut self, table: JumpTable, pool: &mut ValueVecPool) -> JumpTable {
+        (**self).map_jump_table(table, pool)
+    }
+
+    fn map_global(&mut self, global: Global) -> Global {
+        (**self).map_global(global)
+    }
+
+    fn map_array_init(&mut self, init: ArrayInit, pool: &mut ValueVecPool) -> ArrayInit {
+        (**self).map_array_init(init, pool)
+    }
+}
+
 impl InstructionData {
     pub fn branch_destination<'a>(&'a self, jump_tables: &'a JumpTables) -> &'a [BlockCall] {
         match self {
@@ -295,6 +353,251 @@ impl InstructionData {
                 | Self::ReturnCall { .. }
                 | Self::Brif { .. }
                 | Self::BranchTable { .. }
+                | Self::Unreachable
         )
+    }
+
+    /// 如果是调用指令，返回被调用函数的引用
+    pub fn callee(&self) -> Option<FuncRef> {
+        match self {
+            InstructionData::Call { func, .. } => Some(*func),
+            InstructionData::ReturnCall { func, .. } => Some(*func),
+            _ => None,
+        }
+    }
+
+    /// 判断指令是否为返回指令
+    pub fn is_return(&self) -> bool {
+        matches!(self, Self::Return { .. })
+    }
+
+    /// 深度克隆
+    pub fn deep_clone(&self, pool: &mut ValueVecPool) -> Self {
+        match self {
+            Self::Binary { op, lhs, rhs } => Self::Binary {
+                op: *op,
+                lhs: *lhs,
+                rhs: *rhs,
+            },
+            Self::Unary { op, val } => Self::Unary { op: *op, val: *val },
+            Self::Call { func, args } => {
+                let args_vec = pool.as_slice(*args).unwrap_or(&[]).to_vec();
+                let new_args = pool.insert(args_vec);
+                Self::Call {
+                    func: *func,
+                    args: new_args,
+                }
+            }
+            Self::Cast { val, to } => Self::Cast { val: *val, to: *to },
+            Self::ArrayAlloc {
+                elem,
+                dims,
+                is_const,
+                mem_loc,
+                init,
+            } => Self::ArrayAlloc {
+                elem: *elem,
+                dims: *dims,
+                is_const: *is_const,
+                mem_loc: *mem_loc,
+                init: *init,
+            },
+            Self::ArrayGet {
+                ptr,
+                indices,
+                token,
+            } => {
+                let indices_vec = pool.as_slice(*indices).unwrap_or(&[]).to_vec();
+                let new_indices = pool.insert(indices_vec);
+                Self::ArrayGet {
+                    ptr: *ptr,
+                    indices: new_indices,
+                    token: *token,
+                }
+            }
+            Self::ArrayPut {
+                ptr,
+                indices,
+                value,
+                token,
+            } => {
+                let indices_vec = pool.as_slice(*indices).unwrap_or(&[]).to_vec();
+                let new_indices = pool.insert(indices_vec);
+                Self::ArrayPut {
+                    ptr: *ptr,
+                    indices: new_indices,
+                    value: *value,
+                    token: *token,
+                }
+            }
+            Self::ArraySlice { ptr, sdims } => {
+                let sdims_vec = pool.as_slice(*sdims).unwrap_or(&[]).to_vec();
+                let new_sdims = pool.insert(sdims_vec);
+                Self::ArraySlice {
+                    ptr: *ptr,
+                    sdims: new_sdims,
+                }
+            }
+            Self::GlobalScalarGet { global, token } => Self::GlobalScalarGet {
+                global: *global,
+                token: *token,
+            },
+            Self::GlobalScalarSet {
+                global,
+                value,
+                token,
+            } => Self::GlobalScalarSet {
+                global: *global,
+                value: *value,
+                token: *token,
+            },
+            Self::Jump { target } => {
+                let args_vec = pool.as_slice(target.args).unwrap_or(&[]).to_vec();
+                let new_args = pool.insert(args_vec);
+                Self::Jump {
+                    target: BlockCall {
+                        block: target.block,
+                        args: new_args,
+                    },
+                }
+            }
+            Self::BranchTable { cond, table } => Self::BranchTable {
+                cond: *cond,
+                table: *table,
+            },
+            Self::Brif { cond, targets } => {
+                let new_targets = [
+                    BlockCall {
+                        block: targets[0].block,
+                        args: {
+                            let args_vec = pool.as_slice(targets[0].args).unwrap_or(&[]).to_vec();
+                            pool.insert(args_vec)
+                        },
+                    },
+                    BlockCall {
+                        block: targets[1].block,
+                        args: {
+                            let args_vec = pool.as_slice(targets[1].args).unwrap_or(&[]).to_vec();
+                            pool.insert(args_vec)
+                        },
+                    },
+                ];
+                Self::Brif {
+                    cond: *cond,
+                    targets: new_targets,
+                }
+            }
+            Self::ReturnCall { func, args } => {
+                let args_vec = pool.as_slice(*args).unwrap_or(&[]).to_vec();
+                let new_args = pool.insert(args_vec);
+                Self::ReturnCall {
+                    func: *func,
+                    args: new_args,
+                }
+            }
+            Self::Return { returns } => {
+                let returns_vec = pool.as_slice(*returns).unwrap_or(&[]).to_vec();
+                let new_returns = pool.insert(returns_vec);
+                Self::Return {
+                    returns: new_returns,
+                }
+            }
+            Self::Unreachable => Self::Unreachable,
+        }
+    }
+
+    /// 映射指令
+    pub fn map(&self, mut mapper: impl InstructionMapper, pool: &mut ValueVecPool) -> Self {
+        match self {
+            Self::Binary { op, lhs, rhs } => Self::Binary {
+                op: *op,
+                lhs: mapper.map_value(*lhs),
+                rhs: mapper.map_value(*rhs),
+            },
+            Self::Unary { op, val } => Self::Unary {
+                op: *op,
+                val: mapper.map_value(*val),
+            },
+            Self::Call { func, args } => Self::Call {
+                func: mapper.map_func_ref(*func),
+                args: mapper.map_value_vec(*args, pool),
+            },
+            Self::Cast { val, to } => Self::Cast {
+                val: mapper.map_value(*val),
+                to: *to,
+            },
+            Self::ArrayAlloc {
+                elem,
+                dims,
+                is_const,
+                mem_loc,
+                init,
+            } => Self::ArrayAlloc {
+                elem: *elem,
+                dims: *dims,
+                is_const: *is_const,
+                mem_loc: *mem_loc,
+                init: mapper.map_array_init(*init, pool),
+            },
+            Self::ArrayGet {
+                ptr,
+                indices,
+                token,
+            } => Self::ArrayGet {
+                ptr: mapper.map_value(*ptr),
+                indices: mapper.map_value_vec(*indices, pool),
+                token: mapper.map_value(*token),
+            },
+            Self::ArrayPut {
+                ptr,
+                indices,
+                value,
+                token,
+            } => Self::ArrayPut {
+                ptr: mapper.map_value(*ptr),
+                indices: mapper.map_value_vec(*indices, pool),
+                value: mapper.map_value(*value),
+                token: mapper.map_value(*token),
+            },
+            Self::ArraySlice { ptr, sdims } => Self::ArraySlice {
+                ptr: mapper.map_value(*ptr),
+                sdims: mapper.map_value_vec(*sdims, pool),
+            },
+            Self::GlobalScalarGet { global, token } => Self::GlobalScalarGet {
+                global: mapper.map_value(*global),
+                token: mapper.map_value(*token),
+            },
+            Self::GlobalScalarSet {
+                global,
+                value,
+                token,
+            } => Self::GlobalScalarSet {
+                global: mapper.map_value(*global),
+                value: mapper.map_value(*value),
+                token: mapper.map_value(*token),
+            },
+            Self::Jump { target } => Self::Jump {
+                target: mapper.map_block_call(*target, pool),
+            },
+            Self::BranchTable { cond, table } => Self::BranchTable {
+                cond: mapper.map_value(*cond),
+                table: mapper.map_jump_table(*table, pool),
+            },
+            Self::Brif { cond, targets } => Self::Brif {
+                cond: mapper.map_value(*cond),
+                targets: [
+                    mapper.map_block_call(targets[0].clone(), pool),
+                    mapper.map_block_call(targets[1].clone(), pool),
+                ],
+            },
+            Self::ReturnCall { func, args } => Self::ReturnCall {
+                func: mapper.map_func_ref(*func),
+                args: mapper.map_value_vec(*args, pool),
+            },
+            Self::Return { returns } => Self::Return {
+                returns: mapper.map_value_vec(*returns, pool),
+            },
+            Self::Unreachable => Self::Unreachable,
+        }
     }
 }

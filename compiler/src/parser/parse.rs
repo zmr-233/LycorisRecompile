@@ -24,7 +24,7 @@ impl Parser {
         }
     }
 
-    pub fn parse(mut self) -> Result<(AstContext, CompUnitRef), CompilerError> {
+    pub fn parse(mut self) -> Result<(AstContext, CompUnitRef), CErr> {
         let comp_unit = self.parse_comp_unit()?;
         let comp_unit_ref = self.ctx.add_comp_unit(comp_unit);
         Ok((self.ctx, comp_unit_ref))
@@ -112,12 +112,12 @@ impl Parser {
     }
 
     /// 消费token
-    fn eat(&mut self, expected: TokenType, msg: &str) -> Result<&Token, CompilerError> {
+    fn eat(&mut self, expected: TokenType, msg: &str) -> Result<&Token, CErr> {
         if self.check(expected) {
             Ok(self.advance())
         } else {
             let token = self.current_token();
-            Err(CompilerError::parse_error(
+            Err(CErr::parse_err(
                 token.pos.line,
                 token.pos.column,
                 &format!("{}, got {:?}", msg, token.kind),
@@ -140,7 +140,7 @@ impl Parser {
     // ========================================================================
 
     /// CompUnit → { Decl | FuncDef }
-    fn parse_comp_unit(&mut self) -> Result<CompUnit, CompilerError> {
+    fn parse_comp_unit(&mut self) -> Result<CompUnit, CErr> {
         let mut items = Vec::new();
 
         while !self.is_at_end() {
@@ -153,7 +153,7 @@ impl Parser {
     }
 
     /// Decl → ConstDecl | VarDecl | FuncDef
-    fn parse_decl(&mut self) -> Result<Decl, CompilerError> {
+    fn parse_decl(&mut self) -> Result<Decl, CErr> {
         if self.check(TokenType::Const) {
             self.parse_const_decl()
         } else if self.check(TokenType::Int)
@@ -163,7 +163,7 @@ impl Parser {
             self.parse_var_or_func_decl()
         } else {
             let token = self.current_token();
-            Err(CompilerError::parse_error(
+            Err(CErr::parse_err(
                 token.pos.line,
                 token.pos.column,
                 "Expected declaration",
@@ -172,7 +172,7 @@ impl Parser {
     }
 
     /// ConstDecl → 'const' BType ConstDef { ',' ConstDef } ';'
-    fn parse_const_decl(&mut self) -> Result<Decl, CompilerError> {
+    fn parse_const_decl(&mut self) -> Result<Decl, CErr> {
         self.eat(TokenType::Const, "Expected 'const'")?;
         let base_type = self.parse_base_type()?;
 
@@ -188,7 +188,7 @@ impl Parser {
     }
 
     /// ConstDef → Ident { '[' ConstExp ']' } '=' ConstInitVal
-    fn parse_const_def_item(&mut self, base_type: BaseType) -> Result<ConstDefItem, CompilerError> {
+    fn parse_const_def_item(&mut self, base_type: BaseType) -> Result<ConstDefItem, CErr> {
         let name_token = self.eat(TokenType::Ident, "Expected identifier")?;
         let name = name_token.text.clone();
 
@@ -217,7 +217,7 @@ impl Parser {
     }
 
     /// 解析变量声明 / 函数定义
-    fn parse_var_or_func_decl(&mut self) -> Result<Decl, CompilerError> {
+    fn parse_var_or_func_decl(&mut self) -> Result<Decl, CErr> {
         let base_type = self.parse_base_type()?;
         let name_token = self.eat(TokenType::Ident, "Expected identifier")?;
         let name = name_token.text.clone();
@@ -231,11 +231,7 @@ impl Parser {
     }
 
     /// VarDecl → BType VarDef { ',' VarDef } ';'
-    fn parse_var_decl(
-        &mut self,
-        base_type: BaseType,
-        first_name: String,
-    ) -> Result<Decl, CompilerError> {
+    fn parse_var_decl(&mut self, base_type: BaseType, first_name: String) -> Result<Decl, CErr> {
         let mut items = Vec::new();
 
         // 解析第一变量
@@ -259,7 +255,7 @@ impl Parser {
         &mut self,
         base_type: BaseType,
         name: String,
-    ) -> Result<VarDefItem, CompilerError> {
+    ) -> Result<VarDefItem, CErr> {
         let mut dimensions = Vec::new();
         while self.match_token(TokenType::LBrack) {
             let size_expr = self.parse_expression()?;
@@ -282,11 +278,7 @@ impl Parser {
     }
 
     /// FuncDef → FuncType Ident '(' [FuncFParams] ')' Block
-    fn parse_func_decl(
-        &mut self,
-        return_type: BaseType,
-        name: String,
-    ) -> Result<Decl, CompilerError> {
+    fn parse_func_decl(&mut self, return_type: BaseType, name: String) -> Result<Decl, CErr> {
         self.eat(TokenType::LParen, "Expected '(' in function declaration")?;
 
         let mut params = Vec::new();
@@ -318,7 +310,7 @@ impl Parser {
     }
 
     /// FuncFParam → BType Ident ['[' ']' { '[' Exp ']' }]
-    fn parse_func_param(&mut self) -> Result<FuncParam, CompilerError> {
+    fn parse_func_param(&mut self) -> Result<FuncParam, CErr> {
         let base_type = self.parse_base_type()?;
         let name_token = self.eat(TokenType::Ident, "Expected parameter name")?;
         let name = name_token.text.clone();
@@ -342,7 +334,7 @@ impl Parser {
     }
 
     /// BType → 'int' | 'float' | 'void'
-    fn parse_base_type(&mut self) -> Result<BaseType, CompilerError> {
+    fn parse_base_type(&mut self) -> Result<BaseType, CErr> {
         if self.match_token(TokenType::Int) {
             Ok(BaseType::Int)
         } else if self.match_token(TokenType::Float) {
@@ -351,7 +343,7 @@ impl Parser {
             Ok(BaseType::Void)
         } else {
             let token = self.current_token();
-            Err(CompilerError::parse_error(
+            Err(CErr::parse_err(
                 token.pos.line,
                 token.pos.column,
                 "Expected type specifier",
@@ -360,7 +352,7 @@ impl Parser {
     }
 
     /// Block → '{' { BlockItem } '}'
-    fn parse_block_stmt(&mut self) -> Result<BlockStmt, CompilerError> {
+    fn parse_block_stmt(&mut self) -> Result<BlockStmt, CErr> {
         self.eat(TokenType::LBrace, "Expected '{'")?;
 
         let mut stmts = Vec::new();
@@ -375,7 +367,7 @@ impl Parser {
     }
 
     /// Stmt → LVal '=' Exp ';' | [Exp] ';' | Block | IfStmt | WhileStmt | BreakStmt | ContinueStmt | ReturnStmt
-    fn parse_stmt(&mut self) -> Result<Stmt, CompilerError> {
+    fn parse_stmt(&mut self) -> Result<Stmt, CErr> {
         match self.current_token().kind {
             TokenType::LBrace => {
                 let block = self.parse_block_stmt()?;
@@ -426,7 +418,7 @@ impl Parser {
     }
 
     /// IfStmt → 'if' '(' Cond ')' Stmt [ 'else' Stmt ]
-    fn parse_if_stmt(&mut self) -> Result<Stmt, CompilerError> {
+    fn parse_if_stmt(&mut self) -> Result<Stmt, CErr> {
         self.eat(TokenType::If, "Expected 'if'")?;
         self.eat(TokenType::LParen, "Expected '(' after 'if'")?;
         let cond = self.parse_expression()?;
@@ -452,7 +444,7 @@ impl Parser {
     }
 
     /// WhileStmt → 'while' '(' Cond ')' Stmt
-    fn parse_while_stmt(&mut self) -> Result<Stmt, CompilerError> {
+    fn parse_while_stmt(&mut self) -> Result<Stmt, CErr> {
         self.eat(TokenType::While, "Expected 'while'")?;
         self.eat(TokenType::LParen, "Expected '(' after 'while'")?;
         let cond = self.parse_expression()?;
@@ -469,7 +461,7 @@ impl Parser {
     }
 
     /// ReturnStmt → 'return' [Exp] ';'
-    fn parse_return_stmt(&mut self) -> Result<Stmt, CompilerError> {
+    fn parse_return_stmt(&mut self) -> Result<Stmt, CErr> {
         self.eat(TokenType::Return, "Expected 'return'")?;
 
         let expr = if self.check(TokenType::Semi) {
@@ -485,12 +477,12 @@ impl Parser {
     }
 
     /// 表达式解析 -- 运算符优先级LL
-    fn parse_expression(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_expression(&mut self) -> Result<Expr, CErr> {
         self.parse_logical_or()
     }
 
     /// LogicalOr → LogicalAnd { '||' LogicalAnd }
-    fn parse_logical_or(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_logical_or(&mut self) -> Result<Expr, CErr> {
         let mut expr = self.parse_logical_and()?;
 
         while self.match_token(TokenType::Or) {
@@ -508,7 +500,7 @@ impl Parser {
     }
 
     /// LogicalAnd → Equality { '&&' Equality }
-    fn parse_logical_and(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_logical_and(&mut self) -> Result<Expr, CErr> {
         let mut expr = self.parse_equality()?;
 
         while self.match_token(TokenType::And) {
@@ -526,7 +518,7 @@ impl Parser {
     }
 
     /// Equality → Relational { ('==' | '!=') Relational }
-    fn parse_equality(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_equality(&mut self) -> Result<Expr, CErr> {
         let mut expr = self.parse_relational()?;
 
         while let Some(op) = self.match_equality_op() {
@@ -554,7 +546,7 @@ impl Parser {
     }
 
     /// Relational → Additive { ('<' | '<=' | '>' | '>=') Additive }
-    fn parse_relational(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_relational(&mut self) -> Result<Expr, CErr> {
         let mut expr = self.parse_additive()?;
 
         while let Some(op) = self.match_relational_op() {
@@ -586,7 +578,7 @@ impl Parser {
     }
 
     /// Additive → Multiplicative { ('+' | '-') Multiplicative }
-    fn parse_additive(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_additive(&mut self) -> Result<Expr, CErr> {
         let mut expr = self.parse_multiplicative()?;
 
         while let Some(op) = self.match_additive_op() {
@@ -614,7 +606,7 @@ impl Parser {
     }
 
     /// Multiplicative → Unary { ('*' | '/' | '%') Unary }
-    fn parse_multiplicative(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_multiplicative(&mut self) -> Result<Expr, CErr> {
         let mut expr = self.parse_unary()?;
 
         while let Some(op) = self.match_multiplicative_op() {
@@ -644,7 +636,7 @@ impl Parser {
     }
 
     /// Unary → ('+' | '-' | '!') Unary | Postfix
-    fn parse_unary(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_unary(&mut self) -> Result<Expr, CErr> {
         if let Some(op) = self.match_unary_op() {
             let expr = self.parse_unary()?;
             let expr_ref = self.ctx.add_expr(expr);
@@ -667,7 +659,7 @@ impl Parser {
     }
 
     /// Postfix → Primary { '[' Exp ']' | '(' [ArgList] ')' }
-    fn parse_postfix(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_postfix(&mut self) -> Result<Expr, CErr> {
         let mut expr = self.parse_primary()?;
 
         loop {
@@ -701,7 +693,7 @@ impl Parser {
                         args,
                     });
                 } else {
-                    return Err(CompilerError::parse_error(
+                    return Err(CErr::parse_err(
                         self.current_token().pos.line,
                         self.current_token().pos.column,
                         "Invalid function call",
@@ -716,7 +708,7 @@ impl Parser {
     }
 
     /// Primary → Number | Ident | '(' Exp ')' | '{' [ExpList] '}'
-    fn parse_primary(&mut self) -> Result<Expr, CompilerError> {
+    fn parse_primary(&mut self) -> Result<Expr, CErr> {
         match &self.current_token().kind {
             TokenType::IntLit => {
                 let token = self.advance();
@@ -757,7 +749,7 @@ impl Parser {
             }
             _ => {
                 let token = self.current_token();
-                Err(CompilerError::parse_error(
+                Err(CErr::parse_err(
                     token.pos.line,
                     token.pos.column,
                     &format!("Unexpected token {:?}", token.kind),

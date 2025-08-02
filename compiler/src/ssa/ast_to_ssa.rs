@@ -30,6 +30,10 @@ pub fn convert_function(
     // 创建入口块（使用 FunctionBuilder 确保 BlockNode 被正确创建）
     let entry_block = builder.create_block();
     builder.func.entry = entry_block;
+
+    // 将入口块添加到布局中
+    builder.func.layout.append_block(entry_block);
+
     builder.switch_to_block(entry_block);
 
     // 设置函数参数 & 调用 def_var 定义块参数 (注意: 函数签名已经进行过预处理了直接包含token名)
@@ -84,13 +88,17 @@ fn convert_block(
     block: &ast::BlockStmt,
     builder: &mut FunctionBuilder,
 ) -> Result<(), String> {
-    for &stmt_ref in &block.stmts {
+    // eprintln!("DEBUG: convert_block 开始，语句数量: {}", block.stmts.len());
+    for (i, &stmt_ref) in block.stmts.iter().enumerate() {
+        // eprintln!("DEBUG: 处理语句 {} / {}", i + 1, block.stmts.len());
         // 如果当前块已经终结，跳过后续语句（不可达代码）
         if builder.is_current_block_terminated() {
+            // eprintln!("DEBUG: 当前块已终结，跳过剩余语句");
             break;
         }
         convert_stmt(ast_ctx, stmt_ref, builder)?;
     }
+    // eprintln!("DEBUG: convert_block 完成");
     Ok(())
 }
 
@@ -105,6 +113,10 @@ fn convert_stmt(
         .get(stmt_ref)
         .ok_or("Invalid statement reference")?;
 
+    // eprintln!(
+    //     "DEBUG: convert_stmt - 语句类型: {:?}",
+    //     std::mem::discriminant(&stmt.kind)
+    // );
     match &stmt.kind {
         ast::StmtKind::Empty => {
             // 空语句
@@ -666,6 +678,7 @@ fn convert_return(
     expr: Option<ast::ExprRef>,
     builder: &mut FunctionBuilder,
 ) -> Result<(), String> {
+    // eprintln!("DEBUG: convert_return 开始，expr = {:?}", expr.is_some());
     // 检查是否是尾调用的情况
     if let Some(expr_ref) = expr {
         if let Some(expr_data) = ast_ctx.exprs.get(expr_ref) {
@@ -701,7 +714,12 @@ fn convert_return(
     let token_vals = collect_token_returns(builder, return_vals.len())?;
     return_vals.extend(token_vals);
 
+    // eprintln!(
+    //     "DEBUG: 即将生成 return 指令，返回值数量: {}",
+    //     return_vals.len()
+    // );
     builder.ins().return_(&return_vals);
+    // eprintln!("DEBUG: return 指令生成完成");
     Ok(())
 }
 

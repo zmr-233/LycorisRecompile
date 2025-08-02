@@ -54,6 +54,11 @@ new_key_type! {
     pub struct ValueVec;
     #[derive(RefUtils)]
     pub struct U32OptVec;
+
+    // === 优化分析 ===
+    /// 强连通分量
+    #[derive(RefUtils)]
+    pub struct Scc;
 }
 
 #[derive(Debug, Clone)]

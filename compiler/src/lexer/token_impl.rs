@@ -28,7 +28,7 @@ impl Lexer {
         }
     }
 
-    pub fn tokenize(&mut self) -> Result<Vec<Token>, CompilerError> {
+    pub fn tokenize(&mut self) -> Result<Vec<Token>, CErr> {
         let mut tokens = Vec::new();
         loop {
             let token = self.next_token()?;
@@ -41,7 +41,7 @@ impl Lexer {
         Ok(tokens)
     }
 
-    pub fn next_token(&mut self) -> Result<Token, CompilerError> {
+    pub fn next_token(&mut self) -> Result<Token, CErr> {
         self.skip_whitespace();
 
         if self.is_at_end() {
@@ -188,7 +188,7 @@ impl Lexer {
     }
 
     /// 扫描数字 (包括整数和浮点数)
-    fn scan_number(&mut self) -> Result<Token, CompilerError> {
+    fn scan_number(&mut self) -> Result<Token, CErr> {
         let start_pos = self.pos;
         let start_line = self.line;
         let start_column = self.column;
@@ -262,7 +262,7 @@ impl Lexer {
     }
 
     /// 扫描十六进制数
-    fn scan_hex_number(&mut self) -> Result<Token, CompilerError> {
+    fn scan_hex_number(&mut self) -> Result<Token, CErr> {
         let start_pos = self.pos;
         let start_line = self.line;
         let start_column = self.column;
@@ -347,7 +347,7 @@ impl Lexer {
     }
 
     /// 扫描以小数点开头的浮点数
-    fn scan_float_starting_with_dot(&mut self) -> Result<Token, CompilerError> {
+    fn scan_float_starting_with_dot(&mut self) -> Result<Token, CErr> {
         let start_pos = self.pos;
         let start_line = self.line;
         let start_column = self.column;
@@ -384,7 +384,7 @@ impl Lexer {
     }
 
     /// 扫描标识符或关键字
-    fn scan_ident(&mut self) -> Result<Token, CompilerError> {
+    fn scan_ident(&mut self) -> Result<Token, CErr> {
         let start_pos = self.pos;
         let start_line = self.line;
         let start_column = self.column;
@@ -474,7 +474,7 @@ impl Lexer {
     }
 
     /// 创建错误
-    fn make_error(&self, msg: &str) -> CompilerError {
-        CompilerError::lexer_error(self.line, self.column, msg)
+    fn make_error(&self, msg: &str) -> CErr {
+        CErr::lexer_err(self.line, self.column, msg)
     }
 }
