@@ -166,7 +166,7 @@ impl CompilerPipeline {
 
         if let Some(output_file) = output_file {
             let file = File::create(output_file)
-                .map_err(|e| CErr::argument_err(&format!("Error crate file {}", e)))?;
+                .map_err(|e| CErr::argument_err(format!("Error crate file {}", e)))?;
             let mut writer = BufWriter::new(file);
             pass.write_output(ctx, &mut writer)?;
         } else {

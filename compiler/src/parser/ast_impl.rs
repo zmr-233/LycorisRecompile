@@ -75,7 +75,7 @@ impl AstContext {
                         }
                         result.push_str(&format!("{}: {}", param.name, param.ty));
                     }
-                    result.push_str(")");
+                    result.push(')');
 
                     if let Some(body) = func_decl.body {
                         result.push_str(" {\n");

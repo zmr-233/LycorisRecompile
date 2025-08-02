@@ -156,13 +156,7 @@ impl<K: Key, V> RefMap<K, V> {
 
     /// 移除指定键的条目
     pub fn remove(&mut self, key: K) -> Option<V> {
-        if let Some(val) = self.forward.remove(key) {
-            // 如果值实现了Hash + Eq，也从backward映射中移除
-            // 注意：这需要V实现Hash + Eq，但基础remove操作不需要
-            Some(val)
-        } else {
-            None
-        }
+        self.forward.remove(key)
     }
 
     /// 移除指定键的条目，同时维护反向映射

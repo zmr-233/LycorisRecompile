@@ -49,6 +49,12 @@ pub struct FuncSignature {
     pub call_conv: CallConv,
 }
 
+impl Default for FuncSignature {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FuncSignature {
     pub fn new() -> Self {
         Self {
@@ -104,6 +110,12 @@ pub struct Function {
     pub dfg: DataFlowGraph,
     /// 布局
     pub layout: Layout,
+}
+
+impl Default for Function {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Function {

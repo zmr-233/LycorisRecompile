@@ -20,6 +20,12 @@ pub struct CallGraph {
     pub(super) edge_elems: Vec<FuncRef>,
 }
 
+impl Default for CallGraph {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CallGraph {
     /// 创建空的调用图
     pub fn new() -> Self {

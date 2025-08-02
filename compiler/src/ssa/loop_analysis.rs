@@ -166,8 +166,7 @@ impl LoopAnalysis {
     pub fn is_loop_header(&self, block: Block) -> Option<Loop> {
         self.innermost_loop(block).filter(|&lp| {
             self.loops
-                .get(lp)
-                .map_or(false, |data| data.header == block)
+                .get(lp).is_some_and(|data| data.header == block)
         })
     }
 

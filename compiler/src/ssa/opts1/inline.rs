@@ -129,7 +129,7 @@ struct InliningInstRemapper<'a> {
     callee: &'a Function,
 }
 
-impl<'a> InstructionMapper for InliningInstRemapper<'a> {
+impl InstructionMapper for InliningInstRemapper<'_> {
     fn map_value(&mut self, value: Value) -> Value {
         // 首先解析别名，获取真实的值
         let real_value = self.callee.dfg.resolve_aliases(value);

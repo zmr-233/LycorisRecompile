@@ -100,14 +100,14 @@ impl CompilerPass for SSAPass {
         // 打印全局变量和外部函数声明
         let ctx_formatter = ir_fmt::BuilderContextFormatter::new(core_ctx);
         write!(writer, "{}", ctx_formatter)
-            .map_err(|e| CErr::ssa_err(&format!("Write error: {}", e)))?;
+            .map_err(|e| CErr::ssa_err(format!("Write error: {}", e)))?;
 
         let mut printed_funcs = std::collections::HashSet::new();
         for (func_ref, _ext_func_data) in core_ctx.ext_funcs.iter() {
             if let Some(func_ctx) = functions.ctxs.get(func_ref) {
                 let func_formatter = ir_fmt::FunctionFormatter::new(&func_ctx.func, core_ctx);
-                write!(writer, "{}\n", func_formatter)
-                    .map_err(|e| CErr::ssa_err(&format!("Write error: {}", e)))?;
+                writeln!(writer, "{}", func_formatter)
+                    .map_err(|e| CErr::ssa_err(format!("Write error: {}", e)))?;
                 printed_funcs.insert(func_ref);
             }
         }

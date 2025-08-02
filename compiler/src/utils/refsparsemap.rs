@@ -166,7 +166,7 @@ impl<K1: Key, K2: Key, V> NestedRefSparseMap<K1, K2, V> {
 
     /// 检查是否包含键
     pub fn contains(&self, key1: K1, key2: K2) -> bool {
-        self.inner.get(key1).map_or(false, |m| m.contains_key(key2))
+        self.inner.get(key1).is_some_and(|m| m.contains_key(key2))
     }
 
     /// 清空所有数据

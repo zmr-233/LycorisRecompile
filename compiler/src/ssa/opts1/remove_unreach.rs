@@ -30,11 +30,8 @@ pub fn remove_unreach(
             // 检查块的最后一条指令
             if let Some(inst) = pos.layout().last_inst(block) {
                 if let Some(inst_data) = pos.func.dfg.insts.get(inst) {
-                    match inst_data {
-                        crate::ssa::ir::InstructionData::BranchTable { table, .. } => {
-                            used_jump_tables.insert(*table);
-                        }
-                        _ => {}
+                    if let crate::ssa::ir::InstructionData::BranchTable { table, .. } = inst_data {
+                        used_jump_tables.insert(*table);
                     }
                 }
             }

@@ -3,8 +3,8 @@
 use super::{
     Environment,
     debugger::Debugger,
-    environment::{CallFrame, RuntimeValue},
-    memory::{MemoryId, RuntimeElement},
+    environment::RuntimeValue,
+    memory::RuntimeElement,
 };
 use crate::prelude::*;
 use crate::ssa::{ctx::CoreContext, function::Function, ir::*};
@@ -342,7 +342,7 @@ impl<'a> Executor<'a> {
             }
             // 删除混合类型逻辑运算 - 现在由SSA层的显式cast处理
             _ => {
-                return Err(CErr::runtime_err(&format!(
+                return Err(CErr::runtime_err(format!(
                     "Type mismatch in binary operation {:?}",
                     op
                 )));
@@ -370,7 +370,7 @@ impl<'a> Executor<'a> {
             (UnaryOp::Not, RuntimeValue::Bool(b)) => RuntimeValue::Bool(!b),
             // 删除混合类型Not运算纵容 - 现在由SSA层的显式cast处理
             _ => {
-                return Err(CErr::runtime_err(&format!(
+                return Err(CErr::runtime_err(format!(
                     "Type mismatch in unary operation {:?}",
                     op
                 )));
@@ -513,7 +513,7 @@ impl<'a> Executor<'a> {
                     self.runtime_putint(*n)?;
                 } else {
                     eprintln!("putint error: expected Int32, got {:?}", arg_values[0]);
-                    return Err(CErr::runtime_err(&format!(
+                    return Err(CErr::runtime_err(format!(
                         "putint: expected Int32, got {:?}",
                         arg_values[0]
                     )));
@@ -541,7 +541,7 @@ impl<'a> Executor<'a> {
                         }
                         _ => {
                             eprintln!("putfloat error: expected Float32, got {:?}", arg_values[0]);
-                            return Err(CErr::runtime_err(&format!(
+                            return Err(CErr::runtime_err(format!(
                                 "putfloat: expected Float32, got {:?}",
                                 arg_values[0]
                             )));
@@ -569,7 +569,7 @@ impl<'a> Executor<'a> {
                         self.env.set_value(result1, RuntimeValue::Int32(n))?;
                         // 返回更新版本的内存令牌
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: version + 1,
                         };
                         self.env.set_value(result2, new_token)?;
@@ -590,7 +590,7 @@ impl<'a> Executor<'a> {
                         self.env.set_value(result1, RuntimeValue::Int32(n))?;
                         // 返回更新版本的内存令牌
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: version + 1,
                         };
                         self.env.set_value(result2, new_token)?;
@@ -609,7 +609,7 @@ impl<'a> Executor<'a> {
                         self.runtime_putarray(*n, ptr_data)?;
                         let result_value = function.dfg.inst_result(inst, 0); // 返回新的内存令牌
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: *version, // putarray是只读操作，不增加版本
                         };
                         self.env.set_value(result_value, new_token)?;
@@ -628,7 +628,7 @@ impl<'a> Executor<'a> {
                         self.runtime_putfarray(*n, ptr_data)?;
                         let result_value = function.dfg.inst_result(inst, 0); // 返回新的内存令牌
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: *version, // putfarray是只读操作，不增加版本
                         };
                         self.env.set_value(result_value, new_token)?;
@@ -646,7 +646,7 @@ impl<'a> Executor<'a> {
                         self.runtime_putf(ptr_data)?;
                         let result_value = function.dfg.inst_result(inst, 0); // 返回新的内存令牌
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: *version, // putf是只读操作，不增加版本
                         };
                         self.env.set_value(result_value, new_token)?;
@@ -704,7 +704,7 @@ impl<'a> Executor<'a> {
                         }
                     }
                 } else {
-                    return Err(CErr::runtime_err(&format!(
+                    return Err(CErr::runtime_err(format!(
                         "Function not found: {}",
                         func_name
                     )));
@@ -732,7 +732,7 @@ impl<'a> Executor<'a> {
 
         // 验证参数数量匹配
         if args.len() != entry_params.len() {
-            return Err(CErr::runtime_err(&format!(
+            return Err(CErr::runtime_err(format!(
                 "Function {} expects {} arguments, got {}",
                 target_func.name,
                 entry_params.len(),
@@ -824,7 +824,7 @@ impl<'a> Executor<'a> {
             }
             (RuntimeValue::Float32(f), Type::Bool) => RuntimeValue::Bool(*f != 0.0),
             _ => {
-                return Err(CErr::runtime_err(&format!(
+                return Err(CErr::runtime_err(format!(
                     "Invalid cast from {:?} to {:?}",
                     from_val, to
                 )));
@@ -869,7 +869,7 @@ impl<'a> Executor<'a> {
             ArrayInit::Zero => {
                 self.env
                     .memory
-                    .allocate(mem_obj.clone(), elem_type, &concrete_dims, None)?
+                    .allocate(mem_obj, elem_type, &concrete_dims, None)?
             }
             ArrayInit::List { vals } => {
                 // 获取初始化值
@@ -887,7 +887,7 @@ impl<'a> Executor<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
 
                 self.env.memory.allocate(
-                    mem_obj.clone(),
+                    mem_obj,
                     elem_type,
                     &concrete_dims,
                     Some(&init_values),
@@ -896,7 +896,7 @@ impl<'a> Executor<'a> {
             ArrayInit::Undef => {
                 self.env
                     .memory
-                    .allocate(mem_obj.clone(), elem_type, &concrete_dims, None)?
+                    .allocate(mem_obj, elem_type, &concrete_dims, None)?
             }
         };
 
@@ -961,7 +961,7 @@ impl<'a> Executor<'a> {
             .map(|idx| match self.env.get_value(*idx, &function.dfg)? {
                 RuntimeValue::Int32(i) => {
                     if i < 0 {
-                        return Err(CErr::runtime_err(&format!(
+                        return Err(CErr::runtime_err(format!(
                             "Array index cannot be negative: {}",
                             i
                         )));
@@ -1017,7 +1017,7 @@ impl<'a> Executor<'a> {
                     ..
                 },
                 RuntimeValue::MemToken { object, version },
-            ) => (*memory_id, base_indices.clone(), object.clone(), *version),
+            ) => (*memory_id, base_indices.clone(), *object, *version),
             _ => return Err(CErr::runtime_err("Invalid array put operands")),
         };
 
@@ -1027,7 +1027,7 @@ impl<'a> Executor<'a> {
             .map(|idx| match self.env.get_value(*idx, &function.dfg)? {
                 RuntimeValue::Int32(i) => {
                     if i < 0 {
-                        return Err(CErr::runtime_err(&format!(
+                        return Err(CErr::runtime_err(format!(
                             "Array index cannot be negative: {}",
                             i
                         )));
@@ -1214,7 +1214,7 @@ impl<'a> Executor<'a> {
             (
                 RuntimeValue::ArrayPtr { memory_id, .. },
                 RuntimeValue::MemToken { object, version },
-            ) => (*memory_id, object.clone(), *version),
+            ) => (*memory_id, *object, *version),
             _ => {
                 return Err(CErr::runtime_err("Invalid global scalar set operands"));
             }
@@ -1292,7 +1292,7 @@ impl<'a> Executor<'a> {
             io::stdout().flush().unwrap();
             io::stdin()
                 .read_line(&mut input)
-                .map_err(|e| CErr::runtime_err(&format!("Failed to read input: {}", e)))?;
+                .map_err(|e| CErr::runtime_err(format!("Failed to read input: {}", e)))?;
 
             // 取第一个标记
             let token = input
@@ -1301,7 +1301,7 @@ impl<'a> Executor<'a> {
                 .ok_or_else(|| CErr::runtime_err("No input provided"))?;
             token
                 .parse::<i32>()
-                .map_err(|e| CErr::runtime_err(&format!("Failed to parse integer: {}", e)))
+                .map_err(|e| CErr::runtime_err(format!("Failed to parse integer: {}", e)))
         }
     }
 
@@ -1315,7 +1315,7 @@ impl<'a> Executor<'a> {
             self.sync_char_index_with_token(&token);
 
             parse_float_literal(&token).map_err(|e| {
-                CErr::runtime_err(&format!("Failed to parse float: invalid float literal"))
+                CErr::runtime_err("Failed to parse float: invalid float literal".to_string())
             })
         } else {
             // 从标准输入读取一个标记
@@ -1325,7 +1325,7 @@ impl<'a> Executor<'a> {
             io::stdout().flush().unwrap();
             io::stdin()
                 .read_line(&mut input)
-                .map_err(|e| CErr::runtime_err(&format!("Failed to read input: {}", e)))?;
+                .map_err(|e| CErr::runtime_err(format!("Failed to read input: {}", e)))?;
 
             // 取第一个标记
             let token = input
@@ -1333,7 +1333,7 @@ impl<'a> Executor<'a> {
                 .next()
                 .ok_or_else(|| CErr::runtime_err("No input provided"))?;
             parse_float_literal(token).map_err(|e| {
-                CErr::runtime_err(&format!("Failed to parse float: invalid float literal"))
+                CErr::runtime_err("Failed to parse float: invalid float literal".to_string())
             })
         }
     }
@@ -1447,12 +1447,12 @@ impl<'a> Executor<'a> {
         self.env.input_index += 1;
         let size = size_token
             .parse::<i32>()
-            .map_err(|e| CErr::runtime_err(&format!("Failed to parse array size: {}", e)))?;
+            .map_err(|e| CErr::runtime_err(format!("Failed to parse array size: {}", e)))?;
 
         // 读取数组元素并存储
         for i in 0..size {
             if self.env.input_index >= self.env.input_buffer.len() {
-                return Err(CErr::runtime_err(&format!(
+                return Err(CErr::runtime_err(format!(
                     "No input available for array element {}",
                     i
                 )));
@@ -1460,7 +1460,7 @@ impl<'a> Executor<'a> {
             let token = &self.env.input_buffer[self.env.input_index];
             self.env.input_index += 1;
             let value = token.parse::<i32>().map_err(|e| {
-                CErr::runtime_err(&format!("Failed to parse array element {}: {}", i, e))
+                CErr::runtime_err(format!("Failed to parse array element {}: {}", i, e))
             })?;
 
             // 使用内存管理器的store方法，合并基础索引和访问索引
@@ -1495,12 +1495,12 @@ impl<'a> Executor<'a> {
         self.env.input_index += 1;
         let size = size_token
             .parse::<i32>()
-            .map_err(|e| CErr::runtime_err(&format!("Failed to parse array size: {}", e)))?;
+            .map_err(|e| CErr::runtime_err(format!("Failed to parse array size: {}", e)))?;
 
         // 读取数组元素并存储
         for i in 0..size {
             if self.env.input_index >= self.env.input_buffer.len() {
-                return Err(CErr::runtime_err(&format!(
+                return Err(CErr::runtime_err(format!(
                     "No input available for array element {}",
                     i
                 )));
@@ -1508,7 +1508,7 @@ impl<'a> Executor<'a> {
             let token = &self.env.input_buffer[self.env.input_index];
             self.env.input_index += 1;
             let value = parse_float_literal(token).map_err(|e| {
-                CErr::runtime_err(&format!(
+                CErr::runtime_err(format!(
                     "Failed to parse array element {}: invalid float literal",
                     i
                 ))
@@ -1693,7 +1693,7 @@ impl<'a> Executor<'a> {
                     {
                         let n = self.runtime_getarray(ptr_data)?;
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: version + 1,
                         };
                         Ok(vec![RuntimeValue::Int32(n), new_token])
@@ -1714,7 +1714,7 @@ impl<'a> Executor<'a> {
                     {
                         let n = self.runtime_getfarray(ptr_data)?;
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: version + 1,
                         };
                         Ok(vec![RuntimeValue::Int32(n), new_token])
@@ -1736,7 +1736,7 @@ impl<'a> Executor<'a> {
                     {
                         self.runtime_putarray(*n, ptr_data)?;
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: *version, // putarray是只读操作，不增加版本
                         };
                         Ok(vec![new_token])
@@ -1758,7 +1758,7 @@ impl<'a> Executor<'a> {
                     {
                         self.runtime_putfarray(*n, ptr_data)?;
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: *version, // putfarray是只读操作，不增加版本
                         };
                         Ok(vec![new_token])
@@ -1779,7 +1779,7 @@ impl<'a> Executor<'a> {
                     {
                         self.runtime_putf(ptr_data)?;
                         let new_token = RuntimeValue::MemToken {
-                            object: object.clone(),
+                            object: *object,
                             version: *version, // putf是只读操作，不增加版本
                         };
                         Ok(vec![new_token])
@@ -1825,7 +1825,7 @@ impl<'a> Executor<'a> {
 
                     // 验证参数数量匹配
                     if arg_values.len() != entry_params.len() {
-                        return Err(CErr::runtime_err(&format!(
+                        return Err(CErr::runtime_err(format!(
                             "Function {} expects {} arguments, got {}",
                             target_func.name,
                             entry_params.len(),
@@ -1852,7 +1852,7 @@ impl<'a> Executor<'a> {
 
                     Ok(results)
                 } else {
-                    Err(CErr::runtime_err(&format!(
+                    Err(CErr::runtime_err(format!(
                         "Function not found: {}",
                         func_name
                     )))

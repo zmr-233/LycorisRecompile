@@ -364,11 +364,11 @@ impl<'a> FuncCursor<'a> {
     }
 
     pub fn function(&self) -> &Function {
-        &self.func
+        self.func
     }
 
     pub fn func_mut(&mut self) -> &mut Function {
-        &mut self.func
+        self.func
     }
 
     pub fn function_and_core_ctx_mut(&mut self) -> (&mut Function, &mut CoreContext) {
@@ -380,7 +380,7 @@ impl<'a> FuncCursor<'a> {
     }
 }
 
-impl<'a> Cursor for FuncCursor<'a> {
+impl Cursor for FuncCursor<'_> {
     fn layout(&self) -> &Layout {
         &self.func.layout
     }
@@ -397,7 +397,7 @@ impl<'a> Cursor for FuncCursor<'a> {
     }
 }
 
-impl<'c, 'f> InstInserterBase<'c> for &'c mut FuncCursor<'f> {
+impl<'c> InstInserterBase<'c> for &'c mut FuncCursor<'_> {
     fn dfg(&self) -> &DataFlowGraph {
         &self.func.dfg
     }

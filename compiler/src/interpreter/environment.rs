@@ -5,10 +5,9 @@ use crate::ssa::{
     ctx::CoreContext,
     dfg::DataFlowGraph,
     function::Function,
-    globals::{GlobalData, GlobalInit},
+    globals::GlobalInit,
     ir::*,
 };
-use crate::{Settings, StageSettings};
 use std::collections::HashMap;
 
 /// 解释器执行环境
@@ -302,20 +301,20 @@ impl Environment {
         match value_data {
             ValueData::Const { ty, c } => Ok(self.const_to_runtime(c)),
 
-            ValueData::Inst { inst, idx, .. } => {
+            ValueData::Inst {   .. } => {
                 let frame = self
                     .current_frame()
                     .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
 
                 // 多返回值指令的每个返回值都用相同的value存储
                 // 因为Value已经包含了idx信息来区分不同的返回值
-                let key = Value::from(value);
+                let key = value;
 
                 frame
                     .locals
                     .get(&key)
                     .cloned()
-                    .ok_or_else(|| CErr::runtime_err(&format!("Value {:?} not found", value)))
+                    .ok_or_else(|| CErr::runtime_err(format!("Value {:?} not found", value)))
             }
 
             ValueData::BlockParam { block, idx, .. } => {
@@ -328,7 +327,7 @@ impl Environment {
                     .get(&(*block, *idx))
                     .cloned()
                     .ok_or_else(|| {
-                        CErr::runtime_err(&format!("Block param {:?}:{} not found", block, idx))
+                        CErr::runtime_err(format!("Block param {:?}:{} not found", block, idx))
                     })
             }
 
@@ -345,7 +344,7 @@ impl Environment {
                                 version,
                             })
                         } else {
-                            Err(CErr::runtime_err(&format!(
+                            Err(CErr::runtime_err(format!(
                                 "Global memory object {:?} not found",
                                 sym
                             )))
@@ -354,7 +353,7 @@ impl Environment {
                     _ => {
                         // 返回全局变量的数组指针
                         self.globals.get(sym).cloned().ok_or_else(|| {
-                            CErr::runtime_err(&format!("Global {:?} not found", sym))
+                            CErr::runtime_err(format!("Global {:?} not found", sym))
                         })
                     }
                 }

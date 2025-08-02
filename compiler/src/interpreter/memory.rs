@@ -81,6 +81,12 @@ pub struct MemoryManager {
     next_id: u64,
 }
 
+impl Default for MemoryManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MemoryManager {
     /// 创建新的内存管理器
     pub fn new() -> Self {
@@ -108,7 +114,7 @@ impl MemoryManager {
         // 初始化数据
         let data = if let Some(init_data) = init {
             if init_data.len() != total_size {
-                return Err(CErr::runtime_err(&format!(
+                return Err(CErr::runtime_err(format!(
                     "Array init size mismatch: expected {}, got {}",
                     total_size,
                     init_data.len()
@@ -121,7 +127,7 @@ impl MemoryManager {
         };
 
         let block = MemoryBlock {
-            object: object.clone(),
+            object,
             elem_type,
             dims: dims.to_vec(),
             data,
@@ -189,7 +195,7 @@ impl MemoryManager {
 
         if linear_index >= block.data.len() {
             // 最终内存边界检查 - 这是真正的越界，必须报错
-            return Err(CErr::runtime_err(&format!(
+            return Err(CErr::runtime_err(format!(
                 "Memory access out of bounds: linear index {} >= memory size {}",
                 linear_index,
                 block.data.len()
@@ -231,7 +237,7 @@ impl MemoryManager {
 
         // 写入数据 - 最终内存边界检查
         if linear_index >= block.data.len() {
-            return Err(CErr::runtime_err(&format!(
+            return Err(CErr::runtime_err(format!(
                 "Memory access out of bounds: linear index {} >= memory size {}",
                 linear_index,
                 block.data.len()
@@ -249,7 +255,7 @@ impl MemoryManager {
     /// 计算线性索引
     fn compute_linear_index(&self, dims: &[u32], indices: &[u32]) -> CEResult<usize> {
         if indices.len() != dims.len() {
-            return Err(CErr::runtime_err(&format!(
+            return Err(CErr::runtime_err(format!(
                 "Index dimension mismatch: expected {}, got {}",
                 dims.len(),
                 indices.len()
@@ -281,7 +287,7 @@ impl MemoryManager {
     pub fn get_block_info(&self, memory_id: MemoryId) -> Option<(MemoryObject, u32)> {
         self.blocks
             .get(&memory_id)
-            .map(|block| (block.object.clone(), block.version))
+            .map(|block| (block.object, block.version))
     }
 
     /// 通过内存对象获取内存ID

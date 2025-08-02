@@ -28,7 +28,7 @@ impl CompilerPass for LexerPass {
 
         // 读取源代码
         let source_code = std::fs::read_to_string(input_file)
-            .map_err(|e| CErr::lexer_err(0, 0, &format!("Failed to read file: {}", e)))?;
+            .map_err(|e| CErr::lexer_err(0, 0, format!("Failed to read file: {}", e)))?;
 
         // 创建词法分析器并分析
         let mut lexer = Lexer::new(source_code);
@@ -58,7 +58,7 @@ impl CompilerPass for LexerPass {
                 break;
             }
             writeln!(writer, "{:?}", token)
-                .map_err(|e| CErr::lexer_err(0, 0, &format!("写入输出失败: {}", e)))?;
+                .map_err(|e| CErr::lexer_err(0, 0, format!("写入输出失败: {}", e)))?;
         }
 
         Ok(())

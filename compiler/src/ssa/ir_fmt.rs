@@ -64,7 +64,7 @@ impl<'a> FunctionFormatter<'a> {
             "()".to_string()
         } else {
             let mut returns = Vec::new();
-            for (_i, (ty, name)) in sig.returns.iter().zip(&sig.return_names).enumerate() {
+            for (ty, name) in sig.returns.iter().zip(&sig.return_names) {
                 if let Some(name_ref) = name {
                     let name = self.ctx.ref_name(*name_ref);
                     if *ty == Type::MemToken {
@@ -73,7 +73,7 @@ impl<'a> FunctionFormatter<'a> {
                         returns.push(format!("%{}:{}", name, self.format_type(ty)));
                     }
                 } else {
-                    returns.push(format!("{}", self.format_type(ty)));
+                    returns.push(self.format_type(ty).to_string());
                 }
             }
             format!("({})", returns.join(", "))
@@ -395,7 +395,7 @@ impl<'a> FunctionFormatter<'a> {
     }
 }
 
-impl<'a> fmt::Display for FunctionFormatter<'a> {
+impl fmt::Display for FunctionFormatter<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         // 打印函数签名
         writeln!(
@@ -492,7 +492,7 @@ impl<'a> BuilderContextFormatter<'a> {
     }
 }
 
-impl<'a> fmt::Display for BuilderContextFormatter<'a> {
+impl fmt::Display for BuilderContextFormatter<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         // 打印全局变量
         if !self.ctx.globals.is_empty() {

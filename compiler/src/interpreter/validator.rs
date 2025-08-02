@@ -80,7 +80,7 @@ impl<'a> Validator<'a> {
         // 检查是否有错误
         if !self.errors.is_empty() {
             let error_msg = self.errors.join("\n");
-            return Err(CErr::runtime_err(&format!(
+            return Err(CErr::runtime_err(format!(
                 "SSA validation failed:\n{}",
                 error_msg
             )));
@@ -176,7 +176,7 @@ impl<'a> Validator<'a> {
                     };
                     ctx.token_tracker
                         .current_tokens
-                        .insert(mem_obj.clone(), (*param_value, 0));
+                        .insert(mem_obj, (*param_value, 0));
                     ctx.token_tracker
                         .token_objects
                         .insert(*param_value, mem_obj);
@@ -292,8 +292,7 @@ impl<'a> Validator<'a> {
 
         // 验证终结指令位置
         let block_insts: Vec<_> = func.layout.block_insts(block).collect();
-        if inst_idx < block_insts.len() - 1 {
-            if matches!(
+        if inst_idx < block_insts.len() - 1 && matches!(
                 inst_data,
                 InstructionData::Jump { .. }
                     | InstructionData::Brif { .. }
@@ -301,11 +300,10 @@ impl<'a> Validator<'a> {
                     | InstructionData::Return { .. }
                     | InstructionData::Unreachable
             ) {
-                self.errors.push(format!(
-                    "Terminator instruction {:?} is not at the end of block",
-                    inst
-                ));
-            }
+            self.errors.push(format!(
+                "Terminator instruction {:?} is not at the end of block",
+                inst
+            ));
         }
     }
 

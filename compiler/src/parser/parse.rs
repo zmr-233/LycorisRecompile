@@ -120,7 +120,7 @@ impl Parser {
             Err(CErr::parse_err(
                 token.pos.line,
                 token.pos.column,
-                &format!("{}, got {:?}", msg, token.kind),
+                format!("{}, got {:?}", msg, token.kind),
             ))
         }
     }
@@ -752,7 +752,7 @@ impl Parser {
                 Err(CErr::parse_err(
                     token.pos.line,
                     token.pos.column,
-                    &format!("Unexpected token {:?}", token.kind),
+                    format!("Unexpected token {:?}", token.kind),
                 ))
             }
         }

@@ -58,7 +58,7 @@ impl CompilerPass for ParserPass {
             .ok_or_else(|| CErr::parse_err(0, 0, "No AST Root"))?;
 
         writeln!(writer, "{}", ast_ctx.format_ast(ast_root))
-            .map_err(|e| CErr::parse_err(0, 0, &format!("Write error {}", e)))?;
+            .map_err(|e| CErr::parse_err(0, 0, format!("Write error {}", e)))?;
 
         Ok(())
     }

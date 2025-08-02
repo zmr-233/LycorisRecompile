@@ -13,6 +13,12 @@ pub struct VarRenamer {
     var_counter: u32,
 }
 
+impl Default for VarRenamer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl VarRenamer {
     pub fn new() -> Self {
         Self {

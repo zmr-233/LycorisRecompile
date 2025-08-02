@@ -134,10 +134,10 @@ impl Lexer {
                     if next_byte.is_ascii_digit() {
                         self.scan_float_starting_with_dot()
                     } else {
-                        Err(self.make_error(&format!("Unexpected character '.'")))
+                        Err(self.make_error("Unexpected character '.'"))
                     }
                 } else {
-                    Err(self.make_error(&format!("Unexpected character '.'")))
+                    Err(self.make_error("Unexpected character '.'"))
                 }
             }
 

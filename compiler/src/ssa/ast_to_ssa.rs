@@ -501,7 +501,7 @@ fn convert_assign(
             // 检查是否是全局变量
             if builder.ctx.globals.contains_key(name_ref) {
                 // 全局标量赋值 - 使用统一的类型转换处理
-                let expected_type = builder.ctx.globals[name_ref].ty.clone();
+                let expected_type = builder.ctx.globals[name_ref].ty;
                 let converted_value = AssignmentHandler::convert_for_global_assignment(
                     rval_value,
                     &expected_type,
@@ -701,7 +701,7 @@ fn convert_return(
     if let Some(expr) = expr {
         let expr_val = convert_expr(ast_ctx, expr, builder)?;
         // 应用返回值类型提升
-        if let Some(expected_return_type) = builder.func.signature.return_origins.clone() {
+        if let Some(expected_return_type) = builder.func.signature.return_origins {
             let promoted_val =
                 TypePromoter::promote_func_params(expr_val, &expected_return_type, builder)?;
             return_vals.push(promoted_val);
@@ -818,7 +818,7 @@ fn convert_decl_item(
     builder: &mut FunctionBuilder,
 ) -> Result<(), String> {
     let name_ref = builder.name_ref(name);
-    let ssa_ty = convert_type(ty, &mut builder.ctx)?;
+    let ssa_ty = convert_type(ty, builder.ctx)?;
     builder.declare_var(name_ref, ssa_ty);
 
     if !ty.dimensions.is_empty() {

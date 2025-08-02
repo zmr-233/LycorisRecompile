@@ -46,6 +46,12 @@ pub struct CoreContext {
     pub current_block: Option<Block>,
 }
 
+impl Default for CoreContext {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CoreContext {
     /// 创建新的构建上下文
     pub fn new() -> Self {
@@ -128,6 +134,12 @@ pub struct FuncContext {
     pub loop_analysis: LoopAnalysis,
 }
 
+impl Default for FuncContext {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FuncContext {
     pub fn new() -> Self {
         Self::from_function(Function::new())
@@ -201,6 +213,12 @@ pub struct FuncContexts {
     pub strata: Option<Strata>,
     // === 内存分析 ===
     // pub memory_analyzer: MemoryAnalyzer,
+}
+
+impl Default for FuncContexts {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl FuncContexts {

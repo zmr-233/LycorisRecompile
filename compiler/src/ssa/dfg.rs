@@ -1,7 +1,6 @@
 //! Data Flow Graph
 use super::{
     ctx::CoreContext,
-    inst_builder::{InstBuilder, InstBuilderBase},
     ir::*,
 };
 use crate::prelude::*;
@@ -14,6 +13,12 @@ pub struct DataFlowGraph {
     pub value_vecs: ValueVecPool,
     values: RefMap<Value, ValueData>,
     pub jump_tables: JumpTables,
+}
+
+impl Default for DataFlowGraph {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DataFlowGraph {
@@ -208,7 +213,7 @@ impl DataFlowGraph {
             .chain(
                 self.insts[inst]
                     .branch_destination(&self.jump_tables)
-                    .into_iter()
+                    .iter()
                     .flat_map(|branch| branch.args(&self.value_vecs).iter().copied()),
             )
             .collect()
@@ -238,7 +243,7 @@ impl DataFlowGraph {
     }
 
     pub fn has_results(&self, inst: Inst) -> bool {
-        self.results(inst).len() > 0
+        !self.results(inst).is_empty()
     }
 
     /// 获取指令的所有结果值

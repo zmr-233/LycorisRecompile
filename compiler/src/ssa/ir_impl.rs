@@ -264,7 +264,7 @@ impl InstructionData {
 
             // === 控制流 ===
             // 函数调用直接操作所有参数值
-            Self::Call { args, .. } => pool.get(*args).map(|v| v.clone()).unwrap_or_default(),
+            Self::Call { args, .. } => pool.get(*args).cloned().unwrap_or_default(),
 
             // === 类型转换 ===
             // 类型转换直接操作被转换的值
@@ -273,7 +273,7 @@ impl InstructionData {
             // === 局部数组操作 ===
             // 数组分配: 只有初始化列表时才有直接操作的值
             Self::ArrayAlloc { init, .. } => match init {
-                ArrayInit::List { vals } => pool.get(*vals).map(|v| v.clone()).unwrap_or_default(),
+                ArrayInit::List { vals } => pool.get(*vals).cloned().unwrap_or_default(),
                 _ => vec![], // 零初始化和未定义初始化不操作任何值
             },
             // 数组读取: 直接操作指针、索引和内存令牌
@@ -334,10 +334,10 @@ impl InstructionData {
             Self::Brif { cond, .. } => vec![*cond],
 
             // 尾调用: 直接操作所有参数值（类似Call）
-            Self::ReturnCall { args, .. } => pool.get(*args).map(|v| v.clone()).unwrap_or_default(),
+            Self::ReturnCall { args, .. } => pool.get(*args).cloned().unwrap_or_default(),
 
             // 函数返回: 直接操作返回值
-            Self::Return { returns } => pool.get(*returns).map(|v| v.clone()).unwrap_or_default(),
+            Self::Return { returns } => pool.get(*returns).cloned().unwrap_or_default(),
 
             // 不可达: 不操作任何值
             Self::Unreachable => vec![],
@@ -586,8 +586,8 @@ impl InstructionData {
             Self::Brif { cond, targets } => Self::Brif {
                 cond: mapper.map_value(*cond),
                 targets: [
-                    mapper.map_block_call(targets[0].clone(), pool),
-                    mapper.map_block_call(targets[1].clone(), pool),
+                    mapper.map_block_call(targets[0], pool),
+                    mapper.map_block_call(targets[1], pool),
                 ],
             },
             Self::ReturnCall { func, args } => Self::ReturnCall {

@@ -295,7 +295,7 @@ impl<'a> FunctionBuilder<'a> {
     /// 计算并设置块布局
     pub fn compute_block_layout(&mut self) {
         let entry = self.func.entry;
-        let reverse_postorder = Self::compute_reverse_postorder(entry, &self.func);
+        let reverse_postorder = Self::compute_reverse_postorder(entry, self.func);
 
         // 保存现有的指令信息
         let mut block_instructions: std::collections::HashMap<Block, Vec<Inst>> =

@@ -20,6 +20,12 @@ pub struct Layout {
     last_block: Option<Block>,
 }
 
+impl Default for Layout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Layout {
     /// 创建一个新的布局管理器
     pub fn new() -> Self {
@@ -59,7 +65,7 @@ pub struct BlocksIter<'a> {
     next: Option<Block>,
 }
 
-impl<'f> Iterator for BlocksIter<'f> {
+impl Iterator for BlocksIter<'_> {
     type Item = Block;
 
     fn next(&mut self) -> Option<Block> {
@@ -161,8 +167,8 @@ impl Layout {
             let n = &mut self.blocks[block];
             prev = n.prev;
             next = n.next;
-            n.prev = None.into();
-            n.next = None.into();
+            n.prev = None;
+            n.next = None;
         }
         match prev {
             None => self.first_block = next,
@@ -222,7 +228,7 @@ pub struct InstsIter<'f> {
     tail: Option<Inst>,
 }
 
-impl<'f> Iterator for InstsIter<'f> {
+impl Iterator for InstsIter<'_> {
     type Item = Inst;
 
     fn next(&mut self) -> Option<Inst> {
@@ -232,14 +238,14 @@ impl<'f> Iterator for InstsIter<'f> {
                 self.head = None;
                 self.tail = None;
             } else {
-                self.head = self.layout.insts[inst].next.into();
+                self.head = self.layout.insts[inst].next;
             }
         }
         rval
     }
 }
 
-impl<'f> DoubleEndedIterator for InstsIter<'f> {
+impl DoubleEndedIterator for InstsIter<'_> {
     fn next_back(&mut self) -> Option<Inst> {
         let rval = self.tail;
         if let Some(inst) = rval {
@@ -247,7 +253,7 @@ impl<'f> DoubleEndedIterator for InstsIter<'f> {
                 self.head = None;
                 self.tail = None;
             } else {
-                self.tail = self.layout.insts[inst].prev.into();
+                self.tail = self.layout.insts[inst].prev;
             }
         }
         rval
@@ -335,9 +341,9 @@ impl Layout {
             let n = &mut self.insts[inst];
             prev = n.prev;
             next = n.next;
-            n.block = None.into();
-            n.prev = None.into();
-            n.next = None.into();
+            n.block = None;
+            n.prev = None;
+            n.next = None;
         }
         // Fix up links to `inst`.
         match prev {
@@ -404,11 +410,11 @@ impl Layout {
 
         // Disconnect the instruction links.
         let prev_inst = self.insts[before].prev;
-        self.insts[before].prev = None.into();
+        self.insts[before].prev = None;
         self.blocks[old_block].last_inst = prev_inst;
         match prev_inst {
-            None => self.blocks[old_block].first_inst = None.into(),
-            Some(pi) => self.insts[pi].next = None.into(),
+            None => self.blocks[old_block].first_inst = None,
+            Some(pi) => self.insts[pi].next = None,
         }
 
         // Fix the instruction -> block pointers.
@@ -416,7 +422,7 @@ impl Layout {
         while let Some(i) = opt_i {
             debug_assert_eq!(self.insts[i].block, Some(old_block));
             self.insts[i].block = new_block.into();
-            opt_i = self.insts[i].next.into();
+            opt_i = self.insts[i].next;
         }
     }
 }

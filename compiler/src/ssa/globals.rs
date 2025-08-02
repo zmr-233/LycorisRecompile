@@ -144,7 +144,7 @@ fn eval_const_expr(ctx: &ConstEvalContext, expr_ref: ast::ExprRef) -> Result<Con
                                     let flat_index = compute_flat_index(
                                         &global.dims,
                                         &index_vals,
-                                        &ctx.type_dims,
+                                        ctx.type_dims,
                                     )?;
                                     values
                                         .get(flat_index)
