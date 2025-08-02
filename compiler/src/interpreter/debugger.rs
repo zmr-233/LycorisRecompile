@@ -271,13 +271,13 @@ impl<'a> Debugger<'a> {
 
     /// 打印上下文
     fn print_context(&self, func: &Function, block: Block, inst_idx: usize) {
-        let block_node = &func.block_nodes[block];
+        let insts: Vec<_> = func.layout.block_insts(block).collect();
         let start = inst_idx.saturating_sub(2);
-        let end = (inst_idx + 3).min(block_node.insts.len());
+        let end = (inst_idx + 3).min(insts.len());
 
         println!("Instructions in block {}:", block);
         for i in start..end {
-            let inst = block_node.insts[i];
+            let inst = insts[i];
             let prefix = if i == inst_idx { "=>" } else { "  " };
             println!("{} [{}] {:?}", prefix, i, func.dfg.insts[inst]);
         }

@@ -84,18 +84,16 @@ impl<'a> Executor<'a> {
             let frame = self
                 .env
                 .current_frame()
-                .ok_or_else(|| CompilerError::runtime_error("No active call frame"))?;
+                .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
 
             let current_block = frame.current_block;
             let next_inst_idx = frame.next_inst;
 
             // 获取当前块的指令列表
-            let insts = &function.block_nodes[current_block].insts;
+            let insts: Vec<_> = function.layout.block_insts(current_block).collect();
 
             if next_inst_idx >= insts.len() {
-                return Err(CompilerError::runtime_error(
-                    "Instruction index out of bounds",
-                ));
+                return Err(CErr::runtime_err("Instruction index out of bounds"));
             }
 
             let inst = insts[next_inst_idx];
@@ -174,9 +172,9 @@ impl<'a> Executor<'a> {
                 Ok(ExecutionResult::Return(values))
             }
 
-            InstructionData::Unreachable => Err(CompilerError::runtime_error(
-                "Unreachable instruction executed",
-            )),
+            InstructionData::Unreachable => {
+                Err(CErr::runtime_err("Unreachable instruction executed"))
+            }
 
             // 函数调用
             InstructionData::Call { func, args } => {
@@ -268,13 +266,13 @@ impl<'a> Executor<'a> {
             }
             (BinOp::IDiv, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 if *b == 0 {
-                    return Err(CompilerError::runtime_error("Division by zero"));
+                    return Err(CErr::runtime_err("Division by zero"));
                 }
                 RuntimeValue::Int32(a / b)
             }
             (BinOp::IMod, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
                 if *b == 0 {
-                    return Err(CompilerError::runtime_error("Division by zero"));
+                    return Err(CErr::runtime_err("Division by zero"));
                 }
                 RuntimeValue::Int32(a % b)
             }
@@ -344,7 +342,7 @@ impl<'a> Executor<'a> {
             }
             // 删除混合类型逻辑运算 - 现在由SSA层的显式cast处理
             _ => {
-                return Err(CompilerError::runtime_error(&format!(
+                return Err(CErr::runtime_err(&format!(
                     "Type mismatch in binary operation {:?}",
                     op
                 )));
@@ -372,7 +370,7 @@ impl<'a> Executor<'a> {
             (UnaryOp::Not, RuntimeValue::Bool(b)) => RuntimeValue::Bool(!b),
             // 删除混合类型Not运算纵容 - 现在由SSA层的显式cast处理
             _ => {
-                return Err(CompilerError::runtime_error(&format!(
+                return Err(CErr::runtime_err(&format!(
                     "Type mismatch in unary operation {:?}",
                     op
                 )));
@@ -412,7 +410,7 @@ impl<'a> Executor<'a> {
             RuntimeValue::Bool(true) => (0, &targets[0]),
             RuntimeValue::Bool(false) => (1, &targets[1]),
             // 删除混合类型条件纵容 - 现在由SSA层的显式convert_to_bool处理
-            _ => return Err(CompilerError::runtime_error("Condition must be bool type")),
+            _ => return Err(CErr::runtime_err("Condition must be bool type")),
         };
 
         // 设置块参数
@@ -441,9 +439,7 @@ impl<'a> Executor<'a> {
         let index = match cond_val {
             RuntimeValue::Int32(i) => i as usize,
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Branch table condition must be integer",
-                ));
+                return Err(CErr::runtime_err("Branch table condition must be integer"));
             }
         };
 
@@ -517,7 +513,7 @@ impl<'a> Executor<'a> {
                     self.runtime_putint(*n)?;
                 } else {
                     eprintln!("putint error: expected Int32, got {:?}", arg_values[0]);
-                    return Err(CompilerError::runtime_error(&format!(
+                    return Err(CErr::runtime_err(&format!(
                         "putint: expected Int32, got {:?}",
                         arg_values[0]
                     )));
@@ -545,7 +541,7 @@ impl<'a> Executor<'a> {
                         }
                         _ => {
                             eprintln!("putfloat error: expected Float32, got {:?}", arg_values[0]);
-                            return Err(CompilerError::runtime_error(&format!(
+                            return Err(CErr::runtime_err(&format!(
                                 "putfloat: expected Float32, got {:?}",
                                 arg_values[0]
                             )));
@@ -708,7 +704,7 @@ impl<'a> Executor<'a> {
                         }
                     }
                 } else {
-                    return Err(CompilerError::runtime_error(&format!(
+                    return Err(CErr::runtime_err(&format!(
                         "Function not found: {}",
                         func_name
                     )));
@@ -736,7 +732,7 @@ impl<'a> Executor<'a> {
 
         // 验证参数数量匹配
         if args.len() != entry_params.len() {
-            return Err(CompilerError::runtime_error(&format!(
+            return Err(CErr::runtime_err(&format!(
                 "Function {} expects {} arguments, got {}",
                 target_func.name,
                 entry_params.len(),
@@ -769,18 +765,16 @@ impl<'a> Executor<'a> {
             let frame = self
                 .env
                 .current_frame()
-                .ok_or_else(|| CompilerError::runtime_error("No active call frame"))?;
+                .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
 
             let current_block = frame.current_block;
             let next_inst_idx = frame.next_inst;
 
             // 获取当前块的指令列表
-            let insts = &function.block_nodes[current_block].insts;
+            let insts: Vec<_> = function.layout.block_insts(current_block).collect();
 
             if next_inst_idx >= insts.len() {
-                return Err(CompilerError::runtime_error(
-                    "Instruction index out of bounds",
-                ));
+                return Err(CErr::runtime_err("Instruction index out of bounds"));
             }
 
             let inst = insts[next_inst_idx];
@@ -830,7 +824,7 @@ impl<'a> Executor<'a> {
             }
             (RuntimeValue::Float32(f), Type::Bool) => RuntimeValue::Bool(*f != 0.0),
             _ => {
-                return Err(CompilerError::runtime_error(&format!(
+                return Err(CErr::runtime_err(&format!(
                     "Invalid cast from {:?} to {:?}",
                     from_val, to
                 )));
@@ -856,9 +850,7 @@ impl<'a> Executor<'a> {
         // 计算维度
         let concrete_dims: Vec<u32> = self.core_context.type_dims[*dims]
             .iter()
-            .map(|d| {
-                d.ok_or_else(|| CompilerError::runtime_error("Array dimension must be constant"))
-            })
+            .map(|d| d.ok_or_else(|| CErr::runtime_err("Array dimension must be constant")))
             .collect::<Result<Vec<_>, _>>()?;
 
         // 获取元素类型
@@ -866,7 +858,7 @@ impl<'a> Executor<'a> {
             Type::Bool => ArrayElemType::Bool,
             Type::Int32 => ArrayElemType::Int32,
             Type::Float32 => ArrayElemType::Float32,
-            _ => return Err(CompilerError::runtime_error("Invalid array element type")),
+            _ => return Err(CErr::runtime_err("Invalid array element type")),
         };
 
         // 创建内存对象
@@ -889,7 +881,7 @@ impl<'a> Executor<'a> {
                             RuntimeValue::Bool(b) => Ok(RuntimeElement::Bool(b)),
                             RuntimeValue::Int32(i) => Ok(RuntimeElement::Int32(i)),
                             RuntimeValue::Float32(f) => Ok(RuntimeElement::Float32(f)),
-                            _ => Err(CompilerError::runtime_error("Invalid array init value")),
+                            _ => Err(CErr::runtime_err("Invalid array init value")),
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -959,7 +951,7 @@ impl<'a> Executor<'a> {
                 RuntimeValue::MemToken { version, .. },
             ) => (*memory_id, base_indices.clone(), *version),
             _ => {
-                return Err(CompilerError::runtime_error("Invalid array get operands"));
+                return Err(CErr::runtime_err("Invalid array get operands"));
             }
         };
 
@@ -969,14 +961,14 @@ impl<'a> Executor<'a> {
             .map(|idx| match self.env.get_value(*idx, &function.dfg)? {
                 RuntimeValue::Int32(i) => {
                     if i < 0 {
-                        return Err(CompilerError::runtime_error(&format!(
+                        return Err(CErr::runtime_err(&format!(
                             "Array index cannot be negative: {}",
                             i
                         )));
                     }
                     Ok(i as u32)
                 }
-                _ => Err(CompilerError::runtime_error("Array index must be integer")),
+                _ => Err(CErr::runtime_err("Array index must be integer")),
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -1026,7 +1018,7 @@ impl<'a> Executor<'a> {
                 },
                 RuntimeValue::MemToken { object, version },
             ) => (*memory_id, base_indices.clone(), object.clone(), *version),
-            _ => return Err(CompilerError::runtime_error("Invalid array put operands")),
+            _ => return Err(CErr::runtime_err("Invalid array put operands")),
         };
 
         // 获取访问索引值
@@ -1035,14 +1027,14 @@ impl<'a> Executor<'a> {
             .map(|idx| match self.env.get_value(*idx, &function.dfg)? {
                 RuntimeValue::Int32(i) => {
                     if i < 0 {
-                        return Err(CompilerError::runtime_error(&format!(
+                        return Err(CErr::runtime_err(&format!(
                             "Array index cannot be negative: {}",
                             i
                         )));
                     }
                     Ok(i as u32)
                 }
-                _ => Err(CompilerError::runtime_error("Array index must be integer")),
+                _ => Err(CErr::runtime_err("Array index must be integer")),
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -1056,9 +1048,7 @@ impl<'a> Executor<'a> {
             RuntimeValue::Int32(i) => RuntimeElement::Int32(i),
             RuntimeValue::Float32(f) => RuntimeElement::Float32(f),
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Invalid value type for array put",
-                ));
+                return Err(CErr::runtime_err("Invalid value type for array put"));
             }
         };
 
@@ -1097,9 +1087,7 @@ impl<'a> Executor<'a> {
                 base_indices,
             } => (*memory_id, *elem_type, dims.clone(), base_indices.clone()),
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Array slice requires array pointer",
-                ));
+                return Err(CErr::runtime_err("Array slice requires array pointer"));
             }
         };
 
@@ -1108,7 +1096,7 @@ impl<'a> Executor<'a> {
             .iter()
             .map(|idx| match self.env.get_value(*idx, &function.dfg)? {
                 RuntimeValue::Int32(i) => Ok(i as u32),
-                _ => Err(CompilerError::runtime_error("Slice index must be integer")),
+                _ => Err(CErr::runtime_err("Slice index must be integer")),
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -1144,7 +1132,7 @@ impl<'a> Executor<'a> {
         let global_ref = match function.dfg.valuedata(global) {
             ValueData::GlobalSymbol { sym, .. } => *sym,
             _ => {
-                return Err(CompilerError::runtime_error(
+                return Err(CErr::runtime_err(
                     "Global scalar get requires global symbol",
                 ));
             }
@@ -1155,7 +1143,7 @@ impl<'a> Executor<'a> {
             .env
             .globals
             .get(&global_ref)
-            .ok_or_else(|| CompilerError::runtime_error("Global variable not found"))?
+            .ok_or_else(|| CErr::runtime_err("Global variable not found"))?
             .clone();
 
         let token_val = self.env.get_value(token, &function.dfg)?;
@@ -1166,9 +1154,7 @@ impl<'a> Executor<'a> {
                 (*memory_id, *version)
             }
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Invalid global scalar get operands",
-                ));
+                return Err(CErr::runtime_err("Invalid global scalar get operands"));
             }
         };
 
@@ -1206,7 +1192,7 @@ impl<'a> Executor<'a> {
         let global_ref = match function.dfg.valuedata(global) {
             ValueData::GlobalSymbol { sym, .. } => *sym,
             _ => {
-                return Err(CompilerError::runtime_error(
+                return Err(CErr::runtime_err(
                     "Global scalar set requires global symbol",
                 ));
             }
@@ -1217,7 +1203,7 @@ impl<'a> Executor<'a> {
             .env
             .globals
             .get(&global_ref)
-            .ok_or_else(|| CompilerError::runtime_error("Global variable not found"))?
+            .ok_or_else(|| CErr::runtime_err("Global variable not found"))?
             .clone();
 
         let token_val = self.env.get_value(token, &function.dfg)?;
@@ -1230,9 +1216,7 @@ impl<'a> Executor<'a> {
                 RuntimeValue::MemToken { object, version },
             ) => (*memory_id, object.clone(), *version),
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Invalid global scalar set operands",
-                ));
+                return Err(CErr::runtime_err("Invalid global scalar set operands"));
             }
         };
 
@@ -1245,7 +1229,7 @@ impl<'a> Executor<'a> {
             RuntimeValue::Int32(i) => RuntimeElement::Int32(i),
             RuntimeValue::Float32(f) => RuntimeElement::Float32(f),
             _ => {
-                return Err(CompilerError::runtime_error(
+                return Err(CErr::runtime_err(
                     "Invalid value type for global scalar set",
                 ));
             }
@@ -1277,7 +1261,12 @@ impl<'a> Executor<'a> {
             // 尝试解析为整数
             match token.parse::<i32>() {
                 Ok(value) => {
+                    let token_str = token.clone(); // 避免借用冲突
                     self.env.input_index += 1;
+
+                    // 同步char_index：跳过token对应的字符和后续空白符
+                    self.sync_char_index_with_token(&token_str);
+
                     Ok(value)
                 }
                 Err(_) => {
@@ -1289,7 +1278,7 @@ impl<'a> Executor<'a> {
                         // 递归调用读取下一个token
                         self.runtime_getint()
                     } else {
-                        Err(CompilerError::runtime_error(
+                        Err(CErr::runtime_err(
                             "Failed to parse integer: invalid digit found in string",
                         ))
                     }
@@ -1301,30 +1290,32 @@ impl<'a> Executor<'a> {
             let mut input = String::new();
             print!("Enter integer: ");
             io::stdout().flush().unwrap();
-            io::stdin().read_line(&mut input).map_err(|e| {
-                CompilerError::runtime_error(&format!("Failed to read input: {}", e))
-            })?;
+            io::stdin()
+                .read_line(&mut input)
+                .map_err(|e| CErr::runtime_err(&format!("Failed to read input: {}", e)))?;
 
             // 取第一个标记
             let token = input
                 .split_whitespace()
                 .next()
-                .ok_or_else(|| CompilerError::runtime_error("No input provided"))?;
-            token.parse::<i32>().map_err(|e| {
-                CompilerError::runtime_error(&format!("Failed to parse integer: {}", e))
-            })
+                .ok_or_else(|| CErr::runtime_err("No input provided"))?;
+            token
+                .parse::<i32>()
+                .map_err(|e| CErr::runtime_err(&format!("Failed to parse integer: {}", e)))
         }
     }
 
     fn runtime_getfloat(&mut self) -> CEResult<f32> {
         // 从输入缓冲区读取标记，如果缓冲区为空则从标准输入读取
         if self.env.input_index < self.env.input_buffer.len() {
-            let token = &self.env.input_buffer[self.env.input_index];
+            let token = self.env.input_buffer[self.env.input_index].clone(); // 克隆避免借用冲突
             self.env.input_index += 1;
-            parse_float_literal(token).map_err(|e| {
-                CompilerError::runtime_error(&format!(
-                    "Failed to parse float: invalid float literal"
-                ))
+
+            // 同步char_index：跳过token对应的字符和后续空白符
+            self.sync_char_index_with_token(&token);
+
+            parse_float_literal(&token).map_err(|e| {
+                CErr::runtime_err(&format!("Failed to parse float: invalid float literal"))
             })
         } else {
             // 从标准输入读取一个标记
@@ -1332,19 +1323,17 @@ impl<'a> Executor<'a> {
             let mut input = String::new();
             print!("Enter float: ");
             io::stdout().flush().unwrap();
-            io::stdin().read_line(&mut input).map_err(|e| {
-                CompilerError::runtime_error(&format!("Failed to read input: {}", e))
-            })?;
+            io::stdin()
+                .read_line(&mut input)
+                .map_err(|e| CErr::runtime_err(&format!("Failed to read input: {}", e)))?;
 
             // 取第一个标记
             let token = input
                 .split_whitespace()
                 .next()
-                .ok_or_else(|| CompilerError::runtime_error("No input provided"))?;
+                .ok_or_else(|| CErr::runtime_err("No input provided"))?;
             parse_float_literal(token).map_err(|e| {
-                CompilerError::runtime_error(&format!(
-                    "Failed to parse float: invalid float literal"
-                ))
+                CErr::runtime_err(&format!("Failed to parse float: invalid float literal"))
             })
         }
     }
@@ -1399,6 +1388,35 @@ impl<'a> Executor<'a> {
         String::from_utf8_lossy(&buffer[..end]).to_string()
     }
 
+    /// 同步char_index以跳过已消费的token
+    fn sync_char_index_with_token(&mut self, token: &str) {
+        // 从当前char_index开始，找到并跳过这个token
+
+        // 跳过前面的空白符
+        while self.env.char_index < self.env.char_buffer.len()
+            && self.env.char_buffer[self.env.char_index].is_whitespace()
+        {
+            self.env.char_index += 1;
+        }
+
+        // 跳过token的字符
+        for ch in token.chars() {
+            if self.env.char_index < self.env.char_buffer.len()
+                && self.env.char_buffer[self.env.char_index] == ch
+            {
+                self.env.char_index += 1;
+            }
+        }
+
+        // 跳过token后的空白符，直到下一个非空白字符或行结束
+        while self.env.char_index < self.env.char_buffer.len()
+            && self.env.char_buffer[self.env.char_index].is_whitespace()
+            && self.env.char_buffer[self.env.char_index] != '\n'
+        {
+            self.env.char_index += 1;
+        }
+    }
+
     fn runtime_getch(&mut self) -> CEResult<i32> {
         // 从字符缓冲区读取下一个字符
         if self.env.char_index < self.env.char_buffer.len() {
@@ -1406,7 +1424,7 @@ impl<'a> Executor<'a> {
             self.env.char_index += 1;
             Ok(ch as i32)
         } else {
-            Err(CompilerError::runtime_error("No input available for getch"))
+            Err(CErr::runtime_err("No input available for getch"))
         }
     }
 
@@ -1418,27 +1436,23 @@ impl<'a> Executor<'a> {
                 ..
             } => (*memory_id, base_indices.clone()),
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Expected ArrayPtr for getarray",
-                ));
+                return Err(CErr::runtime_err("Expected ArrayPtr for getarray"));
             }
         };
         // 读取数组大小
         if self.env.input_index >= self.env.input_buffer.len() {
-            return Err(CompilerError::runtime_error(
-                "No input available for getarray size",
-            ));
+            return Err(CErr::runtime_err("No input available for getarray size"));
         }
         let size_token = &self.env.input_buffer[self.env.input_index];
         self.env.input_index += 1;
-        let size = size_token.parse::<i32>().map_err(|e| {
-            CompilerError::runtime_error(&format!("Failed to parse array size: {}", e))
-        })?;
+        let size = size_token
+            .parse::<i32>()
+            .map_err(|e| CErr::runtime_err(&format!("Failed to parse array size: {}", e)))?;
 
         // 读取数组元素并存储
         for i in 0..size {
             if self.env.input_index >= self.env.input_buffer.len() {
-                return Err(CompilerError::runtime_error(&format!(
+                return Err(CErr::runtime_err(&format!(
                     "No input available for array element {}",
                     i
                 )));
@@ -1446,7 +1460,7 @@ impl<'a> Executor<'a> {
             let token = &self.env.input_buffer[self.env.input_index];
             self.env.input_index += 1;
             let value = token.parse::<i32>().map_err(|e| {
-                CompilerError::runtime_error(&format!("Failed to parse array element {}: {}", i, e))
+                CErr::runtime_err(&format!("Failed to parse array element {}: {}", i, e))
             })?;
 
             // 使用内存管理器的store方法，合并基础索引和访问索引
@@ -1470,27 +1484,23 @@ impl<'a> Executor<'a> {
                 ..
             } => (*memory_id, base_indices.clone()),
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Expected ArrayPtr for getfarray",
-                ));
+                return Err(CErr::runtime_err("Expected ArrayPtr for getfarray"));
             }
         };
         // 读取数组大小
         if self.env.input_index >= self.env.input_buffer.len() {
-            return Err(CompilerError::runtime_error(
-                "No input available for getfarray size",
-            ));
+            return Err(CErr::runtime_err("No input available for getfarray size"));
         }
         let size_token = &self.env.input_buffer[self.env.input_index];
         self.env.input_index += 1;
-        let size = size_token.parse::<i32>().map_err(|e| {
-            CompilerError::runtime_error(&format!("Failed to parse array size: {}", e))
-        })?;
+        let size = size_token
+            .parse::<i32>()
+            .map_err(|e| CErr::runtime_err(&format!("Failed to parse array size: {}", e)))?;
 
         // 读取数组元素并存储
         for i in 0..size {
             if self.env.input_index >= self.env.input_buffer.len() {
-                return Err(CompilerError::runtime_error(&format!(
+                return Err(CErr::runtime_err(&format!(
                     "No input available for array element {}",
                     i
                 )));
@@ -1498,7 +1508,7 @@ impl<'a> Executor<'a> {
             let token = &self.env.input_buffer[self.env.input_index];
             self.env.input_index += 1;
             let value = parse_float_literal(token).map_err(|e| {
-                CompilerError::runtime_error(&format!(
+                CErr::runtime_err(&format!(
                     "Failed to parse array element {}: invalid float literal",
                     i
                 ))
@@ -1525,9 +1535,7 @@ impl<'a> Executor<'a> {
                 ..
             } => (*memory_id, base_indices.clone()),
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Expected ArrayPtr for putarray",
-                ));
+                return Err(CErr::runtime_err("Expected ArrayPtr for putarray"));
             }
         };
         // 输出数组大小和冒号
@@ -1555,9 +1563,7 @@ impl<'a> Executor<'a> {
                 ..
             } => (*memory_id, base_indices.clone()),
             _ => {
-                return Err(CompilerError::runtime_error(
-                    "Expected ArrayPtr for putfarray",
-                ));
+                return Err(CErr::runtime_err("Expected ArrayPtr for putfarray"));
             }
         };
         // 输出数组大小和冒号
@@ -1586,7 +1592,7 @@ impl<'a> Executor<'a> {
                 base_indices,
                 ..
             } => (*memory_id, base_indices.clone()),
-            _ => return Err(CompilerError::runtime_error("Expected ArrayPtr for putf")),
+            _ => return Err(CErr::runtime_err("Expected ArrayPtr for putf")),
         };
         // 简化版本的putf，只是输出字符串
         let mut output = String::new();
@@ -1692,14 +1698,10 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![RuntimeValue::Int32(n), new_token])
                     } else {
-                        Err(CompilerError::runtime_error(
-                            "Invalid arguments for getarray",
-                        ))
+                        Err(CErr::runtime_err("Invalid arguments for getarray"))
                     }
                 } else {
-                    Err(CompilerError::runtime_error(
-                        "Not enough arguments for getarray",
-                    ))
+                    Err(CErr::runtime_err("Not enough arguments for getarray"))
                 }
             }
             "getfarray" => {
@@ -1717,14 +1719,10 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![RuntimeValue::Int32(n), new_token])
                     } else {
-                        Err(CompilerError::runtime_error(
-                            "Invalid arguments for getfarray",
-                        ))
+                        Err(CErr::runtime_err("Invalid arguments for getfarray"))
                     }
                 } else {
-                    Err(CompilerError::runtime_error(
-                        "Not enough arguments for getfarray",
-                    ))
+                    Err(CErr::runtime_err("Not enough arguments for getfarray"))
                 }
             }
             "putarray" => {
@@ -1743,14 +1741,10 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![new_token])
                     } else {
-                        Err(CompilerError::runtime_error(
-                            "Invalid arguments for putarray",
-                        ))
+                        Err(CErr::runtime_err("Invalid arguments for putarray"))
                     }
                 } else {
-                    Err(CompilerError::runtime_error(
-                        "Not enough arguments for putarray",
-                    ))
+                    Err(CErr::runtime_err("Not enough arguments for putarray"))
                 }
             }
             "putfarray" => {
@@ -1769,14 +1763,10 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![new_token])
                     } else {
-                        Err(CompilerError::runtime_error(
-                            "Invalid arguments for putfarray",
-                        ))
+                        Err(CErr::runtime_err("Invalid arguments for putfarray"))
                     }
                 } else {
-                    Err(CompilerError::runtime_error(
-                        "Not enough arguments for putfarray",
-                    ))
+                    Err(CErr::runtime_err("Not enough arguments for putfarray"))
                 }
             }
             "putf" => {
@@ -1794,12 +1784,10 @@ impl<'a> Executor<'a> {
                         };
                         Ok(vec![new_token])
                     } else {
-                        Err(CompilerError::runtime_error("Invalid arguments for putf"))
+                        Err(CErr::runtime_err("Invalid arguments for putf"))
                     }
                 } else {
-                    Err(CompilerError::runtime_error(
-                        "Not enough arguments for putf",
-                    ))
+                    Err(CErr::runtime_err("Not enough arguments for putf"))
                 }
             }
             "starttime" => {
@@ -1837,7 +1825,7 @@ impl<'a> Executor<'a> {
 
                     // 验证参数数量匹配
                     if arg_values.len() != entry_params.len() {
-                        return Err(CompilerError::runtime_error(&format!(
+                        return Err(CErr::runtime_err(&format!(
                             "Function {} expects {} arguments, got {}",
                             target_func.name,
                             entry_params.len(),
@@ -1864,7 +1852,7 @@ impl<'a> Executor<'a> {
 
                     Ok(results)
                 } else {
-                    Err(CompilerError::runtime_error(&format!(
+                    Err(CErr::runtime_err(&format!(
                         "Function not found: {}",
                         func_name
                     )))

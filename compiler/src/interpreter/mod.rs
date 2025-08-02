@@ -55,11 +55,11 @@ impl CompilerPass for InterpPass {
         let core_context = ctx
             .core_ctx
             .as_ref()
-            .ok_or_else(|| CompilerError::runtime_error("SSA构建上下文未找到"))?;
+            .ok_or_else(|| CErr::runtime_err("SSA构建上下文未找到"))?;
         let func_contexts = ctx
             .func_ctxs
             .as_ref()
-            .ok_or_else(|| CompilerError::runtime_error("SSA函数未找到"))?;
+            .ok_or_else(|| CErr::runtime_err("SSA函数未找到"))?;
 
         // 获取解释器设置
         let (target_stdin, target_stdout) = if let StageSettings::Interpreter {
@@ -69,7 +69,7 @@ impl CompilerPass for InterpPass {
         {
             (target_stdin, target_stdout)
         } else {
-            return Err(CompilerError::runtime_error("解释器设置未找到"));
+            return Err(CErr::runtime_err("解释器设置未找到"));
         };
 
         // 创建解释器环境
@@ -77,9 +77,8 @@ impl CompilerPass for InterpPass {
 
         // 配置输入缓冲区
         if let Some(stdin_path) = target_stdin {
-            let content = std::fs::read_to_string(stdin_path).map_err(|e| {
-                CompilerError::runtime_error(&format!("Failed to read .in file: {}", e))
-            })?;
+            let content = std::fs::read_to_string(stdin_path)
+                .map_err(|e| CErr::runtime_err(&format!("Failed to read .in file: {}", e)))?;
             let lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
             env.set_input_buffer(lines);
         }
@@ -96,7 +95,7 @@ impl CompilerPass for InterpPass {
         let main_func_ctx = func_contexts
             .iter()
             .find(|f| f.func.name == "main")
-            .ok_or_else(|| CompilerError::runtime_error("未找到main函数"))?;
+            .ok_or_else(|| CErr::runtime_err("未找到main函数"))?;
         let main_func = &main_func_ctx.func;
 
         // 创建调试器
@@ -132,14 +131,13 @@ impl CompilerPass for InterpPass {
         // 校验输出（如果有.out文件）
         if let StageSettings::Interpreter { target_stdout, .. } = &ctx.settings.stage_settings {
             if let Some(out_path) = target_stdout {
-                let expected = std::fs::read_to_string(out_path).map_err(|e| {
-                    CompilerError::runtime_error(&format!("Failed to read .out file: {}", e))
-                })?;
+                let expected = std::fs::read_to_string(out_path)
+                    .map_err(|e| CErr::runtime_err(&format!("Failed to read .out file: {}", e)))?;
                 let expected = expected.trim();
                 let actual = ctx.interp_results.as_ref().unwrap().trim();
 
                 if expected != actual {
-                    return Err(CompilerError::runtime_error(&format!(
+                    return Err(CErr::runtime_err(&format!(
                         "输出不匹配:\n期望:\n{}\n实际:\n{}",
                         expected, actual
                     )));
