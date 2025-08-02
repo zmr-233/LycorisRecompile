@@ -164,10 +164,8 @@ impl LoopAnalysis {
 
     /// 检查块是否是循环头
     pub fn is_loop_header(&self, block: Block) -> Option<Loop> {
-        self.innermost_loop(block).filter(|&lp| {
-            self.loops
-                .get(lp).is_some_and(|data| data.header == block)
-        })
+        self.innermost_loop(block)
+            .filter(|&lp| self.loops.get(lp).is_some_and(|data| data.header == block))
     }
 
     /// 检查块是否在指定循环中

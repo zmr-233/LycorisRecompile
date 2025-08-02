@@ -1,11 +1,6 @@
 //! SSA指令执行器
 
-use super::{
-    Environment,
-    debugger::Debugger,
-    environment::RuntimeValue,
-    memory::RuntimeElement,
-};
+use super::{Environment, debugger::Debugger, environment::RuntimeValue, memory::RuntimeElement};
 use crate::prelude::*;
 use crate::ssa::{ctx::CoreContext, function::Function, ir::*};
 use crate::utils::prelude::*;
@@ -886,12 +881,9 @@ impl<'a> Executor<'a> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                self.env.memory.allocate(
-                    mem_obj,
-                    elem_type,
-                    &concrete_dims,
-                    Some(&init_values),
-                )?
+                self.env
+                    .memory
+                    .allocate(mem_obj, elem_type, &concrete_dims, Some(&init_values))?
             }
             ArrayInit::Undef => {
                 self.env

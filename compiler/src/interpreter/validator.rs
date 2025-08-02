@@ -292,14 +292,16 @@ impl<'a> Validator<'a> {
 
         // 验证终结指令位置
         let block_insts: Vec<_> = func.layout.block_insts(block).collect();
-        if inst_idx < block_insts.len() - 1 && matches!(
+        if inst_idx < block_insts.len() - 1
+            && matches!(
                 inst_data,
                 InstructionData::Jump { .. }
                     | InstructionData::Brif { .. }
                     | InstructionData::BranchTable { .. }
                     | InstructionData::Return { .. }
                     | InstructionData::Unreachable
-            ) {
+            )
+        {
             self.errors.push(format!(
                 "Terminator instruction {:?} is not at the end of block",
                 inst

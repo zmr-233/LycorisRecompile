@@ -2,11 +2,7 @@
 
 use crate::prelude::*;
 use crate::ssa::{
-    ctx::CoreContext,
-    dfg::DataFlowGraph,
-    function::Function,
-    globals::GlobalInit,
-    ir::*,
+    ctx::CoreContext, dfg::DataFlowGraph, function::Function, globals::GlobalInit, ir::*,
 };
 use std::collections::HashMap;
 
@@ -301,7 +297,7 @@ impl Environment {
         match value_data {
             ValueData::Const { ty, c } => Ok(self.const_to_runtime(c)),
 
-            ValueData::Inst {   .. } => {
+            ValueData::Inst { .. } => {
                 let frame = self
                     .current_frame()
                     .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
@@ -352,9 +348,10 @@ impl Environment {
                     }
                     _ => {
                         // 返回全局变量的数组指针
-                        self.globals.get(sym).cloned().ok_or_else(|| {
-                            CErr::runtime_err(format!("Global {:?} not found", sym))
-                        })
+                        self.globals
+                            .get(sym)
+                            .cloned()
+                            .ok_or_else(|| CErr::runtime_err(format!("Global {:?} not found", sym)))
                     }
                 }
             }

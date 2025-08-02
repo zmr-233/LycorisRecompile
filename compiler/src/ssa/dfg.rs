@@ -1,8 +1,5 @@
 //! Data Flow Graph
-use super::{
-    ctx::CoreContext,
-    ir::*,
-};
+use super::{ctx::CoreContext, ir::*};
 use crate::prelude::*;
 
 #[derive(Clone, Debug)]
