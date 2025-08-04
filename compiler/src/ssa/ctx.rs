@@ -192,6 +192,9 @@ impl FuncContext {
         // 地址计算展开为低级计算
         let expander = super::opts2::AddressExpander::new(&mut self.func, core_ctx);
         expander.run();
+
+        // 循环变量提取
+        let _ = super::opts2::licm(self, core_ctx);
         Ok(())
     }
 

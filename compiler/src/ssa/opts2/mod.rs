@@ -4,3 +4,5 @@
 
 pub mod addr_expand;
 pub use addr_expand::AddressExpander;
+pub mod licm;
+pub use licm::licm;

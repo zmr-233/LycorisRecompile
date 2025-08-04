@@ -31,6 +31,12 @@ declare -a SKIP_TESTS=(
     # "00_bitset1.sy" # 3578552ms
     # "00_bitset2.sy" # 7066447ms
     # "00_bitset3.sy"
+
+    # "62_percolation.sy"
+    # "04_break_continue.sy"
+    # "26_scope4.sy"
+    # "33_multi_branch.sy"
+    # "35_math.sy"
 )
 
 suffix_by() {
