@@ -245,7 +245,7 @@ pub fn remove_const_phi(
                             // 计算实际参数的抽象值
                             let actual_absval = match func.dfg.valuedata(actual) {
                                 ValueData::BlockParam { .. } => state.get(&actual),
-                                ValueData::Alias { original, .. } => {
+                                ValueData::Alias { .. } => {
                                     // 解析别名链
                                     let resolved = func.dfg.resolve_aliases(actual);
                                     match func.dfg.valuedata(resolved) {

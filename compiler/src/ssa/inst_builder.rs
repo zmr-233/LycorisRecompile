@@ -346,8 +346,8 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         dfg.first_result(inst)
     }
 
-    fn store(self, addr: Value, offset: i32, value: Value, token: Value) -> Value {
-        let (inst, dfg) = self.Store(addr, offset, value, token);
+    fn store(self, addr: Value, offset: i32, value: Value, ty: Type, token: Value) -> Value {
+        let (inst, dfg) = self.Store(addr, offset, value, ty, token);
         dfg.first_result(inst)
     }
 
@@ -516,12 +516,14 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         addr: Value,
         offset: i32,
         value: Value,
+        ty: Type,
         token: Value,
     ) -> (Inst, &'f mut DataFlowGraph) {
         let data = InstructionData::Store {
             addr,
             offset,
             value,
+            ty,
             token,
         };
         self.build(data)

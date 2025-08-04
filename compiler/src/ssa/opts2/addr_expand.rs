@@ -442,7 +442,10 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         };
 
         // 创建Store指令
-        let new_token = cursor.ins().store(final_addr, 0, value, final_token);
+        let value_ty = cursor.func.dfg.value_type(value);
+        let new_token = cursor
+            .ins()
+            .store(final_addr, 0, value, value_ty, final_token);
 
         // 记录重映射
         let old_result = cursor.func.dfg.inst_results(inst)[0];
@@ -597,7 +600,8 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         let new_token = cursor.func.dfg.inst_results(global_addr_inst)[1];
 
         // 创建Store指令
-        let store_token = cursor.ins().store(addr, 0, value, new_token);
+        let value_ty = cursor.func.dfg.value_type(value);
+        let store_token = cursor.ins().store(addr, 0, value, value_ty, new_token);
 
         // 记录重映射
         let old_result = cursor.func.dfg.inst_results(inst)[0];

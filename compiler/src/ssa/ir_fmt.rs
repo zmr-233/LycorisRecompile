@@ -331,12 +331,13 @@ impl<'a> FunctionFormatter<'a> {
                 addr,
                 offset,
                 value,
+                ty,
                 token,
             } => {
                 write!(
                     s,
                     "store.{}({}, {}), {}, ({})",
-                    self.format_type(&self.func.dfg.value_type(*value)),
+                    self.format_type(ty),
                     self.format_value(*addr),
                     offset,
                     self.format_value(*value),
