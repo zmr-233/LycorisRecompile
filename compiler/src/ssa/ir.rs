@@ -464,6 +464,8 @@ pub enum BinOp {
     FMul,
     #[strum(to_string = "fdiv")]
     FDiv,
+    #[strum(to_string = "fmod")]
+    FMod,
     // 比较运算
     #[strum(to_string = "eq")]
     Eq, // ==

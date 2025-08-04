@@ -1,0 +1,5 @@
+;; Lowering Core
+;; 
+;; 附录:
+;; - 对于有Copy类型的使用 (type xxx extern (enum))
+;; - 对于只有clone的类型使用 (type xxx (primitive xxx))

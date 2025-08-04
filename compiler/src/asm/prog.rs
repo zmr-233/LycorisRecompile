@@ -50,6 +50,8 @@ pub struct Block<I: AnyInst> {
 // reg types
 // ===================================================================
 
+/// 共用寄存器枚举
+/// 注意: 对于ISLE应该是不透明类型 -- 不能直接暴露
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, AsRefStr, strum::Display, EnumIs)]
 #[strum(serialize_all = "lowercase")]
 pub enum Reg {
@@ -59,15 +61,9 @@ pub enum Reg {
     V(u32),
 
     #[strum(serialize = "{0}")]
-    F(RvFReg),
+    FReg(RvFReg),
     #[strum(serialize = "%f{0}")]
     VF(u32),
-
-    ZERO,
-    SP,
-    RA,
-    GP,
-    TP,
 
     #[strum(serialize = "#xsp{0}")]
     XSpill(u32),
@@ -78,7 +74,7 @@ pub enum Reg {
 impl Reg {
     /// 判断是否为物理寄存器
     pub fn is_physical(&self) -> bool {
-        matches!(self, Reg::X(_) | Reg::F(_))
+        matches!(self, Reg::X(_) | Reg::FReg(_))
     }
 
     /// 判断是否为虚拟寄存器
@@ -130,13 +126,13 @@ impl FReg {
 
     pub fn to_abi(&self) -> Option<&'static str> {
         match self.0 {
-            Reg::F(rv) => Some(rv.into()),
+            Reg::FReg(rv) => Some(rv.into()),
             _ => None,
         }
     }
 
     pub fn phys(rv: RvFReg) -> Self {
-        FReg(Reg::F(rv))
+        FReg(Reg::FReg(rv))
     }
 
     pub fn virt(id: u32) -> Self {
@@ -161,6 +157,10 @@ impl AnyInst for MInst<XReg, FReg> {}
 // 注意: 必须要用 (type Label extern (enum)) 传递引用
 pub type Label = String;
 
+// Unit类型 - 空类型，用于表示没有返回值的操作
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit;
+
 // 立即数
 pub type Imm5 = u8; // 32位移位 0-31
 pub type Imm6 = u8; // 64位移位 0-63
@@ -170,214 +170,216 @@ pub type Imm20 = i32; // J -524288 to 524287
 pub type UImm20 = u32; // U 0 to 1048575
 pub type Imm64 = i64; // li
 
+/// 指令枚举
+/// TODO: 似乎已经完全没有必要使用泛型了 (?
 #[derive(Debug, Clone, strum::Display)]
-pub enum MInst<R: fmt::Display, F: fmt::Display> {
+pub enum MInst<XReg: fmt::Display, FReg: fmt::Display> {
     // 整数加载/存储
     #[strum(serialize = "li {rd}, {imm}")]
-    Li { rd: R, imm: Imm64 }, // lui+addi
+    Li { rd: XReg, imm: Imm64 }, // lui+addi
     #[strum(serialize = "la {rd}, {label}")]
-    La { rd: R, label: Label }, // auipc+addi
+    La { rd: XReg, label: Label }, // auipc+addi
 
     #[strum(serialize = "lw {rd}, {offset}({rs})")]
-    Lw { rd: R, rs: R, offset: Imm12 }, // 符号扩展
+    Lw { rd: XReg, rs: XReg, offset: Imm12 }, // 符号扩展
     #[strum(serialize = "lwu {rd}, {offset}({rs})")]
-    Lwu { rd: R, rs: R, offset: Imm12 }, // 零扩展
+    Lwu { rd: XReg, rs: XReg, offset: Imm12 }, // 零扩展
     #[strum(serialize = "ld {rd}, {offset}({rs})")]
-    Ld { rd: R, rs: R, offset: Imm12 },
+    Ld { rd: XReg, rs: XReg, offset: Imm12 },
 
     #[strum(serialize = "sw {rs2}, {offset}({rs1})")]
-    Sw { rs2: R, rs1: R, offset: Imm12 },
+    Sw { rs2: XReg, rs1: XReg, offset: Imm12 },
     #[strum(serialize = "sd {rs2}, {offset}({rs1})")]
-    Sd { rs2: R, rs1: R, offset: Imm12 },
+    Sd { rs2: XReg, rs1: XReg, offset: Imm12 },
     #[strum(serialize = "mv {rd}, {rs}")]
-    Mv { rd: R, rs: R }, // addi rd, rs, 0
+    Mv { rd: XReg, rs: XReg }, // addi rd, rs, 0
 
     // 符号扩展
     #[strum(serialize = "sext.w {rd}, {rs}")]
-    Sextw { rd: R, rs: R }, // addiw rd, rs, 0 (i32 -> i64)
+    Sextw { rd: XReg, rs: XReg }, // addiw rd, rs, 0 (i32 -> i64)
 
     // I64
     #[strum(serialize = "add {rd}, {rs1}, {rs2}")]
-    Add { rd: R, rs1: R, rs2: R },
+    Add { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "addi {rd}, {rs}, {imm}")]
-    Addi { rd: R, rs: R, imm: Imm12 },
+    Addi { rd: XReg, rs: XReg, imm: Imm12 },
     #[strum(serialize = "sub {rd}, {rs1}, {rs2}")]
-    Sub { rd: R, rs1: R, rs2: R },
+    Sub { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "mul {rd}, {rs1}, {rs2}")]
-    Mul { rd: R, rs1: R, rs2: R },
+    Mul { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "div {rd}, {rs1}, {rs2}")]
-    Div { rd: R, rs1: R, rs2: R },
+    Div { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "rem {rd}, {rs1}, {rs2}")]
-    Rem { rd: R, rs1: R, rs2: R },
+    Rem { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "divu {rd}, {rs1}, {rs2}")]
-    Divu { rd: R, rs1: R, rs2: R },
+    Divu { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "remu {rd}, {rs1}, {rs2}")]
-    Remu { rd: R, rs1: R, rs2: R },
+    Remu { rd: XReg, rs1: XReg, rs2: XReg },
 
     // I32
     #[strum(serialize = "addw {rd}, {rs1}, {rs2}")]
-    Addw { rd: R, rs1: R, rs2: R },
+    Addw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "addiw {rd}, {rs}, {imm}")]
-    Addiw { rd: R, rs: R, imm: Imm12 },
+    Addiw { rd: XReg, rs: XReg, imm: Imm12 },
     #[strum(serialize = "subw {rd}, {rs1}, {rs2}")]
-    Subw { rd: R, rs1: R, rs2: R },
+    Subw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "mulw {rd}, {rs1}, {rs2}")]
-    Mulw { rd: R, rs1: R, rs2: R },
+    Mulw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "divw {rd}, {rs1}, {rs2}")]
-    Divw { rd: R, rs1: R, rs2: R },
+    Divw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "remw {rd}, {rs1}, {rs2}")]
-    Remw { rd: R, rs1: R, rs2: R },
+    Remw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "divuw {rd}, {rs1}, {rs2}")]
-    Divuw { rd: R, rs1: R, rs2: R },
+    Divuw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "remuw {rd}, {rs1}, {rs2}")]
-    Remuw { rd: R, rs1: R, rs2: R },
+    Remuw { rd: XReg, rs1: XReg, rs2: XReg },
 
     // 逻辑运算
     #[strum(serialize = "xor {rd}, {rs1}, {rs2}")]
-    Xor { rd: R, rs1: R, rs2: R },
+    Xor { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "xori {rd}, {rs}, {imm}")]
-    Xori { rd: R, rs: R, imm: Imm12 },
+    Xori { rd: XReg, rs: XReg, imm: Imm12 },
     #[strum(serialize = "or {rd}, {rs1}, {rs2}")]
-    Or { rd: R, rs1: R, rs2: R },
+    Or { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "ori {rd}, {rs}, {imm}")]
-    Ori { rd: R, rs: R, imm: Imm12 },
+    Ori { rd: XReg, rs: XReg, imm: Imm12 },
     #[strum(serialize = "and {rd}, {rs1}, {rs2}")]
-    And { rd: R, rs1: R, rs2: R },
+    And { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "andi {rd}, {rs}, {imm}")]
-    Andi { rd: R, rs: R, imm: Imm12 },
+    Andi { rd: XReg, rs: XReg, imm: Imm12 },
 
     // I64移位
     #[strum(serialize = "sll {rd}, {rs1}, {rs2}")]
-    Sll { rd: R, rs1: R, rs2: R },
+    Sll { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "slli {rd}, {rs}, {shamt}")]
-    Slli { rd: R, rs: R, shamt: Imm6 }, // RV64需要6位立即数
+    Slli { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
     #[strum(serialize = "srl {rd}, {rs1}, {rs2}")]
-    Srl { rd: R, rs1: R, rs2: R },
+    Srl { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "srli {rd}, {rs}, {shamt}")]
-    Srli { rd: R, rs: R, shamt: Imm6 }, // RV64需要6位立即数
+    Srli { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
     #[strum(serialize = "sra {rd}, {rs1}, {rs2}")]
-    Sra { rd: R, rs1: R, rs2: R },
+    Sra { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "srai {rd}, {rs}, {shamt}")]
-    Srai { rd: R, rs: R, shamt: Imm6 }, // RV64需要6位立即数
+    Srai { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
 
     // I32移位
     #[strum(serialize = "sllw {rd}, {rs1}, {rs2}")]
-    Sllw { rd: R, rs1: R, rs2: R },
+    Sllw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "slliw {rd}, {rs}, {shamt}")]
-    Slliw { rd: R, rs: R, shamt: Imm5 },
+    Slliw { rd: XReg, rs: XReg, shamt: Imm5 },
     #[strum(serialize = "srlw {rd}, {rs1}, {rs2}")]
-    Srlw { rd: R, rs1: R, rs2: R },
+    Srlw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "srliw {rd}, {rs}, {shamt}")]
-    Srliw { rd: R, rs: R, shamt: Imm5 },
+    Srliw { rd: XReg, rs: XReg, shamt: Imm5 },
     #[strum(serialize = "sraw {rd}, {rs1}, {rs2}")]
-    Sraw { rd: R, rs1: R, rs2: R },
+    Sraw { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "sraiw {rd}, {rs}, {shamt}")]
-    Sraiw { rd: R, rs: R, shamt: Imm5 },
+    Sraiw { rd: XReg, rs: XReg, shamt: Imm5 },
 
     // I64比较
     #[strum(serialize = "slt {rd}, {rs1}, {rs2}")]
-    Slt { rd: R, rs1: R, rs2: R },
+    Slt { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "slti {rd}, {rs}, {imm}")]
-    Slti { rd: R, rs: R, imm: Imm12 },
+    Slti { rd: XReg, rs: XReg, imm: Imm12 },
     #[strum(serialize = "sltu {rd}, {rs1}, {rs2}")]
-    Sltu { rd: R, rs1: R, rs2: R },
+    Sltu { rd: XReg, rs1: XReg, rs2: XReg },
     #[strum(serialize = "sltiu {rd}, {rs}, {imm}")]
-    Sltiu { rd: R, rs: R, imm: Imm12 },
+    Sltiu { rd: XReg, rs: XReg, imm: Imm12 },
     #[strum(serialize = "seqz {rd}, {rs}")]
-    Seqz { rd: R, rs: R }, // sltiu rd, rs, 1
+    Seqz { rd: XReg, rs: XReg }, // sltiu rd, rs, 1
     #[strum(serialize = "snez {rd}, {rs}")]
-    Snez { rd: R, rs: R }, // sltu rd, zero, rs
+    Snez { rd: XReg, rs: XReg }, // sltu rd, zero, rs
 
     // 浮点加载/存储
     #[strum(serialize = "flw {fd}, {offset}({rs})")]
-    Flw { fd: F, rs: R, offset: Imm12 },
+    Flw { fd: FReg, rs: XReg, offset: Imm12 },
     #[strum(serialize = "fld {fd}, {offset}({rs})")]
-    Fld { fd: F, rs: R, offset: Imm12 },
+    Fld { fd: FReg, rs: XReg, offset: Imm12 },
     #[strum(serialize = "fsw {fs}, {offset}({rs})")]
-    Fsw { fs: F, rs: R, offset: Imm12 },
+    Fsw { fs: FReg, rs: XReg, offset: Imm12 },
     #[strum(serialize = "fsd {fs}, {offset}({rs})")]
-    Fsd { fs: F, rs: R, offset: Imm12 },
+    Fsd { fs: FReg, rs: XReg, offset: Imm12 },
     #[strum(serialize = "fmv.s {fd}, {fs}")]
-    FmvS { fd: F, fs: F }, // fsgnj.s fd, fs, fs (f32复制)
+    FmvS { fd: FReg, fs: FReg }, // fsgnj.s fd, fs, fs (f32复制)
     #[strum(serialize = "fmv.d {fd}, {fs}")]
-    FmvD { fd: F, fs: F }, // fsgnj.d fd, fs, fs (f64复制)
+    FmvD { fd: FReg, fs: FReg }, // fsgnj.d fd, fs, fs (f64复制)
 
     // 整数/浮点转换
     #[strum(serialize = "fcvt.s.w {fd}, {rs}")]
-    FcvtSW { fd: F, rs: R }, // i32 -> f32
+    FcvtSW { fd: FReg, rs: XReg }, // i32 -> f32
     #[strum(serialize = "fcvt.s.wu {fd}, {rs}")]
-    FcvtSWu { fd: F, rs: R }, // u32 -> f32
+    FcvtSWu { fd: FReg, rs: XReg }, // u32 -> f32
     #[strum(serialize = "fcvt.s.l {fd}, {rs}")]
-    FcvtSL { fd: F, rs: R }, // i64 -> f32
+    FcvtSL { fd: FReg, rs: XReg }, // i64 -> f32
     #[strum(serialize = "fcvt.s.lu {fd}, {rs}")]
-    FcvtSLu { fd: F, rs: R }, // u64 -> f32
+    FcvtSLu { fd: FReg, rs: XReg }, // u64 -> f32
     #[strum(serialize = "fcvt.d.w {fd}, {rs}")]
-    FcvtDW { fd: F, rs: R }, // i32 -> f64
+    FcvtDW { fd: FReg, rs: XReg }, // i32 -> f64
     #[strum(serialize = "fcvt.d.wu {fd}, {rs}")]
-    FcvtDWu { fd: F, rs: R }, // u32 -> f64
+    FcvtDWu { fd: FReg, rs: XReg }, // u32 -> f64
     #[strum(serialize = "fcvt.d.l {fd}, {rs}")]
-    FcvtDL { fd: F, rs: R }, // i64 -> f64
+    FcvtDL { fd: FReg, rs: XReg }, // i64 -> f64
     #[strum(serialize = "fcvt.d.lu {fd}, {rs}")]
-    FcvtDLu { fd: F, rs: R }, // u64 -> f64
+    FcvtDLu { fd: FReg, rs: XReg }, // u64 -> f64
 
     #[strum(serialize = "fcvt.w.s {rd}, {fs}, rtz")]
-    FcvtWS { rd: R, fs: F }, // f32 -> i32
+    FcvtWS { rd: XReg, fs: FReg }, // f32 -> i32
     #[strum(serialize = "fcvt.wu.s {rd}, {fs}, rtz")]
-    FcvtWuS { rd: R, fs: F }, // f32 -> u32
+    FcvtWuS { rd: XReg, fs: FReg }, // f32 -> u32
     #[strum(serialize = "fcvt.l.s {rd}, {fs}, rtz")]
-    FcvtLS { rd: R, fs: F }, // f32 -> i64
+    FcvtLS { rd: XReg, fs: FReg }, // f32 -> i64
     #[strum(serialize = "fcvt.lu.s {rd}, {fs}, rtz")]
-    FcvtLuS { rd: R, fs: F }, // f32 -> u64
+    FcvtLuS { rd: XReg, fs: FReg }, // f32 -> u64
     #[strum(serialize = "fcvt.w.d {rd}, {fs}, rtz")]
-    FcvtWD { rd: R, fs: F }, // f64 -> i32
+    FcvtWD { rd: XReg, fs: FReg }, // f64 -> i32
     #[strum(serialize = "fcvt.wu.d {rd}, {fs}, rtz")]
-    FcvtWuD { rd: R, fs: F }, // f64 -> u32
+    FcvtWuD { rd: XReg, fs: FReg }, // f64 -> u32
     #[strum(serialize = "fcvt.l.d {rd}, {fs}, rtz")]
-    FcvtLD { rd: R, fs: F }, // f64 -> i64
+    FcvtLD { rd: XReg, fs: FReg }, // f64 -> i64
     #[strum(serialize = "fcvt.lu.d {rd}, {fs}, rtz")]
-    FcvtLuD { rd: R, fs: F }, // f64 -> u64
+    FcvtLuD { rd: XReg, fs: FReg }, // f64 -> u64
 
     // 浮点转换
     #[strum(serialize = "fcvt.s.d {fd}, {fs}")]
-    FcvtSD { fd: F, fs: F }, // f32 -> f64
+    FcvtSD { fd: FReg, fs: FReg }, // f32 -> f64
     #[strum(serialize = "fcvt.d.s {fd}, {fs}")]
-    FcvtDS { fd: F, fs: F }, // f64 -> f32
+    FcvtDS { fd: FReg, fs: FReg }, // f64 -> f32
 
     // F32
     #[strum(serialize = "fadd.s {fd}, {fs1}, {fs2}")]
-    FaddS { fd: F, fs1: F, fs2: F },
+    FaddS { fd: FReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fsub.s {fd}, {fs1}, {fs2}")]
-    FsubS { fd: F, fs1: F, fs2: F },
+    FsubS { fd: FReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fmul.s {fd}, {fs1}, {fs2}")]
-    FmulS { fd: F, fs1: F, fs2: F },
+    FmulS { fd: FReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fdiv.s {fd}, {fs1}, {fs2}")]
-    FdivS { fd: F, fs1: F, fs2: F },
+    FdivS { fd: FReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "feq.s {rd}, {fs1}, {fs2}")]
-    FeqS { rd: R, fs1: F, fs2: F },
+    FeqS { rd: XReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "flt.s {rd}, {fs1}, {fs2}")]
-    FltS { rd: R, fs1: F, fs2: F },
+    FltS { rd: XReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fle.s {rd}, {fs1}, {fs2}")]
-    FleS { rd: R, fs1: F, fs2: F },
+    FleS { rd: XReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fneg.s {fd}, {fs}")]
-    FnegS { fd: F, fs: F }, // fsgnjn.s fd, fs, fs
+    FnegS { fd: FReg, fs: FReg }, // fsgnjn.s fd, fs, fs
 
     // F64
     #[strum(serialize = "fadd.d {fd}, {fs1}, {fs2}")]
-    FaddD { fd: F, fs1: F, fs2: F },
+    FaddD { fd: FReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fsub.d {fd}, {fs1}, {fs2}")]
-    FsubD { fd: F, fs1: F, fs2: F },
+    FsubD { fd: FReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fmul.d {fd}, {fs1}, {fs2}")]
-    FmulD { fd: F, fs1: F, fs2: F },
+    FmulD { fd: FReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fdiv.d {fd}, {fs1}, {fs2}")]
-    FdivD { fd: F, fs1: F, fs2: F },
+    FdivD { fd: FReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "feq.d {rd}, {fs1}, {fs2}")]
-    FeqD { rd: R, fs1: F, fs2: F },
+    FeqD { rd: XReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "flt.d {rd}, {fs1}, {fs2}")]
-    FltD { rd: R, fs1: F, fs2: F },
+    FltD { rd: XReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fle.d {rd}, {fs1}, {fs2}")]
-    FleD { rd: R, fs1: F, fs2: F },
+    FleD { rd: XReg, fs1: FReg, fs2: FReg },
     #[strum(serialize = "fneg.d {fd}, {fs}")]
-    FnegD { fd: F, fs: F }, // fsgnjn.d fd, fs, fs
+    FnegD { fd: FReg, fs: FReg }, // fsgnjn.d fd, fs, fs
 
     // 控制流
     #[strum(serialize = "j {label}")]
@@ -387,17 +389,17 @@ pub enum MInst<R: fmt::Display, F: fmt::Display> {
     #[strum(serialize = "ret")]
     Ret, // jalr zero, ra, 0
     #[strum(serialize = "beq {rs1}, {rs2}, {label}")]
-    Beq { rs1: R, rs2: R, label: Label },
+    Beq { rs1: XReg, rs2: XReg, label: Label },
     #[strum(serialize = "bne {rs1}, {rs2}, {label}")]
-    Bne { rs1: R, rs2: R, label: Label },
+    Bne { rs1: XReg, rs2: XReg, label: Label },
     #[strum(serialize = "blt {rs1}, {rs2}, {label}")]
-    Blt { rs1: R, rs2: R, label: Label },
+    Blt { rs1: XReg, rs2: XReg, label: Label },
     #[strum(serialize = "bge {rs1}, {rs2}, {label}")]
-    Bge { rs1: R, rs2: R, label: Label },
+    Bge { rs1: XReg, rs2: XReg, label: Label },
     #[strum(serialize = "bltu {rs1}, {rs2}, {label}")]
-    Bltu { rs1: R, rs2: R, label: Label },
+    Bltu { rs1: XReg, rs2: XReg, label: Label },
     #[strum(serialize = "bgeu {rs1}, {rs2}, {label}")]
-    Bgeu { rs1: R, rs2: R, label: Label },
+    Bgeu { rs1: XReg, rs2: XReg, label: Label },
 
     // 其他
     #[strum(serialize = "nop")]
@@ -429,6 +431,11 @@ pub enum MInst<R: fmt::Display, F: fmt::Display> {
 )]
 #[strum(serialize_all = "lowercase")]
 pub enum RvXReg {
+    Zero = 0,
+    Ra = 1,
+    Sp = 2,
+    Gp = 3,
+    Tp = 4,
     T0 = 5,
     T1 = 6,
     T2 = 7,
