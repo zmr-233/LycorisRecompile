@@ -11,7 +11,8 @@ mod tests {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize().unwrap();
 
-        let expected_types = [TokenType::Int,
+        let expected_types = [
+            TokenType::Int,
             TokenType::Float,
             TokenType::Void,
             TokenType::Const,
@@ -21,7 +22,8 @@ mod tests {
             TokenType::Break,
             TokenType::Continue,
             TokenType::Return,
-            TokenType::Eof];
+            TokenType::Eof,
+        ];
 
         assert_eq!(tokens.len(), expected_types.len());
         for (token, expected) in tokens.iter().zip(expected_types.iter()) {
@@ -35,7 +37,8 @@ mod tests {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize().unwrap();
 
-        let expected_types = [TokenType::Plus,
+        let expected_types = [
+            TokenType::Plus,
             TokenType::Minus,
             TokenType::Star,
             TokenType::Slash,
@@ -50,7 +53,8 @@ mod tests {
             TokenType::Or,
             TokenType::Not,
             TokenType::Assign,
-            TokenType::Eof];
+            TokenType::Eof,
+        ];
 
         assert_eq!(tokens.len(), expected_types.len());
         for (token, expected) in tokens.iter().zip(expected_types.iter()) {
@@ -64,7 +68,8 @@ mod tests {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize().unwrap();
 
-        let expected_types = [TokenType::LParen,
+        let expected_types = [
+            TokenType::LParen,
             TokenType::RParen,
             TokenType::LBrack,
             TokenType::RBrack,
@@ -72,7 +77,8 @@ mod tests {
             TokenType::RBrace,
             TokenType::Semi,
             TokenType::Comma,
-            TokenType::Eof];
+            TokenType::Eof,
+        ];
 
         assert_eq!(tokens.len(), expected_types.len());
         for (token, expected) in tokens.iter().zip(expected_types.iter()) {
@@ -86,14 +92,16 @@ mod tests {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize().unwrap();
 
-        let expected = [(TokenType::IntLit, "123"),
+        let expected = [
+            (TokenType::IntLit, "123"),
             (TokenType::IntLit, "456"),
             (TokenType::FloatLit, "3.14"),
             (TokenType::FloatLit, "0.5"),
             (TokenType::FloatLit, "42.0"),
             (TokenType::IntLit, "0x1a"),
             (TokenType::IntLit, "0XFF"),
-            (TokenType::IntLit, "0xb")];
+            (TokenType::IntLit, "0xb"),
+        ];
 
         assert_eq!(tokens.len(), expected.len() + 1); // +1 for EOF
         for (i, (expected_type, expected_text)) in expected.iter().enumerate() {
@@ -108,9 +116,11 @@ mod tests {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize().unwrap();
 
-        let expected = [(TokenType::Ident, "variable_name"),
+        let expected = [
+            (TokenType::Ident, "variable_name"),
             (TokenType::Ident, "func123"),
-            (TokenType::Ident, "_private")];
+            (TokenType::Ident, "_private"),
+        ];
 
         assert_eq!(tokens.len(), expected.len() + 1); // +1 for EOF
         for (i, (expected_type, expected_text)) in expected.iter().enumerate() {
@@ -125,13 +135,15 @@ mod tests {
         let mut lexer = Lexer::new(source);
         let tokens = lexer.tokenize().unwrap();
 
-        let expected_types = [TokenType::Int,
+        let expected_types = [
+            TokenType::Int,
             TokenType::Ident,
             TokenType::Semi,
             TokenType::Float,
             TokenType::Ident,
             TokenType::Semi,
-            TokenType::Eof];
+            TokenType::Eof,
+        ];
 
         assert_eq!(tokens.len(), expected_types.len());
         for (token, expected) in tokens.iter().zip(expected_types.iter()) {

@@ -293,6 +293,9 @@ pub enum MemoryObject {
     /// 必须由 ArrayAlloc 在栈/堆上分配 -- 指向ArrayAlloc指令
     #[strum(serialize = "alloc({inst})")]
     ArrayAlloc { inst: Inst },
+    /// 栈槽
+    #[strum(serialize = "stack({slot})")]
+    StackSlot { slot: StackSlot },
     /// 全局标量内存 + 全局数组内存
     #[strum(serialize = "global({symbol})")]
     Global { symbol: Global },
@@ -320,6 +323,44 @@ pub struct MemoryToken {
 impl fmt::Display for MemoryToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.object, self.version)
+    }
+}
+
+//==============================================================================
+// 低级内存操作
+//==============================================================================
+
+/// 栈槽数据
+#[derive(Clone, Debug, Copy, PartialEq, Eq, Hash)]
+pub struct StackSlotData {
+    pub elem: Type,     // 元素类型
+    pub is_const: bool, // 是否为常量栈槽
+    pub size: u32,      // 栈槽字节
+    pub align: u8,      // 2^align
+    pub init: ArrayInit,
+}
+
+/// 栈槽集
+#[derive(Clone, Debug)]
+pub struct StackSlots(pub RefMap<StackSlot, StackSlotData>);
+impl_refmap_wrapper!(StackSlots, StackSlot, StackSlotData);
+
+impl StackSlots {
+    pub fn add(
+        &mut self,
+        elem: Type,
+        is_const: bool,
+        size: u32,
+        align: u8,
+        init: ArrayInit,
+    ) -> StackSlot {
+        self.0.insert(StackSlotData {
+            elem,
+            is_const,
+            size,
+            align,
+            init,
+        })
     }
 }
 
@@ -362,19 +403,19 @@ pub enum ConstValue {
     #[strum(serialize = "unit")]
     Unit,
     /// 布尔值
-    #[strum(serialize = "{val}")]
+    #[strum(serialize = "{val}(bool)")]
     Bool { val: bool },
     /// 32位整数
-    #[strum(serialize = "{val}")]
+    #[strum(serialize = "{val}(i32)")]
     Int32 { val: i32 },
     /// 64位整数
-    #[strum(serialize = "{val}")]
+    #[strum(serialize = "{val}(i64)")]
     Int64 { val: i64 },
     /// 32位浮点数
-    #[strum(serialize = "{val}")]
+    #[strum(serialize = "{val}(f32)")]
     Float32 { val: f32 },
     /// 64位浮点数
-    #[strum(serialize = "{val}")]
+    #[strum(serialize = "{val}(f64)")]
     Float64 { val: f64 },
 }
 
@@ -397,6 +438,19 @@ pub enum BinOp {
     IDiv,
     #[strum(to_string = "imod")]
     IMod,
+    // 位运算
+    #[strum(to_string = "ishl")]
+    IShl, // 左移 <<
+    #[strum(to_string = "ishr")]
+    IShr, // 逻辑右移 >>>
+    #[strum(to_string = "isar")]
+    ISar, // 算术右移 >>
+    #[strum(to_string = "iand")]
+    IAnd, // 位与 &
+    #[strum(to_string = "ior")]
+    IOr, // 位或 |
+    #[strum(to_string = "ixor")]
+    IXor, // 位异或 ^
     // 浮点运算
     #[strum(to_string = "fadd")]
     FAdd,
@@ -464,6 +518,10 @@ impl UnaryOp {
 //==============================================================================
 // 指令集
 //==============================================================================
+
+/// 立即数偏移量
+/// RISCV的立即数偏移量非常小，这个虽然是u32，但通常情况下为0就行了
+pub type Offset = i32;
 
 /// 指令定义
 /// impl InstructionData 位于 ir_impl.rs 中
@@ -535,32 +593,29 @@ pub enum InstructionData {
 
     // === 低级内存操作 ===
     // 注意: 第一阶段数组操作仍然通过高级指令，在后续pass才会展开为地址计算
-    // /// 内存加载
-    // Load {
-    //     addr: Value,  // 内存地址 (i64)
-    //     offset: i32,  // 偏移量
-    //     ty: Type,     // 加载的类型
-    //     token: Value, // 内存令牌
-    // },
-    // /// 内存存储
-    // Store {
-    //     addr: Value,  // 内存地址 (i64)
-    //     offset: i32,  // 偏移量
-    //     value: Value, // 要存储的值
-    //     token: Value, // 内存令牌
-    // },
-    // /// 内存分配 (返回 i64 地址) - 用于堆分配或其他分配策略
-    // Alloc {
-    //     size: Value, // 字节大小 (可以是动态的)
-    //     align: u32,  // 对齐要求 (2的幂)
-    // },
-    // /// 地址计算 (base + index * scale + offset)
-    // AddressOf {
-    //     base: Value,          // 基地址
-    //     index: Option<Value>, // 可选的索引
-    //     scale: u8,            // 比例因子 (1, 2, 4, 8)
-    //     offset: i32,          // 常量偏移
-    // },
+    /// 获取栈槽地址 => (I64, token)
+    /// 在第二阶段，所有ArrayAlloc指令都会被消除，转为 DataFlowGraph 中的 StackSlots
+    StackAddr {
+        slot: StackSlot, // 栈槽引用
+    },
+    /// 获取全局变量地址 => (I64, token)
+    GlobalAddr {
+        global: Global, // 全局变量符号
+    },
+    /// 内存加载
+    Load {
+        addr: Value,    // 内存地址 -- 必须是I64
+        offset: Offset, // 偏移量 -- 为了适应RISCV架构，尽量是小常量
+        ty: Type,       // 加载的类型
+        token: Value,   // 内存令牌
+    },
+    /// 内存存储 -- 产生一个内存令牌
+    Store {
+        addr: Value,    // 内存地址 -- 必须是I64
+        offset: Offset, // 偏移量 -- 为了适应RISCV架构，尽量是小常量
+        value: Value,   // 要存储的值
+        token: Value,   // 内存令牌
+    },
 
     // === 全局标量操作 ===
     /// 读取全局标量

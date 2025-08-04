@@ -179,15 +179,19 @@ impl FuncContext {
         Ok(())
     }
 
-    pub fn eliminate_unreachable_code(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
-        crate::ssa::opts1::remove_unreach(&mut self.func, core_ctx, &mut self.cfg, &self.domtree)?;
+    /// 阶段1优化
+    pub fn optimize_phase1(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        // 不可达代码消除
+        self.intraproc_analyses(core_ctx)?;
+        super::opts1::remove_unreach(&mut self.func, core_ctx, &mut self.cfg, &self.domtree)?;
         Ok(())
     }
 
-    pub fn optimize(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
-        // 不可达代码消除
-        self.intraproc_analyses(core_ctx)?;
-        self.eliminate_unreachable_code(core_ctx)?;
+    /// 阶段2优化
+    pub fn optimize_phase2(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        // 地址计算展开为低级计算
+        let expander = super::opts2::AddressExpander::new(&mut self.func, core_ctx);
+        expander.run();
         Ok(())
     }
 
@@ -237,15 +241,23 @@ impl FuncContexts {
     }
 
     pub fn optimize(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        // ==================== OPTIMIZATIONS 1 ========================
         // 过程内优化
         for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
-            func_ctx.optimize(core_ctx)?;
+            func_ctx.optimize_phase1(core_ctx)?;
         }
 
         // 过程间：执行函数内联
         self.interproc_analyses(core_ctx)?;
         let mut inliner = super::opts1::Inliner::new(core_ctx, self);
         inliner.run()?;
+        self.recompute_all_analyses(core_ctx)?;
+
+        // ==================== OPTIMIZATIONS 2 ========================
+        // 过程内优化
+        for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
+            func_ctx.optimize_phase2(core_ctx)?;
+        }
         self.recompute_all_analyses(core_ctx)?;
 
         Ok(())

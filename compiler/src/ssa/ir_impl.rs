@@ -254,29 +254,17 @@ impl InstructionData {
     ///
     /// 注意: 受限于IR设计，很难使用：
     /// pub fn arguments_mut<'a>(&'a mut self, pool: &'a mut ir::ValueListPool) -> &'a mut [Value ] 这样的方法
+
     pub fn arguments(&self, pool: &ValueVecPool) -> Vec<Value> {
         match self {
-            // === 算术运算 ===
-            // 二元运算直接操作左右操作数
             Self::Binary { lhs, rhs, .. } => vec![*lhs, *rhs],
-            // 一元运算直接操作单个操作数
             Self::Unary { val, .. } => vec![*val],
-
-            // === 控制流 ===
-            // 函数调用直接操作所有参数值
             Self::Call { args, .. } => pool.get(*args).cloned().unwrap_or_default(),
-
-            // === 类型转换 ===
-            // 类型转换直接操作被转换的值
             Self::Cast { val, .. } => vec![*val],
-
-            // === 局部数组操作 ===
-            // 数组分配: 只有初始化列表时才有直接操作的值
             Self::ArrayAlloc { init, .. } => match init {
                 ArrayInit::List { vals } => pool.get(*vals).cloned().unwrap_or_default(),
-                _ => vec![], // 零初始化和未定义初始化不操作任何值
+                _ => vec![],
             },
-            // 数组读取: 直接操作指针、索引和内存令牌
             Self::ArrayGet {
                 ptr,
                 indices,
@@ -289,7 +277,6 @@ impl InstructionData {
                 args.push(*token);
                 args
             }
-            // 数组写入: 直接操作指针、索引、值和内存令牌
             Self::ArrayPut {
                 ptr,
                 indices,
@@ -303,43 +290,30 @@ impl InstructionData {
                 args.extend([*value, *token]);
                 args
             }
-            // 数组切片: 直接操作指针和切片维度
-            Self::ArraySlice { ptr, sdims } => {
+            Self::ArraySlice { ptr, sdims, .. } => {
                 let mut args = vec![*ptr];
                 if let Some(sdims_vec) = pool.get(*sdims) {
                     args.extend_from_slice(sdims_vec);
                 }
                 args
             }
-
-            // === 全局标量操作 ===
-            // 全局标量读取: 直接操作全局符号和内存令牌
+            Self::StackAddr { .. } => vec![],
+            Self::GlobalAddr { .. } => vec![],
+            Self::Load { addr, token, .. } => vec![*addr, *token],
+            Self::Store {
+                addr, value, token, ..
+            } => vec![*addr, *value, *token],
             Self::GlobalScalarGet { global, token } => vec![*global, *token],
-            // 全局标量写入: 直接操作全局符号、值和内存令牌
             Self::GlobalScalarSet {
                 global,
                 value,
                 token,
             } => vec![*global, *value, *token],
-
-            // === 终结指令 ===
-            // 无条件跳转: 纯控制流指令，不直接操作任何值
-            // 注意: 目标块的参数属于控制流参数，不在此返回
             Self::Jump { .. } => vec![],
-
-            // 跳转表: 只直接操作条件值，跳转表本身是控制流信息
             Self::BranchTable { cond, .. } => vec![*cond],
-
-            // 条件分支: 只直接操作条件值，目标块参数属于控制流参数
             Self::Brif { cond, .. } => vec![*cond],
-
-            // 尾调用: 直接操作所有参数值（类似Call）
             Self::ReturnCall { args, .. } => pool.get(*args).cloned().unwrap_or_default(),
-
-            // 函数返回: 直接操作返回值
             Self::Return { returns } => pool.get(*returns).cloned().unwrap_or_default(),
-
-            // 不可达: 不操作任何值
             Self::Unreachable => vec![],
         }
     }
@@ -438,6 +412,30 @@ impl InstructionData {
                     sdims: new_sdims,
                 }
             }
+            Self::StackAddr { slot } => Self::StackAddr { slot: *slot },
+            Self::GlobalAddr { global } => Self::GlobalAddr { global: *global },
+            Self::Load {
+                addr,
+                offset,
+                ty,
+                token,
+            } => Self::Load {
+                addr: *addr,
+                offset: *offset,
+                ty: *ty,
+                token: *token,
+            },
+            Self::Store {
+                addr,
+                offset,
+                value,
+                token,
+            } => Self::Store {
+                addr: *addr,
+                offset: *offset,
+                value: *value,
+                token: *token,
+            },
             Self::GlobalScalarGet { global, token } => Self::GlobalScalarGet {
                 global: *global,
                 token: *token,
@@ -506,7 +504,6 @@ impl InstructionData {
         }
     }
 
-    /// 映射指令
     pub fn map(&self, mut mapper: impl InstructionMapper, pool: &mut ValueVecPool) -> Self {
         match self {
             Self::Binary { op, lhs, rhs } => Self::Binary {
@@ -562,6 +559,30 @@ impl InstructionData {
             Self::ArraySlice { ptr, sdims } => Self::ArraySlice {
                 ptr: mapper.map_value(*ptr),
                 sdims: mapper.map_value_vec(*sdims, pool),
+            },
+            Self::StackAddr { slot } => Self::StackAddr { slot: *slot },
+            Self::GlobalAddr { global } => Self::GlobalAddr { global: *global },
+            Self::Load {
+                addr,
+                offset,
+                ty,
+                token,
+            } => Self::Load {
+                addr: mapper.map_value(*addr),
+                offset: *offset,
+                ty: *ty,
+                token: mapper.map_value(*token),
+            },
+            Self::Store {
+                addr,
+                offset,
+                value,
+                token,
+            } => Self::Store {
+                addr: mapper.map_value(*addr),
+                offset: *offset,
+                value: mapper.map_value(*value),
+                token: mapper.map_value(*token),
             },
             Self::GlobalScalarGet { global, token } => Self::GlobalScalarGet {
                 global: mapper.map_value(*global),

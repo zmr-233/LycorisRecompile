@@ -295,6 +295,49 @@ impl<'a> FunctionFormatter<'a> {
                 )
                 .unwrap();
             }
+
+            // === 低级内存操作 ===
+            InstructionData::StackAddr { slot } => {
+                write!(s, "stack.addr %slot{}", slot.index()).unwrap();
+            }
+            InstructionData::GlobalAddr { global } => {
+                let name = self.ctx.ref_name(*global);
+                write!(s, "global.addr @{}", name).unwrap();
+            }
+            InstructionData::Load {
+                addr,
+                offset,
+                ty,
+                token,
+            } => {
+                write!(
+                    s,
+                    "load.{}({}, {}), ({})",
+                    self.format_type(ty),
+                    self.format_value(*addr),
+                    offset,
+                    self.format_value(*token)
+                )
+                .unwrap();
+            }
+            InstructionData::Store {
+                addr,
+                offset,
+                value,
+                token,
+            } => {
+                write!(
+                    s,
+                    "store.{}({}, {}), {}, ({})",
+                    self.format_type(&self.func.dfg.value_type(*value)),
+                    self.format_value(*addr),
+                    offset,
+                    self.format_value(*value),
+                    self.format_value(*token)
+                )
+                .unwrap();
+            }
+
             InstructionData::Jump { target } => {
                 let args = target.args(&self.func.dfg.value_vecs);
                 if args.is_empty() {
@@ -393,6 +436,23 @@ impl<'a> FunctionFormatter<'a> {
             format!("({})", param_strs.join(", "))
         }
     }
+
+    fn format_array_init(&self, init: &ArrayInit) -> String {
+        match init {
+            ArrayInit::Zero => "= zeroinitializer".to_string(),
+            ArrayInit::Undef => "= undef".to_string(),
+            ArrayInit::List { vals } => {
+                let values = &self.func.dfg.value_vecs[*vals];
+                if values.is_empty() {
+                    "= []".to_string()
+                } else {
+                    let val_strs: Vec<String> =
+                        values.iter().map(|v| self.format_value(*v)).collect();
+                    format!("= [{}]", val_strs.join(", "))
+                }
+            }
+        }
+    }
 }
 
 impl fmt::Display for FunctionFormatter<'_> {
@@ -405,6 +465,24 @@ impl fmt::Display for FunctionFormatter<'_> {
             self.format_params(),
             self.format_returns()
         )?;
+
+        // 打印 StackSlot 信息（如果有的话）
+        if !self.func.dfg.stack_slots.0.is_empty() {
+            writeln!(f)?;
+            for (slot, slot_data) in self.func.dfg.stack_slots.0.iter() {
+                writeln!(
+                    f,
+                    "  %slot{}: {} size={} align={} {}{}",
+                    slot.index(),
+                    self.format_type(&slot_data.elem),
+                    slot_data.size,
+                    slot_data.align,
+                    if slot_data.is_const { "const " } else { "" },
+                    self.format_array_init(&slot_data.init)
+                )?;
+            }
+            writeln!(f)?;
+        }
 
         // 收集逆后序块列表
         let blocks_in_order = collect_blocks_in_reverse_postorder(self.func.entry, self.func);

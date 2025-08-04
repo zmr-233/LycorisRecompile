@@ -117,6 +117,37 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         dfg.first_result(inst)
     }
 
+    // 位运算
+    fn ishl(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(BinOp::IShl, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn ishr(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(BinOp::IShr, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn isar(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(BinOp::ISar, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn iand(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(BinOp::IAnd, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn ior(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(BinOp::IOr, x, y);
+        dfg.first_result(inst)
+    }
+
+    fn ixor(self, x: Value, y: Value) -> Value {
+        let (inst, dfg) = self.Binary(BinOp::IXor, x, y);
+        dfg.first_result(inst)
+    }
+
     // 浮点算术
     fn fadd(self, x: Value, y: Value) -> Value {
         let (inst, dfg) = self.Binary(BinOp::FAdd, x, y);
@@ -197,7 +228,7 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
     }
 
     // 常量指令 - 直接创建常量值，不通过指令
-    fn iconst(mut self, val: i32) -> Value {
+    fn iconst32(mut self, val: i32) -> Value {
         let const_val = ConstValue::Int32 { val };
         let value_data = ValueData::Const {
             ty: Type::Int32,
@@ -206,7 +237,16 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         self.dfg_mut().make_value(value_data)
     }
 
-    fn fconst(mut self, val: f32) -> Value {
+    fn iconst64(mut self, val: i64) -> Value {
+        let const_val = ConstValue::Int64 { val };
+        let value_data = ValueData::Const {
+            ty: Type::Int64,
+            c: const_val,
+        };
+        self.dfg_mut().make_value(value_data)
+    }
+
+    fn fconst32(mut self, val: f32) -> Value {
         let const_val = ConstValue::Float32 { val };
         let value_data = ValueData::Const {
             ty: Type::Float32,
@@ -287,6 +327,27 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
 
     fn global_scalar_set(self, global: Value, value: Value, token: Value) -> Value {
         let (inst, dfg) = self.GlobalScalarSet(global, value, token);
+        dfg.first_result(inst)
+    }
+
+    // 低级内存操作 - 用于指令展开后的低级IR
+    fn stack_addr(self, slot: StackSlot) -> Inst {
+        let (inst, _dfg) = self.StackAddr(slot);
+        inst
+    }
+
+    fn global_addr(self, global: Global) -> Inst {
+        let (inst, _dfg) = self.GlobalAddr(global);
+        inst
+    }
+
+    fn load(self, addr: Value, offset: i32, ty: Type, token: Value) -> Value {
+        let (inst, dfg) = self.Load(addr, offset, ty, token);
+        dfg.first_result(inst)
+    }
+
+    fn store(self, addr: Value, offset: i32, value: Value, token: Value) -> Value {
+        let (inst, dfg) = self.Store(addr, offset, value, token);
         dfg.first_result(inst)
     }
 
@@ -413,6 +474,53 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
     ) -> (Inst, &'f mut DataFlowGraph) {
         let data = InstructionData::GlobalScalarSet {
             global,
+            value,
+            token,
+        };
+        self.build(data)
+    }
+
+    // 低级内存操作指令的内部构建方法
+    #[allow(non_snake_case)]
+    fn StackAddr(self, slot: StackSlot) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::StackAddr { slot };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn GlobalAddr(self, global: Global) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::GlobalAddr { global };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn Load(
+        self,
+        addr: Value,
+        offset: i32,
+        ty: Type,
+        token: Value,
+    ) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Load {
+            addr,
+            offset,
+            ty,
+            token,
+        };
+        self.build(data)
+    }
+
+    #[allow(non_snake_case)]
+    fn Store(
+        self,
+        addr: Value,
+        offset: i32,
+        value: Value,
+        token: Value,
+    ) -> (Inst, &'f mut DataFlowGraph) {
+        let data = InstructionData::Store {
+            addr,
+            offset,
             value,
             token,
         };
