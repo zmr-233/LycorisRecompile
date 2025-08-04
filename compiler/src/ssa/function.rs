@@ -25,6 +25,17 @@ impl ExtFuncData {
     }
 }
 
+/// 函数调用规范
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CallConv {
+    /// 标准 C 调用规范
+    C,
+    /// 快速调用规范 -- 寄存器优先
+    Fast,
+    /// C 可变参数调用规范 -- 如printf
+    CVarArgs,
+}
+
 /// 函数签名
 /// Call: 是潜在的状态修改操作, 消费其ptr参数对应的所有 MemToken, 并(在保守情况下)为它们各自产生一个新的 MemToken 作为返回值
 ///         函数调用带有约定: 所有传入的指针必须紧随其后传入内存令牌，形成: ret_val, token1', token2', ..., tokenX' = Call @func(..., ptr1, token1, ptr2, token2, ...., ptrX, tokenX)

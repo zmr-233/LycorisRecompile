@@ -184,6 +184,11 @@ impl FuncContext {
         // 不可达代码消除
         self.intraproc_analyses(core_ctx)?;
         super::opts1::remove_unreach(&mut self.func, core_ctx, &mut self.cfg, &self.domtree)?;
+
+        // 常量块参数移除 -- 可能真正的位置应该放在Opts2
+        // self.intraproc_analyses(core_ctx)?;
+        // super::opts1::remove_const_phi(&mut self.func, core_ctx, &self.cfg, &self.domtree)?;
+
         Ok(())
     }
 
