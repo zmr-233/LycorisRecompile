@@ -149,9 +149,11 @@ impl DataFlowGraph {
     /// 更新：由于BlockParam的idx会被更新，使用intern会导致值重复
     /// 必须使用insert来确保每个值都有唯一的引用
     pub fn make_value(&mut self, data: ValueData) -> Value {
-        // 对于BlockParam和Alias，必须使用insert避免引用重复
+        // 对于BlockParam、Alias和Union，必须使用insert避免引用重复
         match &data {
-            ValueData::BlockParam { .. } | ValueData::Alias { .. } => self.values.insert(data),
+            ValueData::BlockParam { .. } | ValueData::Alias { .. } | ValueData::Union { .. } => {
+                self.values.insert(data)
+            }
             // 其他类型可以安全地使用intern进行去重
             _ => self.values.intern_owned(data),
         }
@@ -256,6 +258,19 @@ impl DataFlowGraph {
         );
         let ty = self.value_type(original);
         self.values[dest] = ValueData::Alias { original, ty };
+    }
+
+    /// 用于 e-graph 优化, 创建一个 Union 节点，表示两个等价的值
+    pub fn union(&mut self, x: Value, y: Value) -> Value {
+        // 获取类型并确保类型一致
+        let ty = self.value_type(x);
+        debug_assert_eq!(
+            ty,
+            self.value_type(y),
+            "Union values must have the same type: {x} has type {ty:?}, {y} has type {:?}",
+            self.value_type(y)
+        );
+        self.make_value(ValueData::Union { ty, x, y })
     }
 
     /// 将一个指令的结果替换为另一个指令结果的别名
