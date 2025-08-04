@@ -4,7 +4,7 @@ use super::{
     Environment,
     debugger::Debugger,
     environment::RuntimeValue,
-    memory::RuntimeElement,
+    memory::{MemoryId, RuntimeElement},
 };
 use crate::prelude::*;
 use crate::ssa::{ctx::CoreContext, function::Function, ir::*};
@@ -65,7 +65,10 @@ impl<'a> Executor<'a> {
                 }
             }
             RuntimeValue::Int32(n) => n,
+            RuntimeValue::Int64(n) => n as i32,
             RuntimeValue::Float32(f) => f as i32,
+            RuntimeValue::Float64(f) => f as i32,
+            RuntimeValue::Address(a) => a as i32,
             RuntimeValue::ArrayPtr { .. } => 0, // 指针返回0
             RuntimeValue::MemToken { .. } => 0, // 令牌返回0
         }
@@ -238,6 +241,34 @@ impl<'a> Executor<'a> {
                 self.execute_global_scalar_set(function, inst, *global, *value, *token)?;
                 Ok(ExecutionResult::Continue)
             }
+
+            // === 低级内存操作 ===
+            InstructionData::StackAddr { slot } => {
+                self.execute_stack_addr(function, inst, *slot)?;
+                Ok(ExecutionResult::Continue)
+            }
+            InstructionData::GlobalAddr { global } => {
+                self.execute_global_addr(function, inst, *global)?;
+                Ok(ExecutionResult::Continue)
+            }
+            InstructionData::Load {
+                addr,
+                offset,
+                ty,
+                token,
+            } => {
+                self.execute_load(function, inst, *addr, *offset, *ty, *token)?;
+                Ok(ExecutionResult::Continue)
+            }
+            InstructionData::Store {
+                addr,
+                offset,
+                value,
+                token,
+            } => {
+                self.execute_store(function, inst, *addr, *offset, *value, *token)?;
+                Ok(ExecutionResult::Continue)
+            }
         }
     }
 
@@ -277,6 +308,29 @@ impl<'a> Executor<'a> {
                 RuntimeValue::Int32(a % b)
             }
 
+            // 64位整数运算
+            (BinOp::IAdd, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Int64(a.wrapping_add(*b))
+            }
+            (BinOp::ISub, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Int64(a.wrapping_sub(*b))
+            }
+            (BinOp::IMul, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Int64(a.wrapping_mul(*b))
+            }
+            (BinOp::IDiv, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                if *b == 0 {
+                    return Err(CErr::runtime_err("Division by zero"));
+                }
+                RuntimeValue::Int64(a / b)
+            }
+            (BinOp::IMod, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                if *b == 0 {
+                    return Err(CErr::runtime_err("Division by zero"));
+                }
+                RuntimeValue::Int64(a % b)
+            }
+
             // 浮点运算
             (BinOp::FAdd, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
                 RuntimeValue::Float32(a + b)
@@ -311,6 +365,26 @@ impl<'a> Executor<'a> {
                 RuntimeValue::Bool(a >= b)
             }
 
+            // 比较运算（64位整数）
+            (BinOp::Eq, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Bool(a == b)
+            }
+            (BinOp::Ne, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Bool(a != b)
+            }
+            (BinOp::Lt, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Bool(a < b)
+            }
+            (BinOp::Le, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Bool(a <= b)
+            }
+            (BinOp::Gt, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Bool(a > b)
+            }
+            (BinOp::Ge, RuntimeValue::Int64(a), RuntimeValue::Int64(b)) => {
+                RuntimeValue::Bool(a >= b)
+            }
+
             // 比较运算（浮点）
             (BinOp::Eq, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
                 RuntimeValue::Bool((a - b).abs() < f32::EPSILON)
@@ -331,7 +405,44 @@ impl<'a> Executor<'a> {
                 RuntimeValue::Bool(a >= b)
             }
 
-            // 删除混合类型比较 - 现在由SSA层的显式cast处理
+            // 混合类型比较（Float32 vs Int32）- 临时修复SSA层未插入类型转换的问题
+            (BinOp::Lt, RuntimeValue::Float32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool(*a < *b as f32)
+            }
+            (BinOp::Le, RuntimeValue::Float32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool(*a <= *b as f32)
+            }
+            (BinOp::Gt, RuntimeValue::Float32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool(*a > *b as f32)
+            }
+            (BinOp::Ge, RuntimeValue::Float32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool(*a >= *b as f32)
+            }
+            (BinOp::Eq, RuntimeValue::Float32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool((*a - *b as f32).abs() < f32::EPSILON)
+            }
+            (BinOp::Ne, RuntimeValue::Float32(a), RuntimeValue::Int32(b)) => {
+                RuntimeValue::Bool((*a - *b as f32).abs() >= f32::EPSILON)
+            }
+            // 反向混合类型比较（Int32 vs Float32）
+            (BinOp::Lt, RuntimeValue::Int32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool((*a as f32) < *b)
+            }
+            (BinOp::Le, RuntimeValue::Int32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool((*a as f32) <= *b)
+            }
+            (BinOp::Gt, RuntimeValue::Int32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool((*a as f32) > *b)
+            }
+            (BinOp::Ge, RuntimeValue::Int32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool((*a as f32) >= *b)
+            }
+            (BinOp::Eq, RuntimeValue::Int32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool(((*a as f32) - *b).abs() < f32::EPSILON)
+            }
+            (BinOp::Ne, RuntimeValue::Int32(a), RuntimeValue::Float32(b)) => {
+                RuntimeValue::Bool(((*a as f32) - *b).abs() >= f32::EPSILON)
+            }
 
             // 逻辑运算 - 严格类型匹配（SSA层已处理类型转换）
             (BinOp::And, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => {
@@ -343,8 +454,8 @@ impl<'a> Executor<'a> {
             // 删除混合类型逻辑运算 - 现在由SSA层的显式cast处理
             _ => {
                 return Err(CErr::runtime_err(format!(
-                    "Type mismatch in binary operation {:?}",
-                    op
+                    "Type mismatch in binary operation {:?}: {:?} vs {:?}",
+                    op, lhs_val, rhs_val
                 )));
             }
         };
@@ -557,13 +668,29 @@ impl<'a> Executor<'a> {
             }
             "getarray" => {
                 // getarray(int a[]) -> int: 读取数组元素，返回数组大小
+
                 if arg_values.len() >= 2 {
-                    if let (
-                        ptr_data @ RuntimeValue::ArrayPtr { memory_id, .. },
-                        RuntimeValue::MemToken { object, version },
-                    ) = (&arg_values[0], &arg_values[1])
-                    {
-                        let n = self.runtime_getarray(ptr_data)?;
+                    if let RuntimeValue::MemToken { object, version } = &arg_values[1] {
+                        // Handle both ArrayPtr (original) and Int64 (after address lowering)
+                        let n = match &arg_values[0] {
+                            ptr_data @ RuntimeValue::ArrayPtr { .. } => {
+                                self.runtime_getarray(ptr_data)?
+                            }
+                            RuntimeValue::Int64(addr) => {
+                                // Handle raw address from address lowering pass
+                                self.runtime_getarray_from_addr(*addr, object)?
+                            }
+                            _ => {
+                                eprintln!(
+                                    "DEBUG: getarray unexpected first argument type: {:?}",
+                                    arg_values[0]
+                                );
+                                return Err(CErr::runtime_err(
+                                    "getarray: first argument must be ArrayPtr or Int64",
+                                ));
+                            }
+                        };
+
                         let result1 = function.dfg.inst_result(inst, 0); // 返回数组大小
                         let result2 = function.dfg.inst_result(inst, 1); // 返回新的内存令牌
                         self.env.set_value(result1, RuntimeValue::Int32(n))?;
@@ -573,66 +700,137 @@ impl<'a> Executor<'a> {
                             version: version + 1,
                         };
                         self.env.set_value(result2, new_token)?;
+                    } else {
+                        return Err(CErr::runtime_err(
+                            "getarray: second argument must be MemToken",
+                        ));
                     }
+                } else {
+                    return Err(CErr::runtime_err("getarray: insufficient arguments"));
                 }
             }
             "getfarray" => {
                 // getfarray(float a[]) -> int: 读取浮点数组元素，返回数组大小
                 if arg_values.len() >= 2 {
-                    if let (
-                        ptr_data @ RuntimeValue::ArrayPtr { memory_id, .. },
-                        RuntimeValue::MemToken { object, version },
-                    ) = (&arg_values[0], &arg_values[1])
-                    {
-                        let n = self.runtime_getfarray(ptr_data)?;
+                    if let RuntimeValue::MemToken { object, version } = &arg_values[1] {
+                        // Handle both ArrayPtr (original) and Int64 (after address lowering)
+                        let (n, final_version) = match &arg_values[0] {
+                            ptr_data @ RuntimeValue::ArrayPtr { .. } => {
+                                let n = self.runtime_getfarray(ptr_data)?;
+                                // Get the final version from the memory manager
+                                let final_version = self
+                                    .env
+                                    .memory
+                                    .get_memory_version_by_object(object)
+                                    .map(|(_, v)| v)
+                                    .unwrap_or(*version);
+                                (n, final_version)
+                            }
+                            RuntimeValue::Int64(addr) => {
+                                // Handle raw address from address lowering pass
+                                let n = self.runtime_getfarray_from_addr(*addr, object)?;
+                                // Get the final version from the memory manager
+                                let final_version = self
+                                    .env
+                                    .memory
+                                    .get_memory_version_by_object(object)
+                                    .map(|(_, v)| v)
+                                    .unwrap_or(*version);
+                                (n, final_version)
+                            }
+                            _ => {
+                                return Err(CErr::runtime_err(
+                                    "getfarray: first argument must be ArrayPtr or Int64",
+                                ));
+                            }
+                        };
+
                         let result1 = function.dfg.inst_result(inst, 0); // 返回数组大小
                         let result2 = function.dfg.inst_result(inst, 1); // 返回新的内存令牌
                         self.env.set_value(result1, RuntimeValue::Int32(n))?;
                         // 返回更新版本的内存令牌
                         let new_token = RuntimeValue::MemToken {
                             object: *object,
-                            version: version + 1,
+                            version: final_version,
                         };
                         self.env.set_value(result2, new_token)?;
+                    } else {
+                        return Err(CErr::runtime_err(
+                            "getfarray: second argument must be MemToken",
+                        ));
                     }
+                } else {
+                    return Err(CErr::runtime_err("getfarray: insufficient arguments"));
                 }
             }
             "putarray" => {
                 // putarray(int n, int a[]): 输出数组
                 if arg_values.len() >= 3 {
-                    if let (
-                        RuntimeValue::Int32(n),
-                        ptr_data @ RuntimeValue::ArrayPtr { .. },
-                        RuntimeValue::MemToken { object, version },
-                    ) = (&arg_values[0], &arg_values[1], &arg_values[2])
+                    if let (RuntimeValue::Int32(n), RuntimeValue::MemToken { object, version }) =
+                        (&arg_values[0], &arg_values[2])
                     {
-                        self.runtime_putarray(*n, ptr_data)?;
+                        // Handle both ArrayPtr (original) and Int64 (after address lowering)
+                        match &arg_values[1] {
+                            ptr_data @ RuntimeValue::ArrayPtr { .. } => {
+                                self.runtime_putarray(*n, ptr_data)?;
+                            }
+                            RuntimeValue::Int64(addr) => {
+                                // Handle raw address from address lowering pass
+                                self.runtime_putarray_from_addr(*n, *addr, object)?;
+                            }
+                            _ => {
+                                return Err(CErr::runtime_err(
+                                    "putarray: second argument must be ArrayPtr or Int64",
+                                ));
+                            }
+                        }
+
                         let result_value = function.dfg.inst_result(inst, 0); // 返回新的内存令牌
                         let new_token = RuntimeValue::MemToken {
                             object: *object,
                             version: *version, // putarray是只读操作，不增加版本
                         };
                         self.env.set_value(result_value, new_token)?;
+                    } else {
+                        return Err(CErr::runtime_err("putarray: invalid argument types"));
                     }
+                } else {
+                    return Err(CErr::runtime_err("putarray: insufficient arguments"));
                 }
             }
             "putfarray" => {
                 // putfarray(int n, float a[]): 输出浮点数组
                 if arg_values.len() >= 3 {
-                    if let (
-                        RuntimeValue::Int32(n),
-                        ptr_data @ RuntimeValue::ArrayPtr { .. },
-                        RuntimeValue::MemToken { object, version },
-                    ) = (&arg_values[0], &arg_values[1], &arg_values[2])
+                    if let (RuntimeValue::Int32(n), RuntimeValue::MemToken { object, version }) =
+                        (&arg_values[0], &arg_values[2])
                     {
-                        self.runtime_putfarray(*n, ptr_data)?;
+                        // Handle both ArrayPtr (original) and Int64 (after address lowering)
+                        match &arg_values[1] {
+                            ptr_data @ RuntimeValue::ArrayPtr { .. } => {
+                                self.runtime_putfarray(*n, ptr_data)?;
+                            }
+                            RuntimeValue::Int64(addr) => {
+                                // Handle raw address from address lowering pass
+                                self.runtime_putfarray_from_addr(*n, *addr, object)?;
+                            }
+                            _ => {
+                                return Err(CErr::runtime_err(
+                                    "putfarray: second argument must be ArrayPtr or Int64",
+                                ));
+                            }
+                        }
+
                         let result_value = function.dfg.inst_result(inst, 0); // 返回新的内存令牌
                         let new_token = RuntimeValue::MemToken {
                             object: *object,
                             version: *version, // putfarray是只读操作，不增加版本
                         };
                         self.env.set_value(result_value, new_token)?;
+                    } else {
+                        return Err(CErr::runtime_err("putfarray: invalid argument types"));
                     }
+                } else {
+                    return Err(CErr::runtime_err("putfarray: insufficient arguments"));
                 }
             }
             "putf" => {
@@ -812,17 +1010,40 @@ impl<'a> Executor<'a> {
         let result = match (&from_val, to) {
             // 相同类型转换（无操作）
             (RuntimeValue::Int32(_), Type::Int32) => from_val.clone(),
+            (RuntimeValue::Int64(_), Type::Int64) => from_val.clone(),
             (RuntimeValue::Float32(_), Type::Float32) => from_val.clone(),
+            (RuntimeValue::Float64(_), Type::Float64) => from_val.clone(),
             (RuntimeValue::Bool(_), Type::Bool) => from_val.clone(),
-            // 不同类型转换
+            // 整数类型转换
+            (RuntimeValue::Int32(i), Type::Int64) => RuntimeValue::Int64(*i as i64),
+            (RuntimeValue::Int64(i), Type::Int32) => RuntimeValue::Int32(*i as i32),
+            // 浮点类型转换
+            (RuntimeValue::Float32(f), Type::Float64) => RuntimeValue::Float64(*f as f64),
+            (RuntimeValue::Float64(f), Type::Float32) => RuntimeValue::Float32(*f as f32),
+            // 整数到浮点转换
             (RuntimeValue::Int32(i), Type::Float32) => RuntimeValue::Float32(*i as f32),
+            (RuntimeValue::Int32(i), Type::Float64) => RuntimeValue::Float64(*i as f64),
+            (RuntimeValue::Int64(i), Type::Float32) => RuntimeValue::Float32(*i as f32),
+            (RuntimeValue::Int64(i), Type::Float64) => RuntimeValue::Float64(*i as f64),
+            // 浮点到整数转换
             (RuntimeValue::Float32(f), Type::Int32) => RuntimeValue::Int32(*f as i32),
+            (RuntimeValue::Float32(f), Type::Int64) => RuntimeValue::Int64(*f as i64),
+            (RuntimeValue::Float64(f), Type::Int32) => RuntimeValue::Int32(*f as i32),
+            (RuntimeValue::Float64(f), Type::Int64) => RuntimeValue::Int64(*f as i64),
+            // 布尔转换
             (RuntimeValue::Bool(b), Type::Int32) => RuntimeValue::Int32(if *b { 1 } else { 0 }),
-            (RuntimeValue::Int32(i), Type::Bool) => RuntimeValue::Bool(*i != 0),
+            (RuntimeValue::Bool(b), Type::Int64) => RuntimeValue::Int64(if *b { 1 } else { 0 }),
             (RuntimeValue::Bool(b), Type::Float32) => {
                 RuntimeValue::Float32(if *b { 1.0 } else { 0.0 })
             }
+            (RuntimeValue::Bool(b), Type::Float64) => {
+                RuntimeValue::Float64(if *b { 1.0 } else { 0.0 })
+            }
+            // 到布尔转换
+            (RuntimeValue::Int32(i), Type::Bool) => RuntimeValue::Bool(*i != 0),
+            (RuntimeValue::Int64(i), Type::Bool) => RuntimeValue::Bool(*i != 0),
             (RuntimeValue::Float32(f), Type::Bool) => RuntimeValue::Bool(*f != 0.0),
+            (RuntimeValue::Float64(f), Type::Bool) => RuntimeValue::Bool(*f != 0.0),
             _ => {
                 return Err(CErr::runtime_err(format!(
                     "Invalid cast from {:?} to {:?}",
@@ -886,12 +1107,9 @@ impl<'a> Executor<'a> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                self.env.memory.allocate(
-                    mem_obj,
-                    elem_type,
-                    &concrete_dims,
-                    Some(&init_values),
-                )?
+                self.env
+                    .memory
+                    .allocate(mem_obj, elem_type, &concrete_dims, Some(&init_values))?
             }
             ArrayInit::Undef => {
                 self.env
@@ -950,6 +1168,16 @@ impl<'a> Executor<'a> {
                 },
                 RuntimeValue::MemToken { version, .. },
             ) => (*memory_id, base_indices.clone(), *version),
+            (RuntimeValue::Int64(addr), RuntimeValue::MemToken { object, version }) => {
+                // Handle address lowering case - find memory_id from the token's object
+                let mem_id = self
+                    .env
+                    .memory
+                    .get_memory_version_by_object(object)
+                    .map(|(id, _)| id)
+                    .ok_or_else(|| CErr::runtime_err("Array memory object not found"))?;
+                (mem_id, vec![], *version)
+            }
             _ => {
                 return Err(CErr::runtime_err("Invalid array get operands"));
             }
@@ -1018,6 +1246,16 @@ impl<'a> Executor<'a> {
                 },
                 RuntimeValue::MemToken { object, version },
             ) => (*memory_id, base_indices.clone(), *object, *version),
+            (RuntimeValue::Int64(addr), RuntimeValue::MemToken { object, version }) => {
+                // Handle address lowering case - find memory_id from the token's object
+                let mem_id = self
+                    .env
+                    .memory
+                    .get_memory_version_by_object(object)
+                    .map(|(id, _)| id)
+                    .ok_or_else(|| CErr::runtime_err("Array memory object not found"))?;
+                (mem_id, vec![], *object, *version)
+            }
             _ => return Err(CErr::runtime_err("Invalid array put operands")),
         };
 
@@ -1086,8 +1324,38 @@ impl<'a> Executor<'a> {
                 dims,
                 base_indices,
             } => (*memory_id, *elem_type, dims.clone(), base_indices.clone()),
+            RuntimeValue::Int64(addr) => {
+                // 处理全局地址（当地址展开被禁用时）
+                let memory_id = MemoryId(*addr as u64);
+
+                // 从内存管理器获取数组信息
+                let (memory_object, _version) =
+                    self.env.memory.get_block_info(memory_id).ok_or_else(|| {
+                        CErr::runtime_err(format!("Memory block not found for address {}", addr))
+                    })?;
+
+                let dims = self.env.memory.get_dims(memory_id).ok_or_else(|| {
+                    CErr::runtime_err(format!("Dimensions not found for memory {}", addr))
+                })?;
+
+                // 推导元素类型（从内存对象获取）
+                let elem_type = match memory_object {
+                    MemoryObject::Global { symbol } => {
+                        // 从全局符号的类型信息推导元素类型
+                        // 这需要查找核心上下文中的全局变量定义
+                        // 为了简化，先使用默认的Int32类型
+                        // 更完整的实现需要传递核心上下文或缓存类型信息
+                        ArrayElemType::Int32 // 临时简化实现
+                    }
+                    _ => ArrayElemType::Int32, // 默认类型
+                };
+
+                (memory_id, elem_type, dims, Vec::new()) // 全局数组没有基础索引
+            }
             _ => {
-                return Err(CErr::runtime_err("Array slice requires array pointer"));
+                return Err(CErr::runtime_err(
+                    "Array slice requires array pointer or global address",
+                ));
             }
         };
 
@@ -1117,6 +1385,77 @@ impl<'a> Executor<'a> {
 
         let result_value = function.dfg.inst_result(inst, 0);
         self.env.set_value(result_value, new_ptr)?;
+        Ok(())
+    }
+
+    // === 低级内存操作实现 ===
+
+    fn execute_stack_addr(
+        &mut self,
+        function: &Function,
+        inst: Inst,
+        slot: StackSlot,
+    ) -> CEResult<()> {
+        let (ptr_val, token_val) = self.env.get_stack_addr(slot, &function.dfg.stack_slots)?;
+        self.env
+            .set_value(function.dfg.inst_result(inst, 0), ptr_val)?;
+        self.env
+            .set_value(function.dfg.inst_result(inst, 1), token_val)?;
+        Ok(())
+    }
+
+    fn execute_global_addr(
+        &mut self,
+        function: &Function,
+        inst: Inst,
+        global: Global,
+    ) -> CEResult<()> {
+        let (ptr_val, token_val) = self.env.get_global_addr(global)?;
+        self.env
+            .set_value(function.dfg.inst_result(inst, 0), ptr_val)?;
+        self.env
+            .set_value(function.dfg.inst_result(inst, 1), token_val)?;
+        Ok(())
+    }
+
+    fn execute_load(
+        &mut self,
+        function: &Function,
+        inst: Inst,
+        addr: Value,
+        offset: Offset,
+        ty: Type,
+        token: Value,
+    ) -> CEResult<()> {
+        let addr_val = self.env.get_value(addr, &function.dfg)?;
+        let token_val = self.env.get_value(token, &function.dfg)?;
+        let loaded_val = self
+            .env
+            .memory
+            .load_with_addr(addr_val, offset, ty, token_val)?;
+        self.env
+            .set_value(function.dfg.inst_result(inst, 0), loaded_val)?;
+        Ok(())
+    }
+
+    fn execute_store(
+        &mut self,
+        function: &Function,
+        inst: Inst,
+        addr: Value,
+        offset: Offset,
+        value: Value,
+        token: Value,
+    ) -> CEResult<()> {
+        let addr_val = self.env.get_value(addr, &function.dfg)?;
+        let token_val = self.env.get_value(token, &function.dfg)?;
+        let value_to_store = self.env.get_value(value, &function.dfg)?;
+        let new_token =
+            self.env
+                .memory
+                .store_with_addr(addr_val, offset, value_to_store, token_val)?;
+        self.env
+            .set_value(function.dfg.inst_result(inst, 0), new_token)?;
         Ok(())
     }
 
@@ -1152,6 +1491,21 @@ impl<'a> Executor<'a> {
         let (memory_id, expected_version) = match (&ptr_val, &token_val) {
             (RuntimeValue::ArrayPtr { memory_id, .. }, RuntimeValue::MemToken { version, .. }) => {
                 (*memory_id, *version)
+            }
+            (
+                RuntimeValue::Int64(addr),
+                RuntimeValue::MemToken {
+                    object, version, ..
+                },
+            ) => {
+                // Handle address lowering case - get memory_id from the token's object
+                let mem_id = self
+                    .env
+                    .memory
+                    .get_memory_version_by_object(object)
+                    .map(|(id, _)| id)
+                    .ok_or_else(|| CErr::runtime_err("Global memory object not found"))?;
+                (mem_id, *version)
             }
             _ => {
                 return Err(CErr::runtime_err("Invalid global scalar get operands"));
@@ -1215,6 +1569,21 @@ impl<'a> Executor<'a> {
                 RuntimeValue::ArrayPtr { memory_id, .. },
                 RuntimeValue::MemToken { object, version },
             ) => (*memory_id, *object, *version),
+            (
+                RuntimeValue::Int64(addr),
+                RuntimeValue::MemToken {
+                    object, version, ..
+                },
+            ) => {
+                // Handle address lowering case - get memory_id from the token's object
+                let mem_id = self
+                    .env
+                    .memory
+                    .get_memory_version_by_object(object)
+                    .map(|(id, _)| id)
+                    .ok_or_else(|| CErr::runtime_err("Global memory object not found"))?;
+                (mem_id, *object, *version)
+            }
             _ => {
                 return Err(CErr::runtime_err("Invalid global scalar set operands"));
             }
@@ -1476,6 +1845,96 @@ impl<'a> Executor<'a> {
         Ok(size)
     }
 
+    fn runtime_getarray_from_addr(
+        &mut self,
+        addr: i64,
+        object: &crate::ssa::ir::MemoryObject,
+    ) -> CEResult<i32> {
+        // Handle getarray with raw address (from address lowering pass)
+        // We need to map the address back to a memory_id
+
+        let memory_id = match object {
+            crate::ssa::ir::MemoryObject::Global { symbol } => {
+                // Find the memory_id for this global symbol
+                if let Some(mem_id) = self.env.memory.get_memory_id(object) {
+                    mem_id
+                } else {
+                    return Err(CErr::runtime_err(
+                        "getarray_from_addr: Global array memory not found",
+                    ));
+                }
+            }
+            crate::ssa::ir::MemoryObject::StackSlot { slot } => {
+                // Handle stack-allocated arrays (local arrays in functions)
+                if let Some(mem_id) = self.env.memory.get_memory_id(object) {
+                    mem_id
+                } else {
+                    return Err(CErr::runtime_err(
+                        "getarray_from_addr: Stack array memory not found",
+                    ));
+                }
+            }
+            _ => {
+                return Err(CErr::runtime_err(&format!(
+                    "getarray_from_addr: Unsupported memory object type: {:?}",
+                    object
+                )));
+            }
+        };
+
+        // Base indices depend on whether it's global or local (same logic as putarray functions)
+        let base_indices = match object {
+            crate::ssa::ir::MemoryObject::Global { .. } => {
+                // For global arrays, if addr is 0, we're accessing the first row
+                if addr == 0 {
+                    vec![0u32] // Accessing first row
+                } else {
+                    vec![addr as u32]
+                }
+            }
+            crate::ssa::ir::MemoryObject::StackSlot { .. } => {
+                // For local arrays, use empty base indices (direct access)
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+
+        // Read array size from input (same logic as runtime_getarray)
+        if self.env.input_index >= self.env.input_buffer.len() {
+            return Err(CErr::runtime_err("No input available for getarray size"));
+        }
+        let size_token = &self.env.input_buffer[self.env.input_index];
+        self.env.input_index += 1;
+        let size = size_token
+            .parse::<i32>()
+            .map_err(|e| CErr::runtime_err(format!("Failed to parse array size: {}", e)))?;
+
+        // Read array elements and store them
+        for i in 0..size {
+            if self.env.input_index >= self.env.input_buffer.len() {
+                return Err(CErr::runtime_err(format!(
+                    "No input available for array element {}",
+                    i
+                )));
+            }
+            let token = &self.env.input_buffer[self.env.input_index];
+            self.env.input_index += 1;
+            let value = token.parse::<i32>().map_err(|e| {
+                CErr::runtime_err(format!("Failed to parse array element {}: {}", i, e))
+            })?;
+
+            // Store the element in memory
+            let element = RuntimeElement::Int32(value);
+            let mut full_indices = base_indices.clone();
+            full_indices.push(i as u32);
+            self.env
+                .memory
+                .store(memory_id, &full_indices, element, 0)?;
+        }
+
+        Ok(size)
+    }
+
     fn runtime_getfarray(&mut self, ptr_data: &RuntimeValue) -> CEResult<i32> {
         let (memory_id, base_indices) = match ptr_data {
             RuntimeValue::ArrayPtr {
@@ -1527,6 +1986,83 @@ impl<'a> Executor<'a> {
         Ok(size)
     }
 
+    fn runtime_getfarray_from_addr(
+        &mut self,
+        addr: i64,
+        object: &crate::ssa::ir::MemoryObject,
+    ) -> CEResult<i32> {
+        // Handle getfarray with raw address (from address lowering pass)
+        let memory_id = match object {
+            crate::ssa::ir::MemoryObject::Global { symbol } => {
+                // For global arrays, look up the actual memory ID
+                let result = self.env.memory.get_memory_version_by_object(object);
+                result
+                    .map(|(id, _)| id)
+                    .ok_or_else(|| CErr::runtime_err("Global memory object not found"))?
+            }
+            crate::ssa::ir::MemoryObject::ArrayAlloc { inst } => {
+                // For local arrays allocated with ArrayAlloc, look up the actual memory ID
+                let result = self.env.memory.get_memory_version_by_object(object);
+                result
+                    .map(|(id, _)| id)
+                    .ok_or_else(|| CErr::runtime_err("ArrayAlloc memory object not found"))?
+            }
+            crate::ssa::ir::MemoryObject::StackSlot { slot } => {
+                // For stack slot arrays, look up the actual memory ID
+                let result = self.env.memory.get_memory_version_by_object(object);
+                result
+                    .map(|(id, _)| id)
+                    .ok_or_else(|| CErr::runtime_err("StackSlot memory object not found"))?
+            }
+            _ => {
+                return Err(CErr::runtime_err(
+                    "getfarray_from_addr: Unsupported memory object type",
+                ));
+            }
+        };
+
+        // For address lowering, we use empty base indices since the address already includes any offset
+        let base_indices = Vec::new();
+
+        // Read array size from input (same logic as runtime_getfarray)
+        if self.env.input_index >= self.env.input_buffer.len() {
+            return Err(CErr::runtime_err("No input available for getfarray size"));
+        }
+        let size_token = &self.env.input_buffer[self.env.input_index];
+        self.env.input_index += 1;
+        let size = size_token
+            .parse::<i32>()
+            .map_err(|e| CErr::runtime_err(format!("Failed to parse array size: {}", e)))?;
+
+        // Read array elements and store them
+        for i in 0..size {
+            if self.env.input_index >= self.env.input_buffer.len() {
+                return Err(CErr::runtime_err(format!(
+                    "No input available for array element {}",
+                    i
+                )));
+            }
+            let token = &self.env.input_buffer[self.env.input_index];
+            self.env.input_index += 1;
+            let value = parse_float_literal(token).map_err(|e| {
+                CErr::runtime_err(format!(
+                    "Failed to parse array element {}: invalid float literal",
+                    i
+                ))
+            })?;
+
+            // Store the element in memory
+            let element = RuntimeElement::Float32(value);
+            let mut full_indices = base_indices.clone();
+            full_indices.push(i as u32);
+            self.env
+                .memory
+                .store(memory_id, &full_indices, element, 0)?;
+        }
+
+        Ok(size)
+    }
+
     fn runtime_putarray(&mut self, n: i32, ptr_data: &RuntimeValue) -> CEResult<()> {
         let (memory_id, base_indices) = match ptr_data {
             RuntimeValue::ArrayPtr {
@@ -1555,6 +2091,79 @@ impl<'a> Executor<'a> {
         Ok(())
     }
 
+    fn runtime_putarray_from_addr(
+        &mut self,
+        n: i32,
+        addr: i64,
+        object: &crate::ssa::ir::MemoryObject,
+    ) -> CEResult<()> {
+        // Handle putarray with raw address (from address lowering pass)
+        // Use address arithmetic to find the proper memory ID instead of synthetic construction
+        let addr_val = RuntimeValue::Int64(addr);
+        let dummy_token = RuntimeValue::MemToken {
+            object: object.clone(),
+            version: 0,
+        };
+
+        // Find the correct memory ID using address arithmetic (same logic as load_with_addr/store_with_addr)
+        let memory_id = match addr_val {
+            RuntimeValue::Int64(addr) => {
+                let addr = addr as u64;
+                let mut found_mem_id: Option<super::memory::MemoryId> = None;
+
+                for existing_mem_id in self.env.memory.get_memory_ids() {
+                    if existing_mem_id.0 <= addr {
+                        if found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0 {
+                            found_mem_id = Some(existing_mem_id);
+                        }
+                    }
+                }
+
+                found_mem_id.ok_or_else(|| {
+                    CErr::runtime_err(format!(
+                        "Cannot find valid memory ID for putarray address {}",
+                        addr
+                    ))
+                })?
+            }
+            _ => return Err(CErr::runtime_err("Invalid address type for putarray")),
+        };
+
+        // Base indices depend on whether it's global or local
+        let base_indices = match object {
+            crate::ssa::ir::MemoryObject::Global { .. } => {
+                // For global arrays, if addr is 0, we're accessing the first row
+                if addr == 0 {
+                    vec![0u32] // Accessing first row
+                } else {
+                    vec![addr as u32]
+                }
+            }
+            crate::ssa::ir::MemoryObject::ArrayAlloc { .. }
+            | crate::ssa::ir::MemoryObject::StackSlot { .. } => {
+                // For local arrays, use empty base indices (direct access)
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+
+        // 输出数组大小和冒号
+        self.env.capture_output(&format!("{}:", n));
+
+        // 输出数组元素
+        for i in 0..n {
+            let mut full_indices = base_indices.clone();
+            full_indices.push(i as u32);
+            let element = self.env.memory.load(memory_id, &full_indices, 0)?;
+            if let RuntimeElement::Int32(value) = element {
+                self.env.capture_output(&format!(" {}", value));
+            }
+        }
+        self.env.capture_output("\n");
+
+        Ok(())
+    }
+
     fn runtime_putfarray(&mut self, n: i32, ptr_data: &RuntimeValue) -> CEResult<()> {
         let (memory_id, base_indices) = match ptr_data {
             RuntimeValue::ArrayPtr {
@@ -1566,6 +2175,73 @@ impl<'a> Executor<'a> {
                 return Err(CErr::runtime_err("Expected ArrayPtr for putfarray"));
             }
         };
+        // 输出数组大小和冒号
+        self.env.capture_output(&format!("{}:", n));
+
+        // 输出数组元素
+        for i in 0..n {
+            let mut full_indices = base_indices.clone();
+            full_indices.push(i as u32);
+            let element = self.env.memory.load(memory_id, &full_indices, 0)?;
+            if let RuntimeElement::Float32(value) = element {
+                // 按照C标准库printf(" %a", value)的格式输出十六进制浮点数
+                let hex_value = Self::format_hex_float(value);
+                self.env.capture_output(&format!(" {}", hex_value));
+            }
+        }
+        self.env.capture_output("\n");
+
+        Ok(())
+    }
+
+    fn runtime_putfarray_from_addr(
+        &mut self,
+        n: i32,
+        addr: i64,
+        object: &crate::ssa::ir::MemoryObject,
+    ) -> CEResult<()> {
+        // Handle putfarray with raw address (from address lowering pass)
+        // Use address arithmetic to find the proper memory ID instead of synthetic construction
+        let addr_val = RuntimeValue::Int64(addr);
+
+        // Find the correct memory ID using address arithmetic (same logic as load_with_addr/store_with_addr)
+        let memory_id = match addr_val {
+            RuntimeValue::Int64(addr) => {
+                let addr = addr as u64;
+                let mut found_mem_id: Option<super::memory::MemoryId> = None;
+
+                for existing_mem_id in self.env.memory.get_memory_ids() {
+                    if existing_mem_id.0 <= addr {
+                        if found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0 {
+                            found_mem_id = Some(existing_mem_id);
+                        }
+                    }
+                }
+
+                found_mem_id.ok_or_else(|| {
+                    CErr::runtime_err(format!(
+                        "Cannot find valid memory ID for putfarray address {}",
+                        addr
+                    ))
+                })?
+            }
+            _ => return Err(CErr::runtime_err("Invalid address type for putfarray")),
+        };
+
+        // Base indices depend on whether it's global or local
+        let base_indices = match object {
+            crate::ssa::ir::MemoryObject::Global { .. } => {
+                if addr == 0 {
+                    vec![0u32]
+                } else {
+                    vec![addr as u32]
+                }
+            }
+            crate::ssa::ir::MemoryObject::ArrayAlloc { .. }
+            | crate::ssa::ir::MemoryObject::StackSlot { .. } => Vec::new(),
+            _ => Vec::new(),
+        };
+
         // 输出数组大小和冒号
         self.env.capture_output(&format!("{}:", n));
 
@@ -1842,6 +2518,18 @@ impl<'a> Executor<'a> {
                             .unwrap()
                             .block_params
                             .insert((entry_block, idx as u32), arg_value.clone());
+                    }
+
+                    // Debug: trace tree function calls
+                    if target_func.name == "tree" {
+                        let arg_values: Vec<RuntimeValue> = function.dfg.value_vecs[*args]
+                            .iter()
+                            .map(|arg| self.env.get_value(*arg, &function.dfg))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        eprintln!(
+                            "DEBUG: Calling tree({:?}, {:?})",
+                            arg_values[0], arg_values[1]
+                        );
                     }
 
                     // 执行函数
