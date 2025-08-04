@@ -1,5 +1,6 @@
-;; 标准前置定义
-;;
+;; SSA IR 核心定义
+;; 
+;; 附录:
 ;; - 对于有Copy类型的使用 (type xxx extern (enum))
 ;; - 对于只有clone的类型使用 (type xxx (primitive xxx))
 
@@ -14,6 +15,7 @@
 ;; 额外定义的浮点, 否则 ISLE 内部使用 Ieee32/64
 (type f32 (primitive f32)) 
 (type f64 (primitive f64))
+(type Offset (primitive Offset))
 
 ;; refkey 类型
 (type Block (primitive Block))
@@ -24,6 +26,7 @@
 (type Global (primitive Global))
 (type FuncRef (primitive FuncRef))
 (type JumpTable (primitive JumpTable))
+(type StackSlot (primitive StackSlot))
 
 ;; 从值获得命令
 (decl def_inst (Inst) Value)
@@ -33,10 +36,10 @@
 (decl value_type (Type) Value)
 (extern extractor infallible value_type value_type)
 
-;; 获取非负u32
-(decl u32_nonnegative (u32) u32)
-(extern extractor u32_nonnegative u32_nonnegative)
-
+;; ISLE &[Value]
+(type ValueSlice (primitive ValueSlice))
+(decl value_vec_slice (ValueSlice) ValueVec)
+(extern extractor infallible value_vec_slice value_vec_slice)
 
 ;;===============================================
 ;; 类型系统
@@ -86,12 +89,16 @@
 (type MemoryObject extern
     (enum
         (ArrayAlloc (inst Inst))
+        (StackSlot (slot StackSlot))
         (Global (symbol Global))
         (FnParamUnknown (func FuncRef))
     ))
 
 ;; 内存令牌
 (type MemoryToken (primitive MemoryToken))
+
+;; 栈槽数据
+(type StackSlotData (primitive StackSlotData))
 
 ;;===============================================
 ;; 值系统
@@ -105,6 +112,7 @@
         (BlockParam (ty Type) (block Block) (idx u32))
         (GlobalSymbol (ty Type) (sym Global))
         (Alias (ty Type) (original Value))
+        (Union (ty Type) (x Value) (y Value))
     ))
 
 ;; 常量值
@@ -113,13 +121,10 @@
         (Unit)
         (Bool (val bool))
         (Int32 (val i32))
+        (Int64 (val i64))
         (Float32 (val f32))
+        (Float64 (val f64))
     ))
-
-;; ISLE &[Value]
-(type ValueSlice (primitive ValueSlice))
-(decl value_vec_slice (ValueSlice) ValueVec)
-(extern extractor infallible value_vec_slice value_vec_slice)
 
 
 ;;===============================================
@@ -127,7 +132,7 @@
 ;;===============================================
 
 ;; 二元运算符
-(type Op extern
+(type BinOp extern
     (enum
         ;; 整数运算
         (IAdd)
@@ -135,6 +140,13 @@
         (IMul)
         (IDiv)
         (IMod)
+        ;; 位运算
+        (IShl)
+        (IShr)
+        (ISar)
+        (IAnd)  ;; 位与 &
+        (IOr)   ;; 位或 |
+        (IXor)
         ;; 浮点运算
         (FAdd)
         (FSub)
@@ -149,8 +161,8 @@
         (Gt)
         (Ge)
         ;; 逻辑运算
-        (And)
-        (Or)
+        (And)   ;; &&
+        (Or)    ;; ||
     ))
 
 ;; 一元运算符
@@ -161,11 +173,12 @@
         (Not)
     ))
 
+
 ;; 指令定义
 (type InstructionData extern
     (enum 
         ;; 基本指令
-        (Binary (op Op) (lhs Value) (rhs Value))
+        (Binary (op BinOp) (lhs Value) (rhs Value))
         (Unary (op UnaryOp) (val Value))
         (Call (func FuncRef) (args ValueVec))
         (Cast (val Value) (to Type))
@@ -177,6 +190,12 @@
         (ArraySlice (ptr Value) (sdims ValueVec))
         (GlobalScalarGet (global Value) (token Value))
         (GlobalScalarSet (global Value) (value Value) (token Value))
+        
+        ;; 低级内存操作
+        (StackAddr (slot StackSlot))
+        (GlobalAddr (global Global))
+        (Load (addr Value) (offset Offset) (ty Type) (token Value))
+        (Store (addr Value) (offset Offset) (value Value) (ty Type) (token Value))
 
         ;; 终结指令
         (Jump (target BlockCall))
@@ -200,12 +219,14 @@
 (extern extractor infallible block_call_2 unpack_block_call_2)
 
 ;; 跳转表
-(type JumpTableData (primitive JumpTableData))
+(type JumpTableData extern (enum))
+
 
 ;;===============================================
 ;; Primitive Arithmetic
 ;;===============================================
 
+;; TODO ...
 
 ;;===============================================
 ;; 终结指令
@@ -236,3 +257,4 @@
     (inst_data_value (InstructionData.ReturnCall (value_vec_slice args) FN))
 )
 
+;; TODO ... 

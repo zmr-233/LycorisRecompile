@@ -1,5 +1,6 @@
 pub mod selection;
 
-use super::types::*;
+// selection.rs => use super::*
+use super::prog::*;
 use crate::prelude::*;
 use crate::ssa::ir::*;

@@ -1,0 +1,160 @@
+;; RISCV64 汇编核心定义
+;; 
+;; 附录:
+;; - 对于有Copy类型的使用 (type xxx extern (enum))
+;; - 对于只有clone的类型使用 (type xxx (primitive xxx))
+
+;;===============================================
+;; Primitive types && External types
+;;===============================================
+
+; (type Reg (primitive Reg)) 禁止直接暴露 -- 不应该直接访问X/V寄存器
+(type XReg (primitive XReg))
+(type FReg (primitive FReg))
+(type Label extern (enum)) ;; 需要用引用
+(type Imm5 (primitive Imm5))
+(type Imm6 (primitive Imm6))
+(type Imm8 (primitive Imm8))
+(type Imm12 (primitive Imm12))
+(type Imm20 (primitive Imm20))
+(type UImm20 (primitive UImm20))
+(type Imm64 (primitive Imm64))
+
+
+;;===============================================
+;; 指令定义
+;;===============================================
+
+(type MInst extern
+    (enum
+        ;; 整数加载/存储
+        (Li (rd XReg) (imm Imm64))           ;; li rd, imm (lui+addi)
+        (La (rd XReg) (label Label))         ;; la rd, label (auipc+addi)
+        (Lw (rd XReg) (rs XReg) (offset Imm12))    ;; lw rd, offset(rs) 符号扩展
+        (Lwu (rd XReg) (rs XReg) (offset Imm12))   ;; lwu rd, offset(rs) 零扩展
+        (Ld (rd XReg) (rs XReg) (offset Imm12))    ;; ld rd, offset(rs)
+        (Sw (rs2 XReg) (rs1 XReg) (offset Imm12))  ;; sw rs2, offset(rs1)
+        (Sd (rs2 XReg) (rs1 XReg) (offset Imm12))  ;; sd rs2, offset(rs1)
+        (Mv (rd XReg) (rs XReg))                    ;; mv rd, rs (addi rd, rs, 0)
+        
+        ;; 符号扩展
+        (Sextw (rd XReg) (rs XReg))          ;; sext.w rd, rs (addiw rd, rs, 0)
+        
+        ;; I64 算术
+        (Add (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Addi (rd XReg) (rs XReg) (imm Imm12))
+        (Sub (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Mul (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Div (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Rem (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Divu (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Remu (rd XReg) (rs1 XReg) (rs2 XReg))
+        
+        ;; I32 算术
+        (Addw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Addiw (rd XReg) (rs XReg) (imm Imm12))
+        (Subw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Mulw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Divw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Remw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Divuw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Remuw (rd XReg) (rs1 XReg) (rs2 XReg))
+        
+        ;; 逻辑运算
+        (Xor (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Xori (rd XReg) (rs XReg) (imm Imm12))
+        (Or (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Ori (rd XReg) (rs XReg) (imm Imm12))
+        (And (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Andi (rd XReg) (rs XReg) (imm Imm12))
+        
+        ;; I64移位
+        (Sll (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Slli (rd XReg) (rs XReg) (shamt Imm6))   ;; 6位立即数
+        (Srl (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Srli (rd XReg) (rs XReg) (shamt Imm6))   ;; 6位立即数
+        (Sra (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Srai (rd XReg) (rs XReg) (shamt Imm6))   ;; 6位立即数
+
+        ;; I32移位
+        (Sllw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Slliw (rd XReg) (rs XReg) (shamt Imm5))
+        (Srlw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Srliw (rd XReg) (rs XReg) (shamt Imm5))
+        (Sraw (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Sraiw (rd XReg) (rs XReg) (shamt Imm5))
+        
+        ;; I64比较
+        (Slt (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Slti (rd XReg) (rs XReg) (imm Imm12))
+        (Sltu (rd XReg) (rs1 XReg) (rs2 XReg))
+        (Sltiu (rd XReg) (rs XReg) (imm Imm12))
+        (Seqz (rd XReg) (rs XReg))                 ;; sltiu rd, rs, 1
+        (Snez (rd XReg) (rs XReg))                 ;; sltu rd, zero, rs
+        
+        ;; 浮点加载/存储
+        (Flw (fd FReg) (rs XReg) (offset Imm12))
+        (Fld (fd FReg) (rs XReg) (offset Imm12))
+        (Fsw (fs FReg) (rs XReg) (offset Imm12))
+        (Fsd (fs FReg) (rs XReg) (offset Imm12))
+        (FmvS (fd FReg) (fs FReg))                 ;; fmv.s fd, fs (fsgnj.s fd, fs, fs)
+        (FmvD (fd FReg) (fs FReg))                 ;; fmv.d fd, fs (fsgnj.d fd, fs, fs)
+        
+        ;; 整数/浮点转换
+        (FcvtSW (fd FReg) (rs XReg))               ;; fcvt.s.w fd, rs (i32 -> f32)
+        (FcvtSWu (fd FReg) (rs XReg))              ;; fcvt.s.wu fd, rs (u32 -> f32)
+        (FcvtSL (fd FReg) (rs XReg))               ;; fcvt.s.l fd, rs (i64 -> f32)
+        (FcvtSLu (fd FReg) (rs XReg))              ;; fcvt.s.lu fd, rs (u64 -> f32)
+        (FcvtDW (fd FReg) (rs XReg))               ;; fcvt.d.w fd, rs (i32 -> f64)
+        (FcvtDWu (fd FReg) (rs XReg))              ;; fcvt.d.wu fd, rs (u32 -> f64)
+        (FcvtDL (fd FReg) (rs XReg))               ;; fcvt.d.l fd, rs (i64 -> f64)
+        (FcvtDLu (fd FReg) (rs XReg))              ;; fcvt.d.lu fd, rs (u64 -> f64)
+        
+        (FcvtWS (rd XReg) (fs FReg))               ;; fcvt.w.s rd, fs, rtz (f32 -> i32)
+        (FcvtWuS (rd XReg) (fs FReg))              ;; fcvt.wu.s rd, fs, rtz (f32 -> u32)
+        (FcvtLS (rd XReg) (fs FReg))               ;; fcvt.l.s rd, fs, rtz (f32 -> i64)
+        (FcvtLuS (rd XReg) (fs FReg))              ;; fcvt.lu.s rd, fs, rtz (f32 -> u64)
+        (FcvtWD (rd XReg) (fs FReg))               ;; fcvt.w.d rd, fs, rtz (f64 -> i32)
+        (FcvtWuD (rd XReg) (fs FReg))              ;; fcvt.wu.d rd, fs, rtz (f64 -> u32)
+        (FcvtLD (rd XReg) (fs FReg))               ;; fcvt.l.d rd, fs, rtz (f64 -> i64)
+        (FcvtLuD (rd XReg) (fs FReg))              ;; fcvt.lu.d rd, fs, rtz (f64 -> u64)
+        
+        ;; 浮点转换
+        (FcvtSD (fd FReg) (fs FReg))               ;; fcvt.s.d fd, fs (f64 -> f32)
+        (FcvtDS (fd FReg) (fs FReg))               ;; fcvt.d.s fd, fs (f32 -> f64)
+        
+        ;; F32算术
+        (FaddS (fd FReg) (fs1 FReg) (fs2 FReg))
+        (FsubS (fd FReg) (fs1 FReg) (fs2 FReg))
+        (FmulS (fd FReg) (fs1 FReg) (fs2 FReg))
+        (FdivS (fd FReg) (fs1 FReg) (fs2 FReg))
+        (FeqS (rd XReg) (fs1 FReg) (fs2 FReg))
+        (FltS (rd XReg) (fs1 FReg) (fs2 FReg))
+        (FleS (rd XReg) (fs1 FReg) (fs2 FReg))
+        (FnegS (fd FReg) (fs FReg))                ;; fneg.s fd, fs (fsgnjn.s fd, fs, fs)
+        
+        ;; F64算术
+        (FaddD (fd FReg) (fs1 FReg) (fs2 FReg))
+        (FsubD (fd FReg) (fs1 FReg) (fs2 FReg))
+        (FmulD (fd FReg) (fs1 FReg) (fs2 FReg))
+        (FdivD (fd FReg) (fs1 FReg) (fs2 FReg))
+        (FeqD (rd XReg) (fs1 FReg) (fs2 FReg))
+        (FltD (rd XReg) (fs1 FReg) (fs2 FReg))
+        (FleD (rd XReg) (fs1 FReg) (fs2 FReg))
+        (FnegD (fd FReg) (fs FReg))                ;; fneg.d fd, fs (fsgnjn.d fd, fs, fs)
+        
+        ;; 控制流
+        (J (label Label))                          ;; j label (jal zero, label)
+        (Call (label Label))                       ;; call label (jal ra, label)
+        (Ret)                                      ;; ret (jalr zero, ra, 0)
+        (Beq (rs1 XReg) (rs2 XReg) (label Label))
+        (Bne (rs1 XReg) (rs2 XReg) (label Label))
+        (Blt (rs1 XReg) (rs2 XReg) (label Label))
+        (Bge (rs1 XReg) (rs2 XReg) (label Label))
+        (Bltu (rs1 XReg) (rs2 XReg) (label Label))
+        (Bgeu (rs1 XReg) (rs2 XReg) (label Label))
+        
+        ;; 其他
+        (Nop)                                      ;; nop (addi zero, zero, 0)
+        (Fence)                                    ;; fence iorw, iorw
+    ))

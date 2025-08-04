@@ -1,7 +1,5 @@
-pub mod asm;
 pub mod generated;
-pub mod lowering;
-pub mod types;
+pub mod prog;
 
 use crate::prelude::*;
 
