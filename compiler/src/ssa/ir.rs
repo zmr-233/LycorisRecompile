@@ -20,8 +20,20 @@
 //!     - Call: 是潜在的状态修改操作, 消费其ptr参数对应的所有 MemToken, 并(在保守情况下)为它们各自产生一个新的 MemToken 作为返回值
 //!         函数调用带有约定: 所有传入的指针必须紧随其后传入内存令牌，形成: ret_val, token1', token2', ..., tokenX' = Call @func(..., ptr1, token1, ptr2, token2, ...., ptrX, tokenX)
 //!         为了简单起见，Call会返回每一个传入ptr的token，而且不会传入/传出全局变量的token
+//! - 低级内存操作语义 (Phase 2引入):
+//!     - StackAddr/GlobalAddr: 获取栈槽/全局变量的地址，返回I64类型地址值
+//!     - Load: 从地址加载值，消费内存令牌确保正确的内存状态
+//!     - Store: 向地址存储值，消费并产生新的内存令牌，更新内存状态版本
 //! - 数组显式展平为一维内存条带: 所有数组仍然被看作一维内存条带模型，多维索引的地址计算在后端处理, 不会出现嵌套指针, ArrayPtr的类型dims携带维度信息
-//! - 封装低级内存操作: 无低级的 Load/Store/GetElemPtr, 仅使用高级的数组操作，提供 ArrayAlloc/ArrayGet/ArrayPut/ArraySlice 来处理数组元素
+//! - 两阶段内存操作设计:
+//!     - Phase 1 (opts1): 使用高级数组操作 ArrayAlloc/ArrayGet/ArrayPut/ArraySlice，保持内存令牌语义
+//!     - Phase 2 (opts2): 地址展开将高级操作转换为低级操作 StackAddr/GlobalAddr/Load/Store
+//!         - ArrayAlloc 被转换为 StackSlot + StackAddr，本质上是换汤不换药，StackSlot 仍保留了完整的类型和初始化信息
+//!         - ArrayInit (尽管是 ValueVec 但保证全部元素为常量) 会在后端替换为高效的 memset/memcpy 指令
+//!     - 重要: ArrayXXX 操作和 Load/Store 操作在 IR 层面被视为两套完全独立的平行语义
+//!         - 即使底层实现相同，它们在 IR 中互不相交，绝对禁止在非转换期间混用
+//!         - 只有 addr_expand pass 负责从高级到低级的单向转换
+//!         - 保留 ArrayAlloc 可为未来 malloc 产生的堆数组做准备
 //!     ArrayGet 被设计为加载索引值，只返回基本元素类型; 而数组切片则必须要使用 ArraySlice
 //! - 全局变量对应唯一的内存对象: 每个全局变量都定义一个唯一的 MemoryObject, 对全局变量的访问也必须通过传递其对应的MemToken来进行
 //!     - 将全局标量视作 int a[1] 的特殊数组，意味着所有 Global 都使用 ArrayInit 来进行初始化, 但只能通过 GlobalScalarGet/Set 来操作
@@ -126,17 +138,6 @@
 
 use crate::prelude::*;
 use core::fmt;
-
-/// 函数调用规范
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CallConv {
-    /// 标准 C 调用规范
-    C,
-    /// 快速调用规范（寄存器优先）
-    Fast,
-    /// C 可变参数调用规范（如 printf）
-    CVarArgs,
-}
 
 /// 别名
 pub type ValueVecData = Vec<ValueData>;
@@ -605,16 +606,16 @@ pub enum InstructionData {
     /// 内存加载
     Load {
         addr: Value,    // 内存地址 -- 必须是I64
-        offset: Offset, // 偏移量 -- 为了适应RISCV架构，尽量是小常量
+        offset: Offset, // 偏移量 -- 为了适应RISCV架构，尽量是小常量 TODO: 目前强制为0
         ty: Type,       // 加载的类型
         token: Value,   // 内存令牌
     },
     /// 内存存储 -- 产生一个内存令牌
     Store {
-        addr: Value,    // 内存地址 -- 必须是I64
-        offset: Offset, // 偏移量 -- 为了适应RISCV架构，尽量是小常量
-        value: Value,   // 要存储的值
-        token: Value,   // 内存令牌
+        addr: Value,
+        offset: Offset,
+        value: Value,
+        token: Value,
     },
 
     // === 全局标量操作 ===
