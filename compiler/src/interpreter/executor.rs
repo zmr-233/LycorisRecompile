@@ -1875,7 +1875,7 @@ impl<'a> Executor<'a> {
                 }
             }
             _ => {
-                return Err(CErr::runtime_err(&format!(
+                return Err(CErr::runtime_err(format!(
                     "getarray_from_addr: Unsupported memory object type: {:?}",
                     object
                 )));
@@ -2101,7 +2101,7 @@ impl<'a> Executor<'a> {
         // Use address arithmetic to find the proper memory ID instead of synthetic construction
         let addr_val = RuntimeValue::Int64(addr);
         let dummy_token = RuntimeValue::MemToken {
-            object: object.clone(),
+            object: *object,
             version: 0,
         };
 
@@ -2112,10 +2112,10 @@ impl<'a> Executor<'a> {
                 let mut found_mem_id: Option<super::memory::MemoryId> = None;
 
                 for existing_mem_id in self.env.memory.get_memory_ids() {
-                    if existing_mem_id.0 <= addr {
-                        if found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0 {
-                            found_mem_id = Some(existing_mem_id);
-                        }
+                    if existing_mem_id.0 <= addr
+                        && (found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0)
+                    {
+                        found_mem_id = Some(existing_mem_id);
                     }
                 }
 
@@ -2211,10 +2211,10 @@ impl<'a> Executor<'a> {
                 let mut found_mem_id: Option<super::memory::MemoryId> = None;
 
                 for existing_mem_id in self.env.memory.get_memory_ids() {
-                    if existing_mem_id.0 <= addr {
-                        if found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0 {
-                            found_mem_id = Some(existing_mem_id);
-                        }
+                    if existing_mem_id.0 <= addr
+                        && (found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0)
+                    {
+                        found_mem_id = Some(existing_mem_id);
                     }
                 }
 

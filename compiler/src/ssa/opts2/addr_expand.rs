@@ -199,7 +199,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                     | InstructionData::ArraySlice { .. }
                     | InstructionData::GlobalScalarGet { .. }
                     | InstructionData::GlobalScalarSet { .. } => {
-                        instructions_to_process.push((block, inst, inst_data.clone()));
+                        instructions_to_process.push((block, inst, *inst_data));
                     }
                     _ => {}
                 }
@@ -549,7 +549,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         _token: Value,
         state: &mut ExpanderState,
     ) {
-        let value_data = cursor.func.dfg.valuedata(global).clone();
+        let value_data = *cursor.func.dfg.valuedata(global);
         let global_sym = if let ValueData::GlobalSymbol { sym, .. } = value_data {
             sym
         } else {
@@ -584,7 +584,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         _token: Value,
         state: &mut ExpanderState,
     ) {
-        let value_data = cursor.func.dfg.valuedata(global).clone();
+        let value_data = *cursor.func.dfg.valuedata(global);
         let global_sym = if let ValueData::GlobalSymbol { sym, .. } = value_data {
             sym
         } else {
@@ -619,7 +619,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         let token = Self::resolve_value(token, state);
 
         // 处理全局符号
-        let value_data = cursor.func.dfg.valuedata(ptr).clone();
+        let value_data = *cursor.func.dfg.valuedata(ptr);
         if let ValueData::GlobalSymbol { sym, .. } = value_data {
             let global_addr_inst = cursor.ins().global_addr(sym);
             let addr = cursor.func.dfg.inst_results(global_addr_inst)[0];
@@ -668,7 +668,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
             }
 
             // 优化：如果索引是常量0，跳过整个偏移计算
-            let value_data = cursor.func.dfg.valuedata(index).clone();
+            let value_data = *cursor.func.dfg.valuedata(index);
             match value_data {
                 ValueData::Const {
                     c: ConstValue::Int32 { val: 0 },
@@ -708,7 +708,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
 
         for (i, &index) in indices.iter().enumerate() {
             // 优化：如果索引是常量0，跳过整个偏移计算
-            let value_data = cursor.func.dfg.valuedata(index).clone();
+            let value_data = *cursor.func.dfg.valuedata(index);
             match value_data {
                 ValueData::Const {
                     c: ConstValue::Int32 { val: 0 },

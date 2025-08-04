@@ -391,7 +391,7 @@ impl MemoryManager {
         match &slot_data.init {
             ArrayInit::List { .. } => {
                 self.pending_stack_inits
-                    .insert(slot, (mem_id, slot_data.init.clone()));
+                    .insert(slot, (mem_id, slot_data.init));
             }
             _ => {
                 // ArrayInit::Zero and ArrayInit::Undef don't need runtime values
@@ -449,7 +449,7 @@ impl MemoryManager {
                                     RuntimeValue::Float32(v) => RuntimeElement::Float32(v),
                                     RuntimeValue::Bool(v) => RuntimeElement::Bool(v),
                                     _ => {
-                                        return Err(CErr::runtime_err(&format!(
+                                        return Err(CErr::runtime_err(format!(
                                             "Invalid value type for array initialization: {:?}",
                                             runtime_val
                                         )));
@@ -480,7 +480,7 @@ impl MemoryManager {
         token: RuntimeValue,
     ) -> CEResult<RuntimeValue> {
         let (mem_id, base_offset) = match addr {
-            RuntimeValue::Address(addr) => (MemoryId(addr as u64), 0),
+            RuntimeValue::Address(addr) => (MemoryId(addr), 0),
             RuntimeValue::Int64(addr) => {
                 // For low-level address operations from stack_addr/global_addr
                 let addr = addr as u64;
@@ -490,10 +490,10 @@ impl MemoryManager {
 
                 // Check memory IDs in descending order to find the correct base
                 for existing_mem_id in self.get_memory_ids() {
-                    if existing_mem_id.0 <= addr {
-                        if found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0 {
-                            found_mem_id = Some(existing_mem_id);
-                        }
+                    if existing_mem_id.0 <= addr
+                        && (found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0)
+                    {
+                        found_mem_id = Some(existing_mem_id);
                     }
                 }
 
@@ -548,7 +548,7 @@ impl MemoryManager {
         token: RuntimeValue,
     ) -> CEResult<RuntimeValue> {
         let (mem_id, base_offset) = match addr {
-            RuntimeValue::Address(addr) => (MemoryId(addr as u64), 0),
+            RuntimeValue::Address(addr) => (MemoryId(addr), 0),
             RuntimeValue::Int64(addr) => {
                 // For low-level address operations from stack_addr/global_addr
                 let addr = addr as u64;
@@ -558,10 +558,10 @@ impl MemoryManager {
 
                 // Check memory IDs in descending order to find the correct base
                 for existing_mem_id in self.get_memory_ids() {
-                    if existing_mem_id.0 <= addr {
-                        if found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0 {
-                            found_mem_id = Some(existing_mem_id);
-                        }
+                    if existing_mem_id.0 <= addr
+                        && (found_mem_id.is_none() || existing_mem_id.0 > found_mem_id.unwrap().0)
+                    {
+                        found_mem_id = Some(existing_mem_id);
                     }
                 }
 

@@ -96,7 +96,7 @@ struct InstAliasMapper<'a> {
     alias_map: &'a HashMap<Value, Value>,
 }
 
-impl<'a> InstructionMapper for InstAliasMapper<'a> {
+impl InstructionMapper for InstAliasMapper<'_> {
     fn map_value(&mut self, value: Value) -> Value {
         self.alias_map.get(&value).copied().unwrap_or(value)
     }
@@ -234,7 +234,7 @@ impl DataFlowGraph {
         // 3. 在指令中替换所有别名的使用 -- 已经包括了块参数的处理了
         let inst_keys: Vec<Inst> = self.insts.keys().collect();
         for inst in inst_keys {
-            let old_data = self.insts[inst].clone();
+            let old_data = self.insts[inst];
             let new_data = old_data.map(
                 &mut InstAliasMapper {
                     alias_map: &alias_map,
@@ -300,7 +300,7 @@ impl DataFlowGraph {
         for (value, value_data) in self.values.iter() {
             if let ValueData::Alias { original, .. } = value_data {
                 // 检查是否存在别名循环
-                if let None = maybe_resolve_aliases(&self.values, value) {
+                if maybe_resolve_aliases(&self.values, value).is_none() {
                     issues.push(format!("Alias cycle detected for value {:?}", value));
                 }
 

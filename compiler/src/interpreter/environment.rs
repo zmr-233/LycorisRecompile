@@ -484,7 +484,7 @@ impl Environment {
                             ConstValue::Float32 { val } => RuntimeValue::Float32(*val),
                             ConstValue::Float64 { val } => RuntimeValue::Float32(*val as f32), // 临时转换，可能丢失精度
                         };
-                        return Some(runtime_val);
+                        Some(runtime_val)
                     }
                     _ => {
                         // 检查局部变量
