@@ -34,6 +34,7 @@ impl ValueData {
             ValueData::BlockParam { ty, .. } => *ty,
             ValueData::GlobalSymbol { ty, .. } => *ty,
             ValueData::Alias { ty, .. } => *ty,
+            ValueData::Union { ty, .. } => *ty,
         }
     }
 

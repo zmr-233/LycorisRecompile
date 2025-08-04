@@ -134,6 +134,13 @@ impl<'a> FunctionFormatter<'a> {
             ValueData::Alias { original, .. } => {
                 format!("{} (alias)", self.format_value(*original))
             }
+            ValueData::Union { x, y, .. } => {
+                format!(
+                    "union({}, {})",
+                    self.format_value(*x),
+                    self.format_value(*y)
+                )
+            }
         }
     }
 

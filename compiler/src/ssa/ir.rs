@@ -392,6 +392,9 @@ pub enum ValueData {
     GlobalSymbol { ty: Type, sym: Global },
     /// 别名值
     Alias { ty: Type, original: Value },
+    /// Union -- 表示两个等价的值用于e-graph优化
+    #[strum(serialize = "union({x}, {y})")]
+    Union { ty: Type, x: Value, y: Value },
     // 不再有函数参数 -- 函数参数通过入口块块参数来处理
     // #[strum(serialize = "%arg{func}.{idx}")]
     // FnParam { ty: Type, func: FuncRef, idx: u32 },
