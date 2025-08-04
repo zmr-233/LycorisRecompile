@@ -618,6 +618,7 @@ pub enum InstructionData {
         addr: Value,
         offset: Offset,
         value: Value,
+        ty: Type, // 存储的类型
         token: Value,
     },
 
