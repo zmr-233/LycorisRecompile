@@ -1158,12 +1158,12 @@ fn parse_array_init_with_non_const_v2(
             let elem_ty = convert_base_type(array_ty.base);
 
             // 检查零初始化的几种情况：
-            // 1. 单个零值 {0} 且数组较大
-            if values.len() == 1 && is_zero_value(values[0], &builder.func.dfg) && total_size > 16 {
+            // 1. 单个零值 {0} - 无论数组大小都使用零初始化
+            if values.len() == 1 && is_zero_value(values[0], &builder.func.dfg) {
                 return Ok((ArrayInit::Zero, Vec::new()));
             }
 
-            // 2. 所有提供的值都是零且数组较大
+            // 2. 所有提供的值都是零 - 使用零初始化
             let mut all_zeros = true;
             for &val in &values {
                 if !is_zero_value(val, &builder.func.dfg) {
@@ -1172,7 +1172,7 @@ fn parse_array_init_with_non_const_v2(
                 }
             }
 
-            if all_zeros && values.len() < total_size && total_size > 64 {
+            if all_zeros {
                 return Ok((ArrayInit::Zero, Vec::new()));
             }
 
@@ -1386,12 +1386,12 @@ fn parse_array_init_with_non_const(
 
             // 否则按照原来的逻辑处理（全部是常量）
             // 检查零初始化的几种情况：
-            // 1. 单个零值 {0} 且数组较大
-            if values.len() == 1 && is_zero_value(values[0], &builder.func.dfg) && total_size > 16 {
+            // 1. 单个零值 {0} - 无论数组大小都使用零初始化
+            if values.len() == 1 && is_zero_value(values[0], &builder.func.dfg) {
                 return Ok((ArrayInit::Zero, Vec::new()));
             }
 
-            // 2. 所有提供的值都是零且数组较大
+            // 2. 所有提供的值都是零 - 使用零初始化
             let mut all_zeros = true;
             for &val in &values {
                 if !is_zero_value(val, &builder.func.dfg) {
@@ -1400,7 +1400,7 @@ fn parse_array_init_with_non_const(
                 }
             }
 
-            if all_zeros && values.len() < total_size && total_size > 64 {
+            if all_zeros {
                 return Ok((ArrayInit::Zero, Vec::new()));
             }
 
@@ -1541,7 +1541,7 @@ fn parse_array_init(
             let elem_ty = convert_base_type(array_ty.base);
 
             // 情况2: {0} 等价于零初始化
-            if values.len() == 1 && is_zero_value(values[0], &builder.func.dfg) && total_size > 16 {
+            if values.len() == 1 && is_zero_value(values[0], &builder.func.dfg) {
                 return Ok(ArrayInit::Zero);
             }
 
@@ -1554,8 +1554,8 @@ fn parse_array_init(
                 }
             }
 
-            // 如果所有值都是零且数组很大，使用零初始化
-            if all_zeros && values.len() < total_size && total_size > 64 {
+            // 如果所有值都是零，使用零初始化
+            if all_zeros {
                 return Ok(ArrayInit::Zero);
             }
 

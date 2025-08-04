@@ -258,15 +258,6 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
             if let Some(terminator) = self.func.layout.last_inst(block) {
                 let inst_data = &self.func.dfg.insts[terminator];
 
-                // Debug: Print all terminators
-                if block.index() == 122 {
-                    eprintln!(
-                        "DEBUG: Processing terminator in bb{}: {:?}",
-                        block.index(),
-                        inst_data
-                    );
-                }
-
                 // 检查是否是分支指令
                 match inst_data {
                     InstructionData::Jump { target } => {
@@ -278,26 +269,6 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                         // 检查并更新每个参数
                         for &arg in &self.func.dfg.value_vecs[args] {
                             let resolved_arg = Self::resolve_value(arg, state);
-
-                            // Debug: Print what we're resolving
-                            if target_block.index() == 2 {
-                                // bb2
-                                eprintln!(
-                                    "DEBUG: Resolving arg {:?} -> {:?} for jump to bb2",
-                                    arg, resolved_arg
-                                );
-                                if arg != resolved_arg {
-                                    eprintln!("  (changed!)");
-                                }
-                            }
-
-                            // Special debug for bb122
-                            if block.index() == 122 {
-                                eprintln!(
-                                    "DEBUG: bb122 -> bb2: Resolving arg {:?} -> {:?}",
-                                    arg, resolved_arg
-                                );
-                            }
 
                             updated_args.push(resolved_arg);
                             if resolved_arg != arg {
@@ -478,10 +449,6 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         state.value_remap.insert(old_result, new_token);
 
         // Debug: Track token updates
-        eprintln!(
-            "DEBUG: ArrayPut expanded - mapped {:?} -> {:?} (store token)",
-            old_result, new_token
-        );
 
         // 删除原指令
         cursor.remove_inst_and_step_back();
@@ -504,7 +471,17 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
 
         // 计算切片地址
         let slice_addr = if let Some(info) = state.ptr_info.get(&resolved_ptr).cloned() {
-            let new_addr = Self::calculate_address(cursor, base_addr, &sdims_vec, &info);
+            let offset_addr = Self::calculate_address(cursor, base_addr, &sdims_vec, &info);
+
+            // 即使偏移为0，也创建一个新的值来携带正确的类型信息
+            // 这避免了多个切片共享同一个地址值导致的类型信息覆盖问题
+            let new_addr = if offset_addr == base_addr {
+                // 创建一个 iadd 0 来产生新的值
+                let zero = cursor.ins().iconst64(0);
+                cursor.ins().iadd(base_addr, zero)
+            } else {
+                offset_addr
+            };
 
             // 创建新的指针信息（去掉前面的维度）
             let original_dims = &cursor.type_dims()[info.dims];
@@ -524,7 +501,15 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
 
             new_addr
         } else if let Some(info) = state.ptr_info.get(&ptr).cloned() {
-            let new_addr = Self::calculate_address(cursor, base_addr, &sdims_vec, &info);
+            let offset_addr = Self::calculate_address(cursor, base_addr, &sdims_vec, &info);
+
+            // 即使偏移为0，也创建一个新的值来携带正确的类型信息
+            let new_addr = if offset_addr == base_addr {
+                let zero = cursor.ins().iconst64(0);
+                cursor.ins().iadd(base_addr, zero)
+            } else {
+                offset_addr
+            };
 
             // 创建新的指针信息（去掉前面的维度）
             let original_dims = &cursor.type_dims()[info.dims];
@@ -682,10 +667,32 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                 continue;
             }
 
-            let stride_val = cursor.ins().iconst64(strides[i] as i64);
-            let index_i64 = cursor.ins().cast(index, Type::Int64);
-            let offset = cursor.ins().imul(index_i64, stride_val);
-            final_addr = cursor.ins().iadd(final_addr, offset);
+            // 优化：如果索引是常量0，跳过整个偏移计算
+            let value_data = cursor.func.dfg.valuedata(index).clone();
+            match value_data {
+                ValueData::Const {
+                    c: ConstValue::Int32 { val: 0 },
+                    ..
+                } => {
+                    // 索引为0，不需要任何偏移
+                    continue;
+                }
+                ValueData::Const {
+                    c: ConstValue::Int32 { val },
+                    ..
+                } => {
+                    // 索引是非0常量，直接计算偏移
+                    let offset_val = cursor.ins().iconst64((strides[i] as i64) * (val as i64));
+                    final_addr = cursor.ins().iadd(final_addr, offset_val);
+                }
+                _ => {
+                    // 索引不是常量，需要运行时计算
+                    let stride_val = cursor.ins().iconst64(strides[i] as i64);
+                    let index_i64 = cursor.ins().cast(index, Type::Int64);
+                    let offset = cursor.ins().imul(index_i64, stride_val);
+                    final_addr = cursor.ins().iadd(final_addr, offset);
+                }
+            }
         }
 
         final_addr
@@ -699,11 +706,33 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
     ) -> Value {
         let mut final_addr = base_addr;
 
-        for &index in indices {
-            let stride_val = cursor.ins().iconst64(4); // 假设4字节元素
-            let index_i64 = cursor.ins().cast(index, Type::Int64);
-            let offset = cursor.ins().imul(index_i64, stride_val);
-            final_addr = cursor.ins().iadd(final_addr, offset);
+        for (i, &index) in indices.iter().enumerate() {
+            // 优化：如果索引是常量0，跳过整个偏移计算
+            let value_data = cursor.func.dfg.valuedata(index).clone();
+            match value_data {
+                ValueData::Const {
+                    c: ConstValue::Int32 { val: 0 },
+                    ..
+                } => {
+                    // 索引为0，不需要任何偏移
+                    continue;
+                }
+                ValueData::Const {
+                    c: ConstValue::Int32 { val },
+                    ..
+                } => {
+                    // 索引是非0常量，直接计算偏移（假设4字节元素）
+                    let offset_val = cursor.ins().iconst64(4 * (val as i64));
+                    final_addr = cursor.ins().iadd(final_addr, offset_val);
+                }
+                _ => {
+                    // 索引不是常量，需要运行时计算
+                    let stride_val = cursor.ins().iconst64(4); // 假设4字节元素
+                    let index_i64 = cursor.ins().cast(index, Type::Int64);
+                    let offset = cursor.ins().imul(index_i64, stride_val);
+                    final_addr = cursor.ins().iadd(final_addr, offset);
+                }
+            }
         }
 
         final_addr
