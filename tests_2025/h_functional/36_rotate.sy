@@ -31,7 +31,7 @@ float my_cos(float x) { return my_sin(x + PI / 2); }
 int read_image() {
   /* 跳过PGM格式验证，直接读取尺寸数据 
      原代码: if (getch() != 80 || getch() != 50) return -1; 
-     由于输入解析的限制，我们信任输入格式正确 */
+     由于输入解析的限制，信任输入格式正确 */
   width = getint();
   height = getint();
   if (width > MAX_WIDTH || height > MAX_HEIGHT || getint() != 255) return -1;

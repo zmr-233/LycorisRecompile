@@ -59,6 +59,9 @@ new_key_type! {
     /// 强连通分量
     #[derive(RefUtils)]
     pub struct Scc;
+    /// 栈槽
+    #[derive(RefUtils)]
+    pub struct StackSlot;
 }
 
 #[derive(Debug, Clone)]

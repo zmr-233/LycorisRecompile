@@ -363,6 +363,11 @@ impl<'a> FuncCursor<'a> {
         self.ctx
     }
 
+    /// 获取类型维度池的不可变引用
+    pub fn type_dims(&self) -> &RefMap<U32OptVec, Vec<Option<u32>>> {
+        &self.ctx.type_dims
+    }
+
     pub fn function(&self) -> &Function {
         self.func
     }

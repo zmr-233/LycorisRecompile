@@ -1,12 +1,9 @@
 //! 解释器执行环境
 
+use super::memory::MemoryId;
 use crate::prelude::*;
 use crate::ssa::{
-    ctx::CoreContext,
-    dfg::DataFlowGraph,
-    function::Function,
-    globals::GlobalInit,
-    ir::*,
+    ctx::CoreContext, dfg::DataFlowGraph, function::Function, globals::GlobalInit, ir::*,
 };
 use std::collections::HashMap;
 
@@ -57,8 +54,14 @@ pub enum RuntimeValue {
     Bool(bool),
     /// 32位整数
     Int32(i32),
+    /// 64位整数
+    Int64(i64),
     /// 32位浮点数
     Float32(f32),
+    /// 64位浮点数
+    Float64(f64),
+    /// 内存地址
+    Address(u64),
     /// 数组指针
     ArrayPtr {
         memory_id: super::memory::MemoryId,
@@ -169,13 +172,8 @@ impl Environment {
                         .memory
                         .allocate_global(global_ref, elem_type, &dims, values)?;
 
-                    // 创建数组指针
-                    let ptr_value = RuntimeValue::ArrayPtr {
-                        memory_id,
-                        elem_type,
-                        dims: dims.to_vec(),
-                        base_indices: Vec::new(), // 原始数组没有基础索引
-                    };
+                    // 为了与address lowering兼容，存储Int64地址而不是ArrayPtr
+                    let addr_value = RuntimeValue::Int64(memory_id.0 as i64);
 
                     // 创建初始内存令牌
                     let token_value = RuntimeValue::MemToken {
@@ -183,8 +181,8 @@ impl Environment {
                         version: 0,
                     };
 
-                    // 存储全局变量的指针
-                    self.globals.insert(global_ref, ptr_value);
+                    // 存储全局变量的地址（兼容address lowering）
+                    self.globals.insert(global_ref, addr_value);
                     // 令牌通过特殊的全局符号值处理，在这里不需要额外存储
                 }
                 GlobalInit::Zero => {
@@ -213,19 +211,15 @@ impl Environment {
                         .memory
                         .allocate_global_zero(global_ref, elem_type, &dims)?;
 
-                    let ptr_value = RuntimeValue::ArrayPtr {
-                        memory_id,
-                        elem_type,
-                        dims: dims.to_vec(),
-                        base_indices: Vec::new(), // 原始数组没有基础索引
-                    };
+                    // 为了与address lowering兼容，存储Int64地址而不是ArrayPtr
+                    let addr_value = RuntimeValue::Int64(memory_id.0 as i64);
 
                     let token_value = RuntimeValue::MemToken {
                         object: MemoryObject::Global { symbol: global_ref },
                         version: 0,
                     };
 
-                    self.globals.insert(global_ref, ptr_value);
+                    self.globals.insert(global_ref, addr_value);
                     // 令牌通过特殊的全局符号值处理，在这里不需要额外存储
                 }
                 GlobalInit::Scalar(val) => {
@@ -246,19 +240,15 @@ impl Environment {
                         &[*val],
                     )?;
 
-                    let ptr_value = RuntimeValue::ArrayPtr {
-                        memory_id,
-                        elem_type,
-                        dims: vec![1],
-                        base_indices: Vec::new(), // 标量数组没有基础索引
-                    };
+                    // 为了与address lowering兼容，存储Int64地址而不是ArrayPtr
+                    let addr_value = RuntimeValue::Int64(memory_id.0 as i64);
 
                     let token_value = RuntimeValue::MemToken {
                         object: MemoryObject::Global { symbol: global_ref },
                         version: 0,
                     };
 
-                    self.globals.insert(global_ref, ptr_value);
+                    self.globals.insert(global_ref, addr_value);
                     // 令牌通过特殊的全局符号值处理，在这里不需要额外存储
                 }
             }
@@ -296,25 +286,99 @@ impl Environment {
 
     /// 获取值
     pub fn get_value(&self, value: Value, dfg: &DataFlowGraph) -> CEResult<RuntimeValue> {
-        let value_data = dfg.valuedata(value);
+        // 首先解析所有别名，确保使用的是最终的非别名值
+        let resolved_value = dfg.resolve_aliases(value);
+        let value_data = dfg.valuedata(resolved_value);
 
         match value_data {
             ValueData::Const { ty, c } => Ok(self.const_to_runtime(c)),
 
-            ValueData::Inst {   .. } => {
+            ValueData::Inst { .. } => {
                 let frame = self
                     .current_frame()
                     .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
 
-                // 多返回值指令的每个返回值都用相同的value存储
-                // 因为Value已经包含了idx信息来区分不同的返回值
-                let key = value;
+                // 尝试查找解析后的值
+                if let Some(runtime_value) = frame.locals.get(&resolved_value) {
+                    return Ok(runtime_value.clone());
+                }
 
-                frame
-                    .locals
-                    .get(&key)
-                    .cloned()
-                    .ok_or_else(|| CErr::runtime_err(format!("Value {:?} not found", value)))
+                // 如果解析后的值没找到，尝试查找原始值（向后兼容）
+                if resolved_value != value {
+                    if let Some(runtime_value) = frame.locals.get(&value) {
+                        return Ok(runtime_value.clone());
+                    }
+                }
+
+                // Check if this value represents an instruction that was removed during lowering
+                // In that case, we should look for its alias mapping
+                if let Some(ValueData::Inst { inst, idx, .. }) = dfg.all_values().get(value) {
+                    // This value was supposed to be an instruction result
+                    // but the instruction might have been removed during lowering
+                    eprintln!(
+                        "DEBUG: Value {:?} is instruction result {}[{}] but not found in locals",
+                        value, inst, idx
+                    );
+                    eprintln!("DEBUG: Current function: {:?}", frame.function.name);
+                    eprintln!("DEBUG: Current block: {:?}", frame.current_block);
+                    eprintln!("DEBUG: Next instruction index: {}", frame.next_inst);
+                    eprintln!("DEBUG: Checking if instruction {} exists in layout", inst);
+
+                    // Check if instruction exists in the layout of current function
+                    let mut inst_exists_in_current_func = false;
+                    for block in frame.function.layout.blocks() {
+                        for layout_inst in frame.function.layout.block_insts(block) {
+                            if layout_inst == *inst {
+                                inst_exists_in_current_func = true;
+                                break;
+                            }
+                        }
+                        if inst_exists_in_current_func {
+                            break;
+                        }
+                    }
+
+                    if !inst_exists_in_current_func {
+                        eprintln!(
+                            "DEBUG: Instruction {} does not exist in current function '{}' - this is a cross-function reference!",
+                            inst, frame.function.name
+                        );
+                    }
+
+                    if inst_exists_in_current_func {
+                        eprintln!(
+                            "DEBUG: Instruction {} exists in current function but value not in locals",
+                            inst
+                        );
+
+                        // Check what the current instruction (that's trying to use this value) is
+                        let current_block_insts: Vec<_> = frame
+                            .function
+                            .layout
+                            .block_insts(frame.current_block)
+                            .collect();
+                        if frame.next_inst < current_block_insts.len() {
+                            let current_inst = current_block_insts[frame.next_inst];
+                            let current_inst_data = &frame.function.dfg.insts[current_inst];
+                            eprintln!(
+                                "DEBUG: Current instruction {} is: {:?}",
+                                current_inst, current_inst_data
+                            );
+                        }
+
+                        // Check what instruction 2 actually is
+                        let inst_data = &frame.function.dfg.insts[*inst];
+                        eprintln!(
+                            "DEBUG: Instruction {} (that should have produced Value(5v1)) is: {:?}",
+                            inst, inst_data
+                        );
+                    }
+                }
+
+                Err(CErr::runtime_err(format!(
+                    "Value {:?} (resolved from {:?}) not found in locals",
+                    resolved_value, value
+                )))
             }
 
             ValueData::BlockParam { block, idx, .. } => {
@@ -352,14 +416,19 @@ impl Environment {
                     }
                     _ => {
                         // 返回全局变量的数组指针
-                        self.globals.get(sym).cloned().ok_or_else(|| {
-                            CErr::runtime_err(format!("Global {:?} not found", sym))
-                        })
+                        self.globals
+                            .get(sym)
+                            .cloned()
+                            .ok_or_else(|| CErr::runtime_err(format!("Global {:?} not found", sym)))
                     }
                 }
             }
 
-            ValueData::Alias { original, .. } => self.get_value(*original, dfg),
+            ValueData::Alias { original, .. } => {
+                // 这种情况不应该发生，因为已经解析了别名
+                // 但为了安全起见，递归查找
+                self.get_value(*original, dfg)
+            }
         }
     }
 
@@ -369,7 +438,72 @@ impl Environment {
             .current_frame_mut()
             .ok_or_else(|| CErr::runtime_err("No active call frame"))?;
 
-        frame.locals.insert(value, runtime_value);
+        // 存储原始值
+        frame.locals.insert(value, runtime_value.clone());
+
+        // 解析别名并在不同的情况下也存储
+        let resolved_value = frame.function.dfg.resolve_aliases(value);
+        if resolved_value != value {
+            frame.locals.insert(resolved_value, runtime_value);
+        }
+
+        // 尝试初始化任何待初始化的StackSlot
+        self.try_initialize_pending_stack_slots()?;
+
+        Ok(())
+    }
+
+    /// 尝试初始化所有待初始化的StackSlot
+    fn try_initialize_pending_stack_slots(&mut self) -> CEResult<()> {
+        // 收集所有待初始化的StackSlot
+        let pending_slots = self.memory.pending_stack_slots();
+
+        if pending_slots.is_empty() {
+            return Ok(());
+        }
+
+        // 获取当前帧信息（避免借用冲突）
+        let (locals_map, dfg) = if let Some(frame) = self.current_frame() {
+            (frame.locals.clone(), frame.function.dfg.clone())
+        } else {
+            return Ok(());
+        };
+
+        for slot in pending_slots {
+            let get_value = |val: Value| {
+                // 首先检查是否是常量值
+                let resolved_val = dfg.resolve_aliases(val);
+                let value_data = dfg.valuedata(resolved_val);
+                match value_data {
+                    ValueData::Const { c, .. } => {
+                        let runtime_val = match c {
+                            ConstValue::Unit => RuntimeValue::Unit,
+                            ConstValue::Bool { val } => RuntimeValue::Bool(*val),
+                            ConstValue::Int32 { val } => RuntimeValue::Int32(*val),
+                            ConstValue::Int64 { val } => RuntimeValue::Int64(*val),
+                            ConstValue::Float32 { val } => RuntimeValue::Float32(*val),
+                            ConstValue::Float64 { val } => RuntimeValue::Float32(*val as f32), // 临时转换，可能丢失精度
+                        };
+                        Some(runtime_val)
+                    }
+                    _ => {
+                        // 检查局部变量
+                        if let Some(runtime_val) = locals_map.get(&val) {
+                            return Some(runtime_val.clone());
+                        }
+                        if resolved_val != val {
+                            if let Some(runtime_val) = locals_map.get(&resolved_val) {
+                                return Some(runtime_val.clone());
+                            }
+                        }
+                        None
+                    }
+                }
+            };
+            self.memory
+                .try_initialize_stack_slot(slot, &dfg, get_value)?;
+        }
+
         Ok(())
     }
 
@@ -379,7 +513,7 @@ impl Environment {
             ConstValue::Unit => RuntimeValue::Unit,
             ConstValue::Bool { val } => RuntimeValue::Bool(*val),
             ConstValue::Int32 { val } => RuntimeValue::Int32(*val),
-            ConstValue::Int64 { val } => RuntimeValue::Int32(*val as i32), // 临时转换，可能溢出
+            ConstValue::Int64 { val } => RuntimeValue::Int64(*val),
             ConstValue::Float32 { val } => RuntimeValue::Float32(*val),
             ConstValue::Float64 { val } => RuntimeValue::Float32(*val as f32), // 临时转换，可能丢失精度
         }
@@ -414,5 +548,73 @@ impl Environment {
     /// 获取所有捕获的输出
     pub fn get_captured_output(&self) -> &str {
         &self.captured_output
+    }
+
+    // === 低级内存操作辅助函数 ===
+
+    pub fn get_stack_addr(
+        &mut self,
+        slot: StackSlot,
+        stack_slots: &StackSlots,
+    ) -> CEResult<(RuntimeValue, RuntimeValue)> {
+        let (addr, token) = self.memory.allocate_stack_slot(slot, stack_slots)?;
+        Ok((RuntimeValue::Int64(addr as i64), token))
+    }
+
+    pub fn get_global_addr(&self, global: Global) -> CEResult<(RuntimeValue, RuntimeValue)> {
+        let ptr_val = self
+            .globals
+            .get(&global)
+            .ok_or_else(|| CErr::runtime_err("Global not found"))?;
+        match ptr_val {
+            RuntimeValue::Address(addr) => {
+                // 已经是地址类型（旧的低级表示），转换为Int64
+                let mem_obj = MemoryObject::Global { symbol: global };
+                let version = self
+                    .memory
+                    .get_memory_version_by_object(&mem_obj)
+                    .unwrap_or((MemoryId(0), 0))
+                    .1;
+                let token = RuntimeValue::MemToken {
+                    object: mem_obj,
+                    version,
+                };
+                Ok((RuntimeValue::Int64(*addr as i64), token))
+            }
+            RuntimeValue::Int64(addr) => {
+                // 新的地址表示（与address lowering兼容）
+                let mem_obj = MemoryObject::Global { symbol: global };
+                let version = self
+                    .memory
+                    .get_memory_version_by_object(&mem_obj)
+                    .map(|(_, version)| version)
+                    .unwrap_or(0);
+                let token = RuntimeValue::MemToken {
+                    object: mem_obj,
+                    version,
+                };
+                Ok((RuntimeValue::Int64(*addr), token))
+            }
+            RuntimeValue::ArrayPtr { memory_id, .. } => {
+                // 向后兼容：数组指针类型（应该很少见了）
+                let mem_obj = MemoryObject::Global { symbol: global };
+                let version = self
+                    .memory
+                    .get_memory_version_by_object(&mem_obj)
+                    .map(|(_, version)| version)
+                    .unwrap_or(0);
+                let token = RuntimeValue::MemToken {
+                    object: mem_obj,
+                    version,
+                };
+                // 将 MemoryId 转换为 Int64 地址：直接使用分配的 memory_id
+                let addr = RuntimeValue::Int64(memory_id.0 as i64);
+                Ok((addr, token))
+            }
+            _ => Err(CErr::runtime_err(format!(
+                "Global {:?} is not a valid address type: {:?}",
+                global, ptr_val
+            ))),
+        }
     }
 }

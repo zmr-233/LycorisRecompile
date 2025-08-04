@@ -1,7 +1,8 @@
 //! 函数内联
 
-use super::{ctx::*, cursor::*, dfg::*, function::*, ir::*, ir_impl::*};
+use super::{ctx::*, cursor::*, dfg::*, function::*, ir::*};
 use crate::prelude::*;
+use crate::ssa::ir_impl::InstructionMapper;
 use std::collections::{HashMap, HashSet};
 
 /// 执行函数内联
@@ -553,7 +554,7 @@ fn fixup_inst_that_returns(
         .collect();
 
     // **修复**: 对于所有返回指令，只传递return_block期待的参数数量
-    // 我们需要查看return_block的参数数量，而不是caller函数签名的返回值数量
+    // 需要查看return_block的参数数量，而不是caller函数签名的返回值数量
     let expected_return_count = func.dfg.block_params(return_block).len();
     let filtered_return_values: Vec<Value> = caller_return_values
         .into_iter()
