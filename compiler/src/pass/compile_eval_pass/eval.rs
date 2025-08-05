@@ -155,7 +155,7 @@ impl<'a> Evaluator<'a> {
 
                 compiler_log!(trace, stage, "Evaluating inst {:?}: {:?}", inst_ref, inst);
 
-                // --- 关键修复：捕获指令执行前的状态 ---
+                // --- 捕获指令执行前的状态 ---
                 let block_before_eval = frame.current_block;
 
                 if let Some(result) = self.eval_inst(inst_ref, &inst, &mut frame)? {
@@ -165,7 +165,7 @@ impl<'a> Evaluator<'a> {
                     compiler_log!(trace, stage, "  -> No result produced.");
                 }
 
-                // --- 关键修复：只有在没有发生块内跳转时才递增指令索引 ---
+                // --- 只有在没有发生块内跳转时才递增指令索引 ---
                 // 如果 eval_inst 改变了当前块 (例如，通过我们的快进优化),
                 // 那么 inst_idx 已经被 enter_new_block 重置为 0，我们不应该再递增它。
                 if frame.current_block == block_before_eval {
@@ -238,7 +238,7 @@ impl<'a> Evaluator<'a> {
         let stage = CompilerStage::SSAOpt;
         match inst {
             Instruction::Op { ty, op, vals } => {
-                // --- 关键修复：为指针到指针的 Bitcast 添加特例处理 ---
+                // --- 为指针到指针的 Bitcast 添加特例处理 ---
                 // 这种 Bitcast 的值就是它自身，以保留其新的类型信息，
                 // 这对于后续的 GEP 等操作至关重要。
                 if *op == Op::Bitcast {
@@ -250,7 +250,7 @@ impl<'a> Evaluator<'a> {
                         return Ok(Some(Value::InstValue(inst_ref)));
                     }
                 }
-                // --- 修复结束 ---
+                // ---  ---
 
                 compiler_log!(trace, stage, "  [Op] op: {:?}, vals: {:?}", op, vals);
                 self.eval_op(*op, vals, *ty, frame).map(Some)

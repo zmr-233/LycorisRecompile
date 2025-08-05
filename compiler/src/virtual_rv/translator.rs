@@ -598,9 +598,9 @@ impl<'a> FunctionTranslator<'a> {
                 insts.push(vr::VirtRvInst::FcvtSW(dest.as_fslot(), s));
             }
             Op::D2I(mode) => {
-                // --- 关键修复：捕获 mode ---
+                // --- 捕获 mode ---
                 let s = self.materialize_float_operand(&vals[0], insts)?;
-                // --- 关键修复：将 mode 传递给指令 ---
+                // --- 将 mode 传递给指令 ---
                 insts.push(vr::VirtRvInst::FcvtWS(dest.as_slot(), s, mode));
             }
             _ => {
@@ -753,7 +753,7 @@ impl<'a> FunctionTranslator<'a> {
                         temp_insts.push(vr::VirtRvInst::FmvS(ret_fslot, src_fslot));
                         (None, Some(ret_fslot))
                     } else {
-                        // --- 关键修复：为整数返回值引入显式移动 ---
+                        // --- 为整数返回值引入显式移动 ---
                         // 1. 物化原始的返回值，它具有较长的生命周期。
                         let src_slot = self.materialize_int_operand(&v, &mut temp_insts)?;
                         // 2. 创建一个新的、生命周期极短的虚拟寄存器，专门用于 ret 指令。

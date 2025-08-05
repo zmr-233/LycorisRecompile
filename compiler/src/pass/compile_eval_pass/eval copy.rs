@@ -227,8 +227,8 @@ impl<'a> Evaluator<'a> {
     ) -> Result<Option<Value>, EvalError> {
         let stage = CompilerStage::SSAOpt;
         match inst {
-              Instruction::Op { ty, op, vals } => {
-                // --- 关键修复：为指针到指针的 Bitcast 添加特例处理 ---
+            Instruction::Op { ty, op, vals } => {
+                // --- 为指针到指针的 Bitcast 添加特例处理 ---
                 // 这种 Bitcast 的值就是它自身，以保留其新的类型信息，
                 // 这对于后续的 GEP 等操作至关重要。
                 if *op == Op::Bitcast {
@@ -240,7 +240,7 @@ impl<'a> Evaluator<'a> {
                         return Ok(Some(Value::InstValue(inst_ref)));
                     }
                 }
-                // --- 修复结束 ---
+                // ---  ---
 
                 compiler_log!(trace, stage, "  [Op] op: {:?}, vals: {:?}", op, vals);
                 self.eval_op(*op, vals, *ty, frame).map(Some)
@@ -850,11 +850,11 @@ impl<'a> Evaluator<'a> {
                 let index_val = self.resolve_val(&agg[1], frame)?;
                 let index = index_val.as_int()?;
 
-                      let (final_base, base_offset) = self.resolve_as_pointer_offset(base_ptr, frame)?;
+                let (final_base, base_offset) = self.resolve_as_pointer_offset(base_ptr, frame)?;
 
                 let base_ptr_ty = self.get_value_type(base_ptr, frame)?;
                 let pointee_ty = self.ssa_ctx.get_pointee_type(base_ptr_ty)?;
-                // 关键修复：使用 get_type_size 获取类型的字节大小，而不是元素总数。
+                // 使用 get_type_size 获取类型的字节大小，而不是元素总数。
                 // 这修正了指针偏移量计算的根本逻辑错误。
                 let element_size = self.ssa_ctx.get_type_size(pointee_ty);
 

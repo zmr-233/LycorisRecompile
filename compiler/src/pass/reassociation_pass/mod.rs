@@ -104,7 +104,7 @@ impl<'a> ReassociationRunner<'a> {
             .inst
             .clone();
 
-        // 关键修复：反向迭代指令，确保先处理表达式树的根。
+        // 反向迭代指令，确保先处理表达式树的根。
         for &inst_ref in original_insts.iter().rev() {
             if rewritten_insts.contains(&inst_ref) {
                 continue;

@@ -277,7 +277,7 @@ impl SSAGenPass {
         Ok(current_ty)
     }
 
-    // --- 关键修复：新增辅助函数 ---
+    // --- 新增辅助函数 ---
     /// 根据值的类型获取其 SSA 类型引用。
     fn get_value_type(&self, val: &ssa::Value, ssa_ctx: &ssa::SSAContext) -> TypeRef {
         match val {
@@ -374,7 +374,7 @@ impl CompilerPass for SSAGenPass {
                         item.name
                     );
 
-                    // --- 关键修复：求值后立即进行类型转换 ---
+                    // --- 求值后立即进行类型转换 ---
                     let evaluated_val = {
                         let const_eval = ConstEvaluator::new(ast_ctx, &global_symbols);
                         const_eval.eval(item.init)?
@@ -388,7 +388,7 @@ impl CompilerPass for SSAGenPass {
                         declared_ty_ref,
                         &ssa_ctx,
                     )?;
-                    // --- 修复结束 ---
+                    // ---  ---
 
                     let symbol = Symbol {
                         name: item.name.clone(),

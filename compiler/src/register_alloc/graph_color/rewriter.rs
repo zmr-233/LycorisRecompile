@@ -55,7 +55,7 @@ impl<'a> Rewriter<'a> {
         spills: &HashSet<LiveReg>,
         target: &TargetInfo,
     ) {
-        // --- 关键修复：解构 func 以分离对字段的可变借用 ---
+        // --- 解构 func 以分离对字段的可变借用 ---
         // 这样我们就可以在迭代 `blocks` 的同时修改 `slot_count` 和 `layout`。
         let VirtRvFunc {
             blocks,
@@ -93,7 +93,7 @@ impl<'a> Rewriter<'a> {
                 for u in &uses {
                     // 如果这个 use 是一个溢出寄存器
                     if let Some(&offset) = spill_map.get(u) {
-                        // --- 关键修复：不再检查或复用，总是创建新的临时寄存器 ---
+                        // --- 不再检查或复用，总是创建新的临时寄存器 ---
                         let new_temp = match u {
                             LiveReg::Int(_) => {
                                 let id = *slot_count;
@@ -122,7 +122,7 @@ impl<'a> Rewriter<'a> {
                 for d in &defs {
                     // 如果这个 def 是一个溢出寄存器
                     if let Some(&offset) = spill_map.get(d) {
-                        // --- 关键修复：总是创建新的临时寄存器 ---
+                        // --- 总是创建新的临时寄存器 ---
                         let temp_reg = match d {
                             LiveReg::Int(_) => {
                                 let id = *slot_count;
@@ -160,7 +160,7 @@ impl<'a> Rewriter<'a> {
                 let mut prefix_insts = Vec::new();
                 for u in &term_uses {
                     if let Some(&offset) = spill_map.get(u) {
-                        // --- 关键修复：总是创建新的临时寄存器 ---
+                        // --- 总是创建新的临时寄存器 ---
                         let new_temp = match u {
                             LiveReg::Int(_) => {
                                 let id = *slot_count;

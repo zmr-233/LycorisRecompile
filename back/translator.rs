@@ -144,7 +144,7 @@ impl<'a> FunctionTranslator<'a> {
     fn init_blocks_and_params(&mut self) -> CEResult<()> {
         // Pre-create all virtual blocks
         for (block_ref, _) in &self.ssa_func.blocks {
-            // 8. *** 关键修复：使用并递增全局计数器 ***
+            // 8. *** 使用并递增全局计数器 ***
             let vr_label = vr::VirtRvBlockLabel(*self.next_block_label_id);
             *self.next_block_label_id += 1;
 
@@ -230,7 +230,7 @@ impl<'a> FunctionTranslator<'a> {
                 if self.ssa_ctx.types[*ty].is_float() {
                     insts.push(vr::VirtRvInst::Fld(dest.as_fslot(), ptr_slot, 0));
                 } else {
-                    // 关键修复：根据类型大小选择 Lw 或 Ld
+                    // 根据类型大小选择 Lw 或 Ld
                     let size = self.ssa_ctx.get_type_size(*ty);
                     if size == 8 {
                         insts.push(vr::VirtRvInst::Ld(dest.as_slot(), ptr_slot, 0));
@@ -247,7 +247,7 @@ impl<'a> FunctionTranslator<'a> {
                     insts.push(vr::VirtRvInst::Fsd(val_fslot, ptr_slot, 0));
                 } else {
                     let val_slot = self.materialize_int_operand(val, insts)?;
-                    // 关键修复：根据类型大小选择 Sw 或 Sd
+                    // 根据类型大小选择 Sw 或 Sd
                     let size = self.ssa_ctx.get_type_size(val_ty);
                     if size == 8 {
                         insts.push(vr::VirtRvInst::Sd(val_slot, ptr_slot, 0));
@@ -267,7 +267,7 @@ impl<'a> FunctionTranslator<'a> {
                     fargs: farg_slots,
                 });
 
-                // --- 关键修复：仅对外部函数进行转换 ---
+                // --- 仅对外部函数进行转换 ---
                 if *ty == self.ssa_ctx.f32_ty {
                     // 检查被调用的函数是否为外部函数（即没有函数体/基本块）
                     let called_func = &self.ssa_ctx.functions[*func];

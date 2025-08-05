@@ -349,7 +349,7 @@ impl<'a> Allocator<'a> {
         while let Some(n) = self.select_stack.pop() {
             let k = self.get_k(n);
 
-            // --- 关键修复：根据 live_across_call 标志直接限制颜色池 ---
+            // --- 根据 live_across_call 标志直接限制颜色池 ---
             let node = self.graph.get_node(n);
             let mut ok_colors: HashSet<PhysicalReg> = if node.live_across_call {
                 // 如果此虚拟寄存器跨调用点活跃，它只能被分配到被调用者保存的寄存器中。
@@ -362,7 +362,7 @@ impl<'a> Allocator<'a> {
                 // 否则，可以使用所有可分配的寄存器。
                 self.get_allocatable_regs(n).iter().copied().collect()
             };
-            // --- 修复结束 ---
+            // ---  ---
 
             let mut neighbor_colors = HashMap::new();
             // 优化：使用 get_node

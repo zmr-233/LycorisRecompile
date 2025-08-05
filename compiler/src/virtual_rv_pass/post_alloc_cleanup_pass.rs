@@ -229,7 +229,7 @@ impl PostAllocCleanupPass {
         let mut has_call = false;
         let mut max_outgoing_arg_stack_size = 0u32;
 
-        // 关键修复：不再扫描整个函数来确定使用的寄存器。
+        // 不再扫描整个函数来确定使用的寄存器。
         // 直接从 func.layout 中读取由分配器确定的集合。
         let mut used_callee_saved = func.layout.used_callee_saved.clone();
 
@@ -301,7 +301,7 @@ impl PostAllocCleanupPass {
         for &preg in &regs_to_save {
             current_offset -= 8;
             saved_reg_offsets.insert(preg, current_offset);
-            // 关键修复：根据寄存器的数值范围判断其类型，而不是集合成员资格。
+            // 根据寄存器的数值范围判断其类型，而不是集合成员资格。
             // 整数寄存器 (x0-x31) 的值 < 32，浮点寄存器 (f0-f31) 的值 >= 32。
             if (preg as u32) < 32 {
                 Self::emit_large_offset_store(&mut prologue, preg, sp, current_offset);
@@ -346,7 +346,7 @@ impl PostAllocCleanupPass {
 
                 for &preg in regs_to_save.iter().rev() {
                     let offset = saved_reg_offsets[&preg];
-                    // 关键修复：同样，在这里也使用数值范围来判断类型。
+                    // 同样，在这里也使用数值范围来判断类型。
                     if (preg as u32) < 32 {
                         Self::emit_large_offset_load(&mut epilogue_insts, preg, sp, offset);
                     } else {

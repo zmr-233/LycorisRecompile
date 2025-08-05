@@ -177,7 +177,7 @@ impl InterferenceGraph {
                 }
             }
 
-            // 关键修复：同样处理终结符中的调用
+            // 同样处理终结符中的调用
             if matches!(
                 &block.term,
                 crate::virtual_rv::ir::VirtRvTerm::TailCall { .. }
@@ -269,7 +269,7 @@ impl InterferenceGraph {
                 node_v.degree += 1;
             }
             node_v.adjacent.insert(u);
-            // --- 修复结束 ---
+            // ---  ---
         }
     }
 

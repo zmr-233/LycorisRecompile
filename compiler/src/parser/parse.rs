@@ -12,7 +12,7 @@ pub struct Parser {
     ctx: AstContext,
 }
 
-/// --- 关键修复：新增一个辅助函数来解析十六进制浮点数 ---
+/// --- 新增一个辅助函数来解析十六进制浮点数 ---
 /// 解析 C 风格的十六进制浮点字面量，例如 "0x1.921fb6p+1"。
 /// Rust 的标准库不支持这种格式，所以我们需要手动实现。
 fn parse_hex_float(text: &str) -> Option<f32> {
@@ -760,7 +760,7 @@ impl Parser {
                 let token = self.advance();
                 let text = &token.text;
 
-                // --- 关键修复：根据前缀选择正确的进制进行解析 ---
+                // --- 根据前缀选择正确的进制进行解析 ---
                 let value = if text.starts_with("0x") || text.starts_with("0X") {
                     // 十六进制: 去掉 "0x" 前缀，使用基数 16 解析
                     i32::from_str_radix(&text[2..], 16).unwrap_or(0)
@@ -777,7 +777,7 @@ impl Parser {
             TokenType::FloatLit => {
                 let token = self.advance();
                 let text = &token.text;
-                // --- 关键修复：区分十进制浮点数和十六进制浮点数 ---
+                // --- 区分十进制浮点数和十六进制浮点数 ---
                 let value = if text.starts_with("0x") || text.starts_with("0X") {
                     parse_hex_float(text).unwrap_or(0.0)
                 } else {

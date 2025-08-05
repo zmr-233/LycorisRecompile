@@ -464,7 +464,7 @@ pub fn get_inst_use_def(inst: &VirtRvInst, target: &TargetInfo) -> (Vec<LiveReg>
                 CallDest::Float(f) => defs.push((*f).into()),
                 CallDest::None => {}
             }
-            // 关键修复：移除错误的调用者保存寄存器定义。
+            // 移除错误的调用者保存寄存器定义。
             // 正确的处理方式是在干扰图中为跨调用点的活跃区间
             // 添加与调用者保存寄存器的干扰。
         }
@@ -483,7 +483,7 @@ pub fn get_inst_use_def(inst: &VirtRvInst, target: &TargetInfo) -> (Vec<LiveReg>
                 CallDest::Float(f) => defs.push((*f).into()),
                 CallDest::None => {}
             }
-            // 关键修复：同上
+            // 同上
         }
         // StackAlloc
         VirtRvInst::StackAlloc { dest, .. } => {

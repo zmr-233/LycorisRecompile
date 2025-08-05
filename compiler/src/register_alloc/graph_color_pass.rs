@@ -319,7 +319,7 @@ impl GraphColorAllocPass {
     ) {
         let mut used_callee_saved = HashSet::<PhysicalReg>::new();
 
-        // 关键修复：只检查分配给 *真实* 虚拟寄存器的物理寄存器。
+        // 只检查分配给 *真实* 虚拟寄存器的物理寄存器。
         // 我们通过 `vreg.is_virtual()` 来过滤掉那些代表物理寄存器本身的节点。
         // 这可以防止因将物理寄存器建模为图节点而导致所有被调用者保存寄存器
         // 都被错误地保存到栈上。

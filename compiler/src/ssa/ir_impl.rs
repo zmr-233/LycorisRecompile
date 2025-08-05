@@ -352,7 +352,7 @@ impl Value {
         }
     }
 
-    /// --- 关键修复：新增 as_symbol 方法 ---
+    /// --- 新增 as_symbol 方法 ---
     /// 如果这个值是全局符号引用，返回符号引用
     pub fn as_symbol(&self) -> Option<SymbolRef> {
         match self {
