@@ -1,8 +1,5 @@
 pub mod generated;
-pub mod lowering;
 pub mod prog;
-pub mod reg_alloc;
-pub mod types;
 
 use crate::prelude::*;
 

@@ -264,6 +264,7 @@ impl<'a> Executor<'a> {
                 addr,
                 offset,
                 value,
+                ty,
                 token,
             } => {
                 self.execute_store(function, inst, *addr, *offset, *value, *token)?;

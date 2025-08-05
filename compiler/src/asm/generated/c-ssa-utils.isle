@@ -1,4 +1,3 @@
-
 ;; 获取所有结果
 (decl inst_results (ValueSlice) Inst)
 (extern extractor infallible inst_results inst_results)
@@ -15,4 +14,8 @@
 ;; cranelift/codegen/src/prelude_lower.isle:274
 (decl inst_data_value (InstructionData) Inst)
 (extern extractor infallible inst_data_value inst_data_value)
+
+;; 从Value获取ValueData
+(decl value_data (ValueData) Value)
+(extern extractor infallible value_data value_data)
 

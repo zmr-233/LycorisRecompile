@@ -429,6 +429,12 @@ impl Environment {
                 // 但为了安全起见，递归查找
                 self.get_value(*original, dfg)
             }
+
+            ValueData::Union { x, .. } => {
+                // Union 节点表示两个等价的值
+                // 在解释器中，我们选择第一个值（通常是原始值）
+                self.get_value(*x, dfg)
+            }
         }
     }
 

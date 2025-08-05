@@ -34,6 +34,7 @@ impl ValueData {
             ValueData::BlockParam { ty, .. } => *ty,
             ValueData::GlobalSymbol { ty, .. } => *ty,
             ValueData::Alias { ty, .. } => *ty,
+            ValueData::Union { ty, .. } => *ty,
         }
     }
 
@@ -429,11 +430,13 @@ impl InstructionData {
                 addr,
                 offset,
                 value,
+                ty,
                 token,
             } => Self::Store {
                 addr: *addr,
                 offset: *offset,
                 value: *value,
+                ty: *ty,
                 token: *token,
             },
             Self::GlobalScalarGet { global, token } => Self::GlobalScalarGet {
@@ -577,11 +580,13 @@ impl InstructionData {
                 addr,
                 offset,
                 value,
+                ty,
                 token,
             } => Self::Store {
                 addr: mapper.map_value(*addr),
                 offset: *offset,
                 value: mapper.map_value(*value),
+                ty: *ty,
                 token: mapper.map_value(*token),
             },
             Self::GlobalScalarGet { global, token } => Self::GlobalScalarGet {

@@ -1,43 +1,15 @@
-use std::fmt::{Debug, Display, Formatter};
-
 use itertools::Itertools;
+use std::fmt::{self, Debug};
+use strum::{
+    self, AsRefStr, EnumCount, EnumIs, EnumIter, EnumString, FromRepr, IntoStaticStr, VariantArray,
+};
+
+// ===================================================================
+// program structure
+// ===================================================================
 
 pub type VirtProg = Prog<VirtInst>;
 pub type RvProg = Prog<RvInst>;
-
-impl Display for RvProg {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        if !self.data.is_empty() {
-            write!(f, ".data\n")?;
-        }
-        for data_sym in &self.data {
-            write!(f, "{}", data_sym)?;
-        }
-
-        if !self.rodata.is_empty() {
-            write!(f, ".rodata\n")?;
-        }
-        for rodata_sym in &self.rodata {
-            write!(f, "{}", rodata_sym)?;
-        }
-
-        if !self.bss.is_empty() {
-            write!(f, ".bss\n")?;
-        }
-        for bss_sym in &self.bss {
-            write!(f, "{}", bss_sym)?;
-        }
-
-        if !self.text.is_empty() {
-            write!(f, ".text\n")?;
-        }
-        for func in &self.text {
-            write!(f, "{}", func)?;
-        }
-
-        Ok(())
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct Prog<I: AnyInst> {
@@ -47,263 +19,418 @@ pub struct Prog<I: AnyInst> {
     text: Vec<Func<I>>,
 }
 
-type Label = String;
-
 #[derive(Debug, Clone)]
 pub struct Data {
-    label: Label,
-    data: Vec<u8>,
-}
-
-impl Display for Data {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, ".globl {}\n", self.label)?;
-        write!(f, ".p2align 3\n")?;
-        write!(f, "{}:\n", self.label)?;
-        for chunk in &self.data.iter().chunks(8) {
-            write!(
-                f,
-                "        .byte {}\n",
-                chunk.map(|v| format!("{v:#04x}")).join(", ")
-            )?;
-        }
-        Ok(())
-    }
+    pub label: Label,
+    pub data: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Bss {
-    label: Label,
-    size: usize,
+    pub label: Label,
+    pub size: usize,
 }
 
-impl Display for Bss {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, ".comm {}, {}, 8\n", self.label, self.size)
-    }
-}
-
-type FuncName = String;
+pub type FuncName = String;
 
 #[derive(Debug, Clone)]
 pub struct Func<I: AnyInst> {
-    name: FuncName,
-    exported: bool,
-    blocks: Vec<Block<I>>,
-}
-
-impl Display for Func<RvInst> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        if self.exported {
-            write!(f, ".globl {}\n", self.name)?;
-        }
-        write!(f, ".p2align 2\n")?;
-        write!(f, ".type {}, @function:\n", self.name)?;
-        write!(f, "{}:\n", self.name)?;
-        for block in &self.blocks {
-            write!(f, "{}", block)?;
-        }
-        write!(f, "END_{}:\n", self.name)?;
-        write!(f, ".size {0}, .END_{0}-{0}\n", self.name)?;
-        Ok(())
-    }
+    pub name: FuncName,
+    pub exported: bool,
+    pub blocks: Vec<Block<I>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Block<I: AnyInst> {
-    label: Label,
-    instructions: Vec<I>,
+    pub label: Label,
+    pub instructions: Vec<I>,
 }
 
-impl Display for Block<RvInst> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:\n", self.label)?;
-        for inst in &self.instructions {
-            write!(f, "        {}\n", inst)?;
-        }
-        Ok(())
+// ===================================================================
+// reg types
+// ===================================================================
+
+/// 共用寄存器枚举
+/// 注意: 对于ISLE应该是不透明类型 -- 不能直接暴露
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, AsRefStr, strum::Display, EnumIs)]
+#[strum(serialize_all = "lowercase")]
+pub enum Reg {
+    #[strum(serialize = "{0}")]
+    X(RvXReg),
+    #[strum(serialize = "%x{0}")]
+    V(u32),
+
+    #[strum(serialize = "{0}")]
+    FReg(RvFReg),
+    #[strum(serialize = "%f{0}")]
+    VF(u32),
+
+    #[strum(serialize = "#xsp{0}")]
+    XSpill(u32),
+    #[strum(serialize = "#fsp{0}")]
+    FSpill(u32),
+}
+
+impl Reg {
+    /// 判断是否为物理寄存器
+    pub fn is_physical(&self) -> bool {
+        matches!(self, Reg::X(_) | Reg::FReg(_))
+    }
+
+    /// 判断是否为虚拟寄存器
+    pub fn is_virtual(&self) -> bool {
+        matches!(self, Reg::V(_) | Reg::VF(_))
+    }
+
+    /// 判断是否为溢出槽位
+    pub fn is_spill(&self) -> bool {
+        matches!(self, Reg::XSpill(_) | Reg::FSpill(_))
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct XReg(Reg);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FReg(Reg);
+
+impl XReg {
+    pub fn inner(&self) -> &Reg {
+        &self.0
+    }
+
+    pub fn to_abi(&self) -> Option<&'static str> {
+        match self.0 {
+            Reg::X(rv) => Some(rv.into()),
+            _ => None,
+        }
+    }
+
+    pub fn phys(rv: RvXReg) -> Self {
+        XReg(Reg::X(rv))
+    }
+
+    pub fn virt(id: u32) -> Self {
+        XReg(Reg::V(id))
+    }
+
+    pub fn spill(slot: u32) -> Self {
+        XReg(Reg::XSpill(slot))
+    }
+}
+
+impl FReg {
+    pub fn inner(&self) -> &Reg {
+        &self.0
+    }
+
+    pub fn to_abi(&self) -> Option<&'static str> {
+        match self.0 {
+            Reg::FReg(rv) => Some(rv.into()),
+            _ => None,
+        }
+    }
+
+    pub fn phys(rv: RvFReg) -> Self {
+        FReg(Reg::FReg(rv))
+    }
+
+    pub fn virt(id: u32) -> Self {
+        FReg(Reg::VF(id))
+    }
+
+    pub fn spill(slot: u32) -> Self {
+        FReg(Reg::FSpill(slot))
+    }
+}
+
+// ===================================================================
+// instructions
+// ===================================================================
+
+pub type VirtInst = MInst<XReg, FReg>;
+pub type RvInst = MInst<XReg, FReg>;
 
 pub trait AnyInst: Debug + Clone {}
+impl AnyInst for MInst<XReg, FReg> {}
 
-pub type VirtInst = Inst<VirtReg, VirtFReg>;
-impl AnyInst for VirtInst {}
-pub type RvInst = Inst<RvReg, RvFReg>;
-impl AnyInst for RvInst {}
+// 注意: 必须要用 (type Label extern (enum)) 传递引用
+pub type Label = String;
 
-impl Display for RvInst {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Inst::Li(rd, imm) => write!(f, "li {rd}, {imm}"),
-            Inst::La(rd, label) => write!(f, "la {rd}, {label}"),
-            Inst::Lw(rd, base, offset) => write!(f, "lw {rd}, {offset}({base})"),
-            Inst::Ld(rd, base, offset) => write!(f, "ld {rd}, {offset}({base})"),
-            Inst::Sw(rs, base, offset) => write!(f, "sw {rs}, {offset}({base})"),
-            Inst::Sd(rs, base, offset) => write!(f, "sd {rs}, {offset}({base})"),
-            Inst::Mv(rd, rs) => write!(f, "mv {rd}, {rs}"),
-            Inst::Add(rd, rs1, rs2) => write!(f, "add {rd}, {rs1}, {rs2}"),
-            Inst::Addi(rd, rs, imm) => write!(f, "addi {rd}, {rs}, {imm}"),
-            Inst::Sub(rd, rs1, rs2) => write!(f, "sub {rd}, {rs1}, {rs2}"),
-            Inst::Mul(rd, rs1, rs2) => write!(f, "mul {rd}, {rs1}, {rs2}"),
-            Inst::Div(rd, rs1, rs2) => write!(f, "div {rd}, {rs1}, {rs2}"),
-            Inst::Rem(rd, rs1, rs2) => write!(f, "rem {rd}, {rs1}, {rs2}"),
-            Inst::Addw(rd, rs1, rs2) => write!(f, "addw {rd}, {rs1}, {rs2}"),
-            Inst::Addiw(rd, rs, imm) => write!(f, "addiw {rd}, {rs}, {imm}"),
-            Inst::Subw(rd, rs1, rs2) => write!(f, "subw {rd}, {rs1}, {rs2}"),
-            Inst::Mulw(rd, rs1, rs2) => write!(f, "mulw {rd}, {rs1}, {rs2}"),
-            Inst::Divw(rd, rs1, rs2) => write!(f, "divw {rd}, {rs1}, {rs2}"),
-            Inst::Remw(rd, rs1, rs2) => write!(f, "remw {rd}, {rs1}, {rs2}"),
-            Inst::Xor(rd, rs1, rs2) => write!(f, "xor {rd}, {rs1}, {rs2}"),
-            Inst::Xori(rd, rs, imm) => write!(f, "xori {rd}, {rs}, {imm}"),
-            Inst::Or(rd, rs1, rs2) => write!(f, "or {rd}, {rs1}, {rs2}"),
-            Inst::Ori(rd, rs, imm) => write!(f, "ori {rd}, {rs}, {imm}"),
-            Inst::And(rd, rs1, rs2) => write!(f, "and {rd}, {rs1}, {rs2}"),
-            Inst::Andi(rd, rs, imm) => write!(f, "andi {rd}, {rs}, {imm}"),
-            Inst::Sll(rd, rs1, rs2) => write!(f, "sll {rd}, {rs1}, {rs2}"),
-            Inst::Slli(rd, rs, imm) => write!(f, "slli {rd}, {rs}, {imm}"),
-            Inst::Srl(rd, rs1, rs2) => write!(f, "srl {rd}, {rs1}, {rs2}"),
-            Inst::Srli(rd, rs, imm) => write!(f, "srli {rd}, {rs}, {imm}"),
-            Inst::Sra(rd, rs1, rs2) => write!(f, "sra {rd}, {rs1}, {rs2}"),
-            Inst::Srai(rd, rs, imm) => write!(f, "srai {rd}, {rs}, {imm}"),
-            Inst::Sllw(rd, rs1, rs2) => write!(f, "sllw {rd}, {rs1}, {rs2}"),
-            Inst::Slliw(rd, rs, imm) => write!(f, "slliw {rd}, {rs}, {imm}"),
-            Inst::Srlw(rd, rs1, rs2) => write!(f, "srlw {rd}, {rs1}, {rs2}"),
-            Inst::Srliw(rd, rs, imm) => write!(f, "srliw {rd}, {rs}, {imm}"),
-            Inst::Sraw(rd, rs1, rs2) => write!(f, "sraw {rd}, {rs1}, {rs2}"),
-            Inst::Sraiw(rd, rs, imm) => write!(f, "sraiw {rd}, {rs}, {imm}"),
-            Inst::Slt(rd, rs1, rs2) => write!(f, "slt {rd}, {rs1}, {rs2}"),
-            Inst::Slti(rd, rs, imm) => write!(f, "slti {rd}, {rs}, {imm}"),
-            Inst::Sltu(rd, rs1, rs2) => write!(f, "sltu {rd}, {rs1}, {rs2}"),
-            Inst::Sltiu(rd, rs, imm) => write!(f, "sltiu {rd}, {rs}, {imm}"),
-            Inst::Seqz(rd, rs) => write!(f, "seqz {rd}, {rs}"),
-            Inst::Snez(rd, rs) => write!(f, "snez {rd}, {rs}"),
-            Inst::Flw(rd, base, offset) => write!(f, "flw {rd}, {offset}({base})"),
-            Inst::Fsw(rs, base, offset) => write!(f, "fsw {rs}, {offset}({base})"),
-            Inst::FmvXW(rd, rs) => write!(f, "fmv.x.w {rd}, {rs}"),
-            Inst::FmvWX(rd, rs) => write!(f, "fmv.w.x {rd}, {rs}"),
-            Inst::FcvtSW(rd, rs) => write!(f, "fcvt.s.w {rd}, {rs}"),
-            Inst::FcvtWSRtz(rd, rs) => write!(f, "fcvt.w.s {rd}, {rs}, rtz"),
-            Inst::FmvS(rd, rs) => write!(f, "fmv.s {rd}, {rs}"),
-            Inst::FaddS(rd, rs1, rs2) => write!(f, "fadd.s {rd}, {rs1}, {rs2}"),
-            Inst::FsubS(rd, rs1, rs2) => write!(f, "fsub.s {rd}, {rs1}, {rs2}"),
-            Inst::FmulS(rd, rs1, rs2) => write!(f, "fmul.s {rd}, {rs1}, {rs2}"),
-            Inst::FdivS(rd, rs1, rs2) => write!(f, "fdiv.s {rd}, {rs1}, {rs2}"),
-            Inst::FeqS(rd, rs1, rs2) => write!(f, "feq.s {rd}, {rs1}, {rs2}"),
-            Inst::FltS(rd, rs1, rs2) => write!(f, "flt.s {rd}, {rs1}, {rs2}"),
-            Inst::FleS(rd, rs1, rs2) => write!(f, "fle.s {rd}, {rs1}, {rs2}"),
-            Inst::FnegS(rd, rs) => write!(f, "fneg.s {rd}, {rs}"),
-            Inst::J(label) => write!(f, "j {label}"),
-            Inst::Call(label) => write!(f, "call {label}"),
-            Inst::Ret => write!(f, "ret"),
-            Inst::Beq(rs1, rs2, label) => write!(f, "beq {rs1}, {rs2}, {label}"),
-            Inst::Bne(rs1, rs2, label) => write!(f, "bne {rs1}, {rs2}, {label}"),
-            Inst::Blt(rs1, rs2, label) => write!(f, "blt {rs1}, {rs2}, {label}"),
-            Inst::Bge(rs1, rs2, label) => write!(f, "bge {rs1}, {rs2}, {label}"),
-            Inst::Bltu(rs1, rs2, label) => write!(f, "bltu {rs1}, {rs2}, {label}"),
-            Inst::Bgeu(rs1, rs2, label) => write!(f, "bgeu {rs1}, {rs2}, {label}"),
-        }
-    }
+// Unit类型 - 空类型，用于表示没有返回值的操作
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit;
+
+// 立即数
+pub type Imm5 = u8; // 32位移位 0-31
+pub type Imm6 = u8; // 64位移位 0-63
+pub type Imm8 = u8;
+pub type Imm12 = i16; // I -2048 to 2047
+pub type Imm20 = i32; // J -524288 to 524287
+pub type UImm20 = u32; // U 0 to 1048575
+pub type Imm64 = i64; // li
+
+/// 指令枚举
+/// TODO: 似乎已经完全没有必要使用泛型了 (?
+#[derive(Debug, Clone, strum::Display)]
+pub enum MInst<XReg: fmt::Display, FReg: fmt::Display> {
+    // 整数加载/存储
+    #[strum(serialize = "li {rd}, {imm}")]
+    Li { rd: XReg, imm: Imm64 }, // lui+addi
+    #[strum(serialize = "la {rd}, {label}")]
+    La { rd: XReg, label: Label }, // auipc+addi
+
+    #[strum(serialize = "lw {rd}, {offset}({rs})")]
+    Lw { rd: XReg, rs: XReg, offset: Imm12 }, // 符号扩展
+    #[strum(serialize = "lwu {rd}, {offset}({rs})")]
+    Lwu { rd: XReg, rs: XReg, offset: Imm12 }, // 零扩展
+    #[strum(serialize = "ld {rd}, {offset}({rs})")]
+    Ld { rd: XReg, rs: XReg, offset: Imm12 },
+
+    #[strum(serialize = "sw {rs2}, {offset}({rs1})")]
+    Sw { rs2: XReg, rs1: XReg, offset: Imm12 },
+    #[strum(serialize = "sd {rs2}, {offset}({rs1})")]
+    Sd { rs2: XReg, rs1: XReg, offset: Imm12 },
+    #[strum(serialize = "mv {rd}, {rs}")]
+    Mv { rd: XReg, rs: XReg }, // addi rd, rs, 0
+
+    // 符号扩展
+    #[strum(serialize = "sext.w {rd}, {rs}")]
+    Sextw { rd: XReg, rs: XReg }, // addiw rd, rs, 0 (i32 -> i64)
+
+    // I64
+    #[strum(serialize = "add {rd}, {rs1}, {rs2}")]
+    Add { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "addi {rd}, {rs}, {imm}")]
+    Addi { rd: XReg, rs: XReg, imm: Imm12 },
+    #[strum(serialize = "sub {rd}, {rs1}, {rs2}")]
+    Sub { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "mul {rd}, {rs1}, {rs2}")]
+    Mul { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "div {rd}, {rs1}, {rs2}")]
+    Div { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "rem {rd}, {rs1}, {rs2}")]
+    Rem { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "divu {rd}, {rs1}, {rs2}")]
+    Divu { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "remu {rd}, {rs1}, {rs2}")]
+    Remu { rd: XReg, rs1: XReg, rs2: XReg },
+
+    // I32
+    #[strum(serialize = "addw {rd}, {rs1}, {rs2}")]
+    Addw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "addiw {rd}, {rs}, {imm}")]
+    Addiw { rd: XReg, rs: XReg, imm: Imm12 },
+    #[strum(serialize = "subw {rd}, {rs1}, {rs2}")]
+    Subw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "mulw {rd}, {rs1}, {rs2}")]
+    Mulw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "divw {rd}, {rs1}, {rs2}")]
+    Divw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "remw {rd}, {rs1}, {rs2}")]
+    Remw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "divuw {rd}, {rs1}, {rs2}")]
+    Divuw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "remuw {rd}, {rs1}, {rs2}")]
+    Remuw { rd: XReg, rs1: XReg, rs2: XReg },
+
+    // 逻辑运算
+    #[strum(serialize = "xor {rd}, {rs1}, {rs2}")]
+    Xor { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "xori {rd}, {rs}, {imm}")]
+    Xori { rd: XReg, rs: XReg, imm: Imm12 },
+    #[strum(serialize = "or {rd}, {rs1}, {rs2}")]
+    Or { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "ori {rd}, {rs}, {imm}")]
+    Ori { rd: XReg, rs: XReg, imm: Imm12 },
+    #[strum(serialize = "and {rd}, {rs1}, {rs2}")]
+    And { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "andi {rd}, {rs}, {imm}")]
+    Andi { rd: XReg, rs: XReg, imm: Imm12 },
+
+    // I64移位
+    #[strum(serialize = "sll {rd}, {rs1}, {rs2}")]
+    Sll { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "slli {rd}, {rs}, {shamt}")]
+    Slli { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
+    #[strum(serialize = "srl {rd}, {rs1}, {rs2}")]
+    Srl { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "srli {rd}, {rs}, {shamt}")]
+    Srli { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
+    #[strum(serialize = "sra {rd}, {rs1}, {rs2}")]
+    Sra { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "srai {rd}, {rs}, {shamt}")]
+    Srai { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
+
+    // I32移位
+    #[strum(serialize = "sllw {rd}, {rs1}, {rs2}")]
+    Sllw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "slliw {rd}, {rs}, {shamt}")]
+    Slliw { rd: XReg, rs: XReg, shamt: Imm5 },
+    #[strum(serialize = "srlw {rd}, {rs1}, {rs2}")]
+    Srlw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "srliw {rd}, {rs}, {shamt}")]
+    Srliw { rd: XReg, rs: XReg, shamt: Imm5 },
+    #[strum(serialize = "sraw {rd}, {rs1}, {rs2}")]
+    Sraw { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "sraiw {rd}, {rs}, {shamt}")]
+    Sraiw { rd: XReg, rs: XReg, shamt: Imm5 },
+
+    // I64比较
+    #[strum(serialize = "slt {rd}, {rs1}, {rs2}")]
+    Slt { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "slti {rd}, {rs}, {imm}")]
+    Slti { rd: XReg, rs: XReg, imm: Imm12 },
+    #[strum(serialize = "sltu {rd}, {rs1}, {rs2}")]
+    Sltu { rd: XReg, rs1: XReg, rs2: XReg },
+    #[strum(serialize = "sltiu {rd}, {rs}, {imm}")]
+    Sltiu { rd: XReg, rs: XReg, imm: Imm12 },
+    #[strum(serialize = "seqz {rd}, {rs}")]
+    Seqz { rd: XReg, rs: XReg }, // sltiu rd, rs, 1
+    #[strum(serialize = "snez {rd}, {rs}")]
+    Snez { rd: XReg, rs: XReg }, // sltu rd, zero, rs
+
+    // 浮点加载/存储
+    #[strum(serialize = "flw {fd}, {offset}({rs})")]
+    Flw { fd: FReg, rs: XReg, offset: Imm12 },
+    #[strum(serialize = "fld {fd}, {offset}({rs})")]
+    Fld { fd: FReg, rs: XReg, offset: Imm12 },
+    #[strum(serialize = "fsw {fs}, {offset}({rs})")]
+    Fsw { fs: FReg, rs: XReg, offset: Imm12 },
+    #[strum(serialize = "fsd {fs}, {offset}({rs})")]
+    Fsd { fs: FReg, rs: XReg, offset: Imm12 },
+    #[strum(serialize = "fmv.s {fd}, {fs}")]
+    FmvS { fd: FReg, fs: FReg }, // fsgnj.s fd, fs, fs (f32复制)
+    #[strum(serialize = "fmv.d {fd}, {fs}")]
+    FmvD { fd: FReg, fs: FReg }, // fsgnj.d fd, fs, fs (f64复制)
+
+    // 整数/浮点转换
+    #[strum(serialize = "fcvt.s.w {fd}, {rs}")]
+    FcvtSW { fd: FReg, rs: XReg }, // i32 -> f32
+    #[strum(serialize = "fcvt.s.wu {fd}, {rs}")]
+    FcvtSWu { fd: FReg, rs: XReg }, // u32 -> f32
+    #[strum(serialize = "fcvt.s.l {fd}, {rs}")]
+    FcvtSL { fd: FReg, rs: XReg }, // i64 -> f32
+    #[strum(serialize = "fcvt.s.lu {fd}, {rs}")]
+    FcvtSLu { fd: FReg, rs: XReg }, // u64 -> f32
+    #[strum(serialize = "fcvt.d.w {fd}, {rs}")]
+    FcvtDW { fd: FReg, rs: XReg }, // i32 -> f64
+    #[strum(serialize = "fcvt.d.wu {fd}, {rs}")]
+    FcvtDWu { fd: FReg, rs: XReg }, // u32 -> f64
+    #[strum(serialize = "fcvt.d.l {fd}, {rs}")]
+    FcvtDL { fd: FReg, rs: XReg }, // i64 -> f64
+    #[strum(serialize = "fcvt.d.lu {fd}, {rs}")]
+    FcvtDLu { fd: FReg, rs: XReg }, // u64 -> f64
+
+    #[strum(serialize = "fcvt.w.s {rd}, {fs}, rtz")]
+    FcvtWS { rd: XReg, fs: FReg }, // f32 -> i32
+    #[strum(serialize = "fcvt.wu.s {rd}, {fs}, rtz")]
+    FcvtWuS { rd: XReg, fs: FReg }, // f32 -> u32
+    #[strum(serialize = "fcvt.l.s {rd}, {fs}, rtz")]
+    FcvtLS { rd: XReg, fs: FReg }, // f32 -> i64
+    #[strum(serialize = "fcvt.lu.s {rd}, {fs}, rtz")]
+    FcvtLuS { rd: XReg, fs: FReg }, // f32 -> u64
+    #[strum(serialize = "fcvt.w.d {rd}, {fs}, rtz")]
+    FcvtWD { rd: XReg, fs: FReg }, // f64 -> i32
+    #[strum(serialize = "fcvt.wu.d {rd}, {fs}, rtz")]
+    FcvtWuD { rd: XReg, fs: FReg }, // f64 -> u32
+    #[strum(serialize = "fcvt.l.d {rd}, {fs}, rtz")]
+    FcvtLD { rd: XReg, fs: FReg }, // f64 -> i64
+    #[strum(serialize = "fcvt.lu.d {rd}, {fs}, rtz")]
+    FcvtLuD { rd: XReg, fs: FReg }, // f64 -> u64
+
+    // 浮点转换
+    #[strum(serialize = "fcvt.s.d {fd}, {fs}")]
+    FcvtSD { fd: FReg, fs: FReg }, // f32 -> f64
+    #[strum(serialize = "fcvt.d.s {fd}, {fs}")]
+    FcvtDS { fd: FReg, fs: FReg }, // f64 -> f32
+
+    // F32
+    #[strum(serialize = "fadd.s {fd}, {fs1}, {fs2}")]
+    FaddS { fd: FReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fsub.s {fd}, {fs1}, {fs2}")]
+    FsubS { fd: FReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fmul.s {fd}, {fs1}, {fs2}")]
+    FmulS { fd: FReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fdiv.s {fd}, {fs1}, {fs2}")]
+    FdivS { fd: FReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "feq.s {rd}, {fs1}, {fs2}")]
+    FeqS { rd: XReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "flt.s {rd}, {fs1}, {fs2}")]
+    FltS { rd: XReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fle.s {rd}, {fs1}, {fs2}")]
+    FleS { rd: XReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fneg.s {fd}, {fs}")]
+    FnegS { fd: FReg, fs: FReg }, // fsgnjn.s fd, fs, fs
+
+    // F64
+    #[strum(serialize = "fadd.d {fd}, {fs1}, {fs2}")]
+    FaddD { fd: FReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fsub.d {fd}, {fs1}, {fs2}")]
+    FsubD { fd: FReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fmul.d {fd}, {fs1}, {fs2}")]
+    FmulD { fd: FReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fdiv.d {fd}, {fs1}, {fs2}")]
+    FdivD { fd: FReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "feq.d {rd}, {fs1}, {fs2}")]
+    FeqD { rd: XReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "flt.d {rd}, {fs1}, {fs2}")]
+    FltD { rd: XReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fle.d {rd}, {fs1}, {fs2}")]
+    FleD { rd: XReg, fs1: FReg, fs2: FReg },
+    #[strum(serialize = "fneg.d {fd}, {fs}")]
+    FnegD { fd: FReg, fs: FReg }, // fsgnjn.d fd, fs, fs
+
+    // 控制流
+    #[strum(serialize = "j {label}")]
+    J { label: Label }, // jal zero, label
+    #[strum(serialize = "call {label}")]
+    Call { label: Label }, // jal ra, label
+    #[strum(serialize = "ret")]
+    Ret, // jalr zero, ra, 0
+    #[strum(serialize = "beq {rs1}, {rs2}, {label}")]
+    Beq { rs1: XReg, rs2: XReg, label: Label },
+    #[strum(serialize = "bne {rs1}, {rs2}, {label}")]
+    Bne { rs1: XReg, rs2: XReg, label: Label },
+    #[strum(serialize = "blt {rs1}, {rs2}, {label}")]
+    Blt { rs1: XReg, rs2: XReg, label: Label },
+    #[strum(serialize = "bge {rs1}, {rs2}, {label}")]
+    Bge { rs1: XReg, rs2: XReg, label: Label },
+    #[strum(serialize = "bltu {rs1}, {rs2}, {label}")]
+    Bltu { rs1: XReg, rs2: XReg, label: Label },
+    #[strum(serialize = "bgeu {rs1}, {rs2}, {label}")]
+    Bgeu { rs1: XReg, rs2: XReg, label: Label },
+
+    // 其他
+    #[strum(serialize = "nop")]
+    Nop, // addi zero, zero, 0
+    #[strum(serialize = "fence iorw, iorw")]
+    Fence, // TODO: 内存屏障(用于循环并行化) fence iorw, iorw
 }
 
-#[derive(Debug, Clone)]
-pub enum Inst<R, F>
-where
-    R: Reg,
-    F: FReg,
-{
-    Li(R, i64),
-    La(R, Label),
-    Lw(R, R, i16),
-    Ld(R, R, i16),
-    Sw(R, R, i16),
-    Sd(R, R, i16),
-    Mv(R, R),
-
-    Add(R, R, R),
-    Addi(R, R, i16),
-    Sub(R, R, R),
-    Mul(R, R, R),
-    Div(R, R, R),
-    Rem(R, R, R),
-
-    Addw(R, R, R),
-    Addiw(R, R, i16),
-    Subw(R, R, R),
-    Mulw(R, R, R),
-    Divw(R, R, R),
-    Remw(R, R, R),
-
-    Xor(R, R, R),
-    Xori(R, R, i32),
-    Or(R, R, R),
-    Ori(R, R, i32),
-    And(R, R, R),
-    Andi(R, R, i32),
-
-    Sll(R, R, R),
-    Slli(R, R, u8),
-    Srl(R, R, R),
-    Srli(R, R, u8),
-    Sra(R, R, R),
-    Srai(R, R, u8),
-
-    Sllw(R, R, R),
-    Slliw(R, R, u8),
-    Srlw(R, R, R),
-    Srliw(R, R, u8),
-    Sraw(R, R, R),
-    Sraiw(R, R, u8),
-
-    Slt(R, R, R),
-    Slti(R, R, i16),
-    Sltu(R, R, R),
-    Sltiu(R, R, u16),
-    Seqz(R, R),
-    Snez(R, R),
-
-    Flw(F, R, i16),
-    Fsw(F, R, i16),
-    FmvXW(F, R),
-    FmvWX(R, F),
-    FcvtSW(F, R),
-    FcvtWSRtz(R, F),
-    FmvS(F, F),
-
-    FaddS(F, F, F),
-    FsubS(F, F, F),
-    FmulS(F, F, F),
-    FdivS(F, F, F),
-    FeqS(R, F, F),
-    FltS(R, F, F),
-    FleS(R, F, F),
-    FnegS(F, F),
-
-    J(String),
-    Call(String),
-    Ret,
-    Beq(R, R, String),
-    Bne(R, R, String),
-    Blt(R, R, String),
-    Bge(R, R, String),
-    Bltu(R, R, String),
-    Bgeu(R, R, String),
-}
-
-pub trait Reg: Debug + Clone {}
-
-#[derive(Debug, Clone, Copy)]
-pub enum VirtReg {
-    Rv(RvReg),
-    Tbd(usize),
-}
-
-impl Reg for VirtReg {}
-
+// ===================================================================
+// physical reg
+// ===================================================================
 #[repr(i8)]
-#[derive(Debug, Clone, Copy, strum::Display)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    AsRefStr,       // xr.as_ref()
+    IntoStaticStr,  // 'static str = xr.into()
+    strum::Display, // fmt::Display
+    EnumCount,      // RvReg::COUNT
+    EnumIter,       // RvReg::iter(),
+    EnumString,     // RvReg::from_str("t0")
+    EnumIs,         // RvReg::T0.is_t0()
+    FromRepr,       // RvReg::from_repr(5)
+    VariantArray,   // RvReg::VARIANTS = &[RvReg::T0, RvReg::T1, ...]
+)]
 #[strum(serialize_all = "lowercase")]
-pub enum RvReg {
+pub enum RvXReg {
     Zero = 0,
     Ra = 1,
     Sp = 2,
@@ -338,20 +465,24 @@ pub enum RvReg {
     T6 = 31,
 }
 
-impl Reg for RvReg {}
-
-pub trait FReg: Debug + Clone {}
-
-#[derive(Debug, Clone, Copy)]
-pub enum VirtFReg {
-    Rv(RvFReg),
-    Tbd(usize),
-}
-
-impl FReg for VirtFReg {}
-
 #[repr(i8)]
-#[derive(Debug, Clone, Copy, strum::Display)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    AsRefStr,
+    IntoStaticStr,
+    strum::Display,
+    EnumCount,
+    EnumIter,
+    EnumString,
+    EnumIs,
+    FromRepr,
+    VariantArray,
+)]
 #[strum(serialize_all = "lowercase")]
 pub enum RvFReg {
     Ft0 = 0,
@@ -388,7 +519,117 @@ pub enum RvFReg {
     Ft11 = 31,
 }
 
-impl FReg for RvFReg {}
+// ===================================================================
+// Utils for lowering
+// ===================================================================
+
+// TODO:
+// impl XReg {
+//     ...
+//     pub fn zero() -> Self { XReg(Reg::ZERO) }
+//     pub fn sp() -> Self { XReg(Reg::SP) }
+//     pub fn ra() -> Self { XReg(Reg::RA) }
+//     ...
+// }
+
+// ===================================================================
+// Display traits
+// ===================================================================
+
+impl fmt::Display for XReg {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.inner())
+    }
+}
+
+impl fmt::Display for FReg {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.inner())
+    }
+}
+
+impl fmt::Display for RvProg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.data.is_empty() {
+            writeln!(f, ".data")?;
+        }
+        for data_sym in &self.data {
+            write!(f, "{}", data_sym)?;
+        }
+
+        if !self.rodata.is_empty() {
+            writeln!(f, ".rodata")?;
+        }
+        for rodata_sym in &self.rodata {
+            write!(f, "{}", rodata_sym)?;
+        }
+
+        if !self.bss.is_empty() {
+            writeln!(f, ".bss")?;
+        }
+        for bss_sym in &self.bss {
+            write!(f, "{}", bss_sym)?;
+        }
+
+        if !self.text.is_empty() {
+            writeln!(f, ".text")?;
+        }
+        for func in &self.text {
+            write!(f, "{}", func)?;
+        }
+
+        Ok(())
+    }
+}
+
+impl fmt::Display for Data {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, ".globl {}", self.label)?;
+        writeln!(f, ".p2align 3")?;
+        writeln!(f, "{}:", self.label)?;
+        for chunk in &self.data.iter().chunks(8) {
+            writeln!(
+                f,
+                "        .byte {}",
+                chunk.map(|v| format!("{v:#04x}")).join(", ")
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Bss {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, ".comm {}, {}, 8", self.label, self.size)
+    }
+}
+
+impl fmt::Display for Func<RvInst> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.exported {
+            writeln!(f, ".globl {}", self.name)?;
+        }
+        writeln!(f, ".p2align 2")?;
+        writeln!(f, ".type {}, @function:", self.name)?;
+        writeln!(f, "{}:", self.name)?;
+        for block in &self.blocks {
+            write!(f, "{}", block)?;
+        }
+        writeln!(f, "END_{}:", self.name)?;
+        writeln!(f, ".size {0}, .END_{0}-{0}", self.name)?;
+        Ok(())
+    }
+}
+
+impl fmt::Display for Block<RvInst> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "{}:", self.label)?;
+        for inst in &self.instructions {
+            writeln!(f, "        {}", inst)?;
+        }
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod test {
@@ -414,7 +655,13 @@ mod test {
                     exported: true,
                     blocks: vec![Block::<RvInst> {
                         label: "L0".to_owned(),
-                        instructions: vec![RvInst::Li(RvReg::A0, 0), RvInst::Ret]
+                        instructions: vec![
+                            RvInst::Li {
+                                rd: XReg::phys(RvXReg::A0),
+                                imm: 0
+                            },
+                            RvInst::Ret
+                        ]
                     }]
                 }]
             }
