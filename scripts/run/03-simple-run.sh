@@ -9,25 +9,34 @@ TESTS_SELF_DIR="tests_self"
 
 # 所有要编译的测试目录
 declare -a TEST_DIRS=(
-    "tests/公开样例与运行时库/functional"
+    # "tests/公开样例与运行时库/functional"
     # "tests/公开样例与运行时库/performance"
-    "tests/公开样例与运行时库/hidden_functional"
+    # "tests/公开样例与运行时库/hidden_functional"
     # "tests/公开样例与运行时库/final_performance"
     "tests_2025/functional"
     "tests_2025/h_functional"
-    # "tests_self"
+    "tests_self"
 )
 
 # 要跳过的测试
 declare -a SKIP_TESTS=(
-    "65_color.sy" # 127.56s - 133.57s
-    "29_long_line.sy" # 255.519s
-    "30_many_dimensions.sy" # 21387ms
-    "34_multi_loop.sy" # 342010ms
-    "38_light2d.sy" # 183442ms
+    # "65_color.sy" # 127.56s - 133.57s
+    # "86_long_code2.sy" # 9985ms
+    # "29_long_line.sy" # 51248ms
+    # "13_LCA.sy"
+    # "39_fp_params.sy" # 浮点问题
+    # "30_many_dimensions.sy" # 21387ms
+    # "34_multi_loop.sy" # 342010ms
+    # "38_light2d.sy" # 183442ms
     # "00_bitset1.sy" # 3578552ms
     # "00_bitset2.sy" # 7066447ms
     # "00_bitset3.sy"
+
+    # "62_percolation.sy"
+    # "04_break_continue.sy"
+    # "26_scope4.sy"
+    # "33_multi_branch.sy"
+    # "35_math.sy"
 )
 
 suffix_by() {
@@ -106,7 +115,9 @@ process_test_directory() {
                     fi
                     eval "$success_count_ref=\$((\$$success_count_ref + 1))"
                 else
-                    ERROR "$test_name -- Compilation failed!"
+                    ERROR "$test_name -- Compilation failed! See $log_file"
+                    # 打印日志文件的最后几行以快速查看错误
+                    # tail -n 10 "$log_file"
                     eval "$failure_count_ref=\$((\$$failure_count_ref + 1))"
                     eval "$failed_tests_ref+=('$test_name')"
                 fi

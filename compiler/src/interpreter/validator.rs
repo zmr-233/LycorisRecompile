@@ -374,8 +374,8 @@ impl<'a> Validator<'a> {
                 {
                     if lhs_ty != rhs_ty {
                         self.errors.push(format!(
-                            "Binary operation {:?} type mismatch: {:?} vs {:?}",
-                            op, lhs_ty, rhs_ty
+                            "Binary operation {:?} type mismatch: {:?} vs {:?}. Inst: {:?}, Block: {:?}",
+                            op, lhs_ty, rhs_ty, inst, func.layout.inst_block(inst).unwrap()
                         ));
                     }
                 }
@@ -494,10 +494,27 @@ impl<'a> Validator<'a> {
             // 相同类型
             (a, b) if a == b => true,
 
-            // 数值类型之间的转换
-            (Type::Int32, Type::Float32) | (Type::Float32, Type::Int32) => true,
-            (Type::Bool, Type::Int32) | (Type::Int32, Type::Bool) => true,
-            (Type::Bool, Type::Float32) | (Type::Float32, Type::Bool) => true,
+            // 整数类型之间的转换
+            (Type::Int32, Type::Int64) | (Type::Int64, Type::Int32) => true,
+
+            // 浮点类型之间的转换
+            (Type::Float32, Type::Float64) | (Type::Float64, Type::Float32) => true,
+
+            // 整数到浮点转换
+            (Type::Int32, Type::Float32) | (Type::Int32, Type::Float64) => true,
+            (Type::Int64, Type::Float32) | (Type::Int64, Type::Float64) => true,
+
+            // 浮点到整数转换
+            (Type::Float32, Type::Int32) | (Type::Float32, Type::Int64) => true,
+            (Type::Float64, Type::Int32) | (Type::Float64, Type::Int64) => true,
+
+            // 布尔转换
+            (Type::Bool, Type::Int32) | (Type::Bool, Type::Int64) => true,
+            (Type::Bool, Type::Float32) | (Type::Bool, Type::Float64) => true,
+
+            // 到布尔转换
+            (Type::Int32, Type::Bool) | (Type::Int64, Type::Bool) => true,
+            (Type::Float32, Type::Bool) | (Type::Float64, Type::Bool) => true,
 
             // 其他转换无效
             _ => false,

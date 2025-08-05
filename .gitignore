@@ -39,3 +39,5 @@ sync-with-main.sh
 *.interp
 
 docs/others/ISLE-RV64/
+
+.vscode/

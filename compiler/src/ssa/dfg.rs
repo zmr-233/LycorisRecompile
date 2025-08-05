@@ -1,6 +1,7 @@
 //! Data Flow Graph
-use super::{ctx::CoreContext, ir::*};
+use super::{ctx::CoreContext, ir::*, ir_impl::InstructionMapper};
 use crate::prelude::*;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct DataFlowGraph {
@@ -10,6 +11,7 @@ pub struct DataFlowGraph {
     pub value_vecs: ValueVecPool,
     values: RefMap<Value, ValueData>,
     pub jump_tables: JumpTables,
+    pub stack_slots: StackSlots, // 栈槽管理
 }
 
 impl Default for DataFlowGraph {
@@ -27,6 +29,7 @@ impl DataFlowGraph {
             value_vecs: ValueVecPool::new(),
             values: RefMap::new(),
             jump_tables: RefMap::new(),
+            stack_slots: StackSlots(RefMap::new()),
         }
     }
 
@@ -37,6 +40,7 @@ impl DataFlowGraph {
         self.value_vecs.clear();
         self.values.clear();
         self.jump_tables.clear();
+        self.stack_slots.0.clear();
     }
 
     pub fn block_call<'a>(
@@ -48,6 +52,82 @@ impl DataFlowGraph {
     }
 
     // 注意：U32OptVec和函数签名相关的方法已移至SharedContext中，通过Function访问
+}
+
+//==============================================================================
+// 别名解析
+//==============================================================================
+
+fn resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Value {
+    if let Some(v) = maybe_resolve_aliases(values, value) {
+        v
+    } else {
+        panic!("Value alias loop detected for {value}");
+    }
+}
+
+fn maybe_resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Option<Value> {
+    let mut v = value;
+    let mut visited = 0;
+    let max_iterations = values.len() + 1; // 防止无限循环
+
+    while visited < max_iterations {
+        match values.get(v) {
+            Some(ValueData::Alias { original, .. }) => {
+                if v == *original {
+                    return None; // 检测到自引用循环
+                }
+                v = *original;
+                visited += 1;
+            }
+            _ => return Some(v), // 找到非别名值，返回成功
+        }
+    }
+
+    None // 超过最大迭代次数，存在间接循环
+}
+
+//==============================================================================
+// 别名解析
+//==============================================================================
+
+/// 别名映射器 -- 相当于 InstData::map_values
+struct InstAliasMapper<'a> {
+    alias_map: &'a HashMap<Value, Value>,
+}
+
+impl InstructionMapper for InstAliasMapper<'_> {
+    fn map_value(&mut self, value: Value) -> Value {
+        self.alias_map.get(&value).copied().unwrap_or(value)
+    }
+
+    fn map_value_vec(&mut self, value_vec: ValueVec, pool: &mut ValueVecPool) -> ValueVec {
+        let values: Vec<Value> = pool[value_vec].iter().map(|&v| self.map_value(v)).collect();
+        pool.insert(values)
+    }
+
+    fn map_block_call(&mut self, mut block_call: BlockCall, pool: &mut ValueVecPool) -> BlockCall {
+        block_call.args = self.map_value_vec(block_call.args, pool);
+        block_call
+    }
+
+    fn map_func_ref(&mut self, func_ref: FuncRef) -> FuncRef {
+        func_ref
+    }
+
+    fn map_jump_table(&mut self, table: JumpTable, _pool: &mut ValueVecPool) -> JumpTable {
+        table
+    }
+
+    fn map_array_init(&mut self, init: ArrayInit, pool: &mut ValueVecPool) -> ArrayInit {
+        if let ArrayInit::List { vals } = init {
+            ArrayInit::List {
+                vals: self.map_value_vec(vals, pool),
+            }
+        } else {
+            init
+        }
+    }
 }
 
 //==============================================================================
@@ -81,10 +161,6 @@ impl DataFlowGraph {
         self.values[v].ty()
     }
 
-    pub fn resolve_aliases(&self, value: Value) -> Value {
-        resolve_aliases(&self.values, value)
-    }
-
     pub fn valuedata(&self, value: Value) -> &ValueData {
         &self.values[value]
     }
@@ -110,6 +186,65 @@ impl DataFlowGraph {
         &mut self.value_vecs[vec]
     }
 
+    /// 解析值的别名，返回最终的非别名值
+    pub fn resolve_aliases(&self, value: Value) -> Value {
+        resolve_aliases(&self.values, value)
+    }
+
+    /// 替换所有值别名的使用并删除别名
+    pub fn resolve_all_aliases(&mut self) {
+        // 1. 重写每个别名链
+        // 从 valA -> valB -> valC -> valD 重写为:
+        // valA -> valD
+        // valB -> valD
+        // valC -> valD
+        // 这样可以确保每个别名都指向最终的非别名值.但仍然是别名
+        for mut src in self.values.keys().collect::<Vec<_>>() {
+            let value_data = self.values[src];
+            if let ValueData::Alias { mut original, .. } = value_data {
+                // 解析到最终非别名值
+                let resolved = resolve_aliases(&self.values, original);
+                let resolved_ty = self.value_type(resolved);
+
+                // 沿着别名链，逐个改写 -- O(n)复杂度
+                loop {
+                    self.values[src] = ValueData::Alias {
+                        ty: resolved_ty,
+                        original: resolved,
+                    };
+                    src = original;
+                    if let ValueData::Alias { original: next, .. } = self.values[src] {
+                        original = next;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2. 收集别名映射用于指令重写
+        // alias_map: (valA, valD), (valB, valD), (valC, valD) ...
+        let mut alias_map = HashMap::new();
+        for (value, value_data) in self.values.iter() {
+            if let ValueData::Alias { original, .. } = value_data {
+                alias_map.insert(value, *original);
+            }
+        }
+
+        // 3. 在指令中替换所有别名的使用 -- 已经包括了块参数的处理了
+        let inst_keys: Vec<Inst> = self.insts.keys().collect();
+        for inst in inst_keys {
+            let old_data = self.insts[inst];
+            let new_data = old_data.map(
+                &mut InstAliasMapper {
+                    alias_map: &alias_map,
+                },
+                &mut self.value_vecs,
+            );
+            self.insts[inst] = new_data;
+        }
+    }
+
     /// 将一个值dest设置为另一个值src的别名
     /// 执行后，任何使用 dest 的地方都会被视为使用 src
     pub fn change_to_alias(&mut self, dest: Value, src: Value) {
@@ -121,6 +256,65 @@ impl DataFlowGraph {
         );
         let ty = self.value_type(original);
         self.values[dest] = ValueData::Alias { original, ty };
+    }
+
+    /// 将一个指令的结果替换为另一个指令结果的别名
+    /// 必须要返回数量完全一致
+    pub fn replace_with_aliases(&mut self, dest_inst: Inst, original_inst: Inst) {
+        debug_assert_ne!(
+            dest_inst, original_inst,
+            "Replacing {dest_inst} with itself would create a loop"
+        );
+
+        let dest_results = self.inst_results(dest_inst).to_vec();
+        let original_results = self.inst_results(original_inst).to_vec();
+
+        debug_assert_eq!(
+            dest_results.len(),
+            original_results.len(),
+            "Replacing {dest_inst} with {original_inst} would produce a different number of results."
+        );
+
+        // 将每个dest结果设置为对应original结果的别名
+        for (&dest, &original) in dest_results.iter().zip(original_results.iter()) {
+            self.change_to_alias(dest, original);
+        }
+
+        // 清除dest指令的结果
+        self.detach_inst_results(dest_inst);
+    }
+
+    /// 如果v是别名，返回其目标值
+    pub fn value_alias_dest(&self, v: Value) -> Option<Value> {
+        if let ValueData::Alias { original, .. } = self.values[v] {
+            Some(original)
+        } else {
+            None
+        }
+    }
+
+    ///DEBUG: 验证别名映射的完整性
+    pub fn debug_validate_aliases(&self) -> Vec<String> {
+        let mut issues = Vec::new();
+
+        for (value, value_data) in self.values.iter() {
+            if let ValueData::Alias { original, .. } = value_data {
+                // 检查是否存在别名循环
+                if maybe_resolve_aliases(&self.values, value).is_none() {
+                    issues.push(format!("Alias cycle detected for value {:?}", value));
+                }
+
+                // 检查目标值是否存在
+                if !self.values.contains_key(*original) {
+                    issues.push(format!(
+                        "Alias {:?} points to non-existent value {:?}",
+                        value, original
+                    ));
+                }
+            }
+        }
+
+        issues
     }
 }
 
@@ -299,39 +493,6 @@ impl DataFlowGraph {
 }
 
 //==============================================================================
-// 别名解析
-//==============================================================================
-
-fn resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Value {
-    if let Some(v) = maybe_resolve_aliases(values, value) {
-        v
-    } else {
-        panic!("Value alias loop detected for {value}");
-    }
-}
-
-fn maybe_resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Option<Value> {
-    let mut v = value;
-    let mut visited = 0;
-    let max_iterations = values.len() + 1; // 防止无限循环
-
-    while visited < max_iterations {
-        match values.get(v) {
-            Some(ValueData::Alias { original, .. }) => {
-                if v == *original {
-                    return None; // 检测到自引用循环
-                }
-                v = *original;
-                visited += 1;
-            }
-            _ => return Some(v), // 找到非别名值，返回成功
-        }
-    }
-
-    None // 超过最大迭代次数，存在间接循环
-}
-
-//==============================================================================
 // 类型推断
 //==============================================================================
 
@@ -448,6 +609,19 @@ pub fn infer_inst_result_types(
             }
             InstructionData::GlobalScalarSet { .. } => {
                 vec![Type::MemToken] // 全局标量写入返回新的令牌
+            }
+            // 低级内存操作指令的类型推导
+            InstructionData::StackAddr { .. } => {
+                vec![Type::Int64, Type::MemToken] // 栈地址返回地址和令牌
+            }
+            InstructionData::GlobalAddr { .. } => {
+                vec![Type::Int64, Type::MemToken] // 全局地址返回地址和令牌
+            }
+            InstructionData::Load { ty, .. } => {
+                vec![*ty] // Load返回指定类型的值
+            }
+            InstructionData::Store { .. } => {
+                vec![Type::MemToken] // Store返回新的内存令牌
             }
             _ => {
                 // 其他指令不返回值

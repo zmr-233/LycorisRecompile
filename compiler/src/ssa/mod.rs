@@ -27,6 +27,7 @@ pub use self::cfg::{BlockPredecessor, ControlFlowGraph};
 pub use self::ctx::*;
 pub use self::cursor::{Cursor, CursorPosition, FuncCursor};
 pub use self::domtree::{DominatorTree, DominatorTreePreorder};
+pub use self::ir::{StackSlotData, StackSlots};
 pub use self::loop_analysis::{LoopAnalysis, LoopLevel};
 
 use crate::prelude::*;

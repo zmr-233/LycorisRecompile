@@ -5,7 +5,6 @@
 
 pub mod inline;
 pub mod remove_unreach;
-
 pub use inline::Inliner;
 pub use remove_unreach::remove_unreach;
 
