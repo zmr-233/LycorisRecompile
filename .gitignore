@@ -43,3 +43,5 @@ docs/others/ISLE-RV64/
 .vscode/
 
 com.sh
+
+tests/*
