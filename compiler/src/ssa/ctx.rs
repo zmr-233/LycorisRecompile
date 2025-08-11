@@ -199,7 +199,12 @@ impl FuncContext {
         expander.run();
 
         // 循环变量提取
-        let _ = super::opts2::licm(self, core_ctx);
+       // let _ = super::opts2::licm(self, core_ctx);
+
+        // 冗余加载消除
+        let _ = super::opts2::rle(self, core_ctx);
+        // 公共子表达式消除
+       let _ = super::opts2::gcse(self, core_ctx);
         Ok(())
     }
 

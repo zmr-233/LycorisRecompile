@@ -4,5 +4,13 @@
 
 pub mod addr_expand;
 pub use addr_expand::AddressExpander;
+
 pub mod licm;
 pub use licm::licm;
+
+pub mod GCSE;
+pub use GCSE::run_gcse as gcse;
+
+
+pub mod RLE;
+pub use RLE::run_rle as rle;
