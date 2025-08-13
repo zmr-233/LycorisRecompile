@@ -108,8 +108,8 @@ impl MemoryState {
 
         // 保留两个状态中都有且相同的加载
         let old_loads_count = self.valid_loads.len();
-        self.valid_loads.retain(|key, value| {
-            match other.valid_loads.get(key) {
+        self.valid_loads
+            .retain(|key, value| match other.valid_loads.get(key) {
                 Some(other_value) => {
                     let keep = value == other_value;
                     if !keep {
@@ -125,11 +125,15 @@ impl MemoryState {
                     keep
                 }
                 None => {
-                    ssa_log!(debug, "  丢弃加载: {}@{} (在另一路径中不存在)", key.0, key.1);
+                    ssa_log!(
+                        debug,
+                        "  丢弃加载: {}@{} (在另一路径中不存在)",
+                        key.0,
+                        key.1
+                    );
                     false
                 }
-            }
-        });
+            });
         ssa_log!(
             debug,
             "  合并后有效加载: {} -> {}",
@@ -147,11 +151,6 @@ impl MemoryState {
         )
     }
 }
-
-
-
-
-
 
 /// RLE 优化过程的结构体
 struct RedundantLoadElim<'a> {
@@ -428,9 +427,9 @@ impl<'a> RedundantLoadElim<'a> {
                 InstructionData::Call { .. } => {
                     ssa_log!(debug, "  函数调用 - 保守清除所有全局对象的加载");
                     // 保守地假设所有全局内存都被修改
-                    state.valid_loads.retain(|(obj, _, _), _| {
-                        !matches!(obj, MemoryObject::Global { .. })
-                    });
+                    state
+                        .valid_loads
+                        .retain(|(obj, _, _), _| !matches!(obj, MemoryObject::Global { .. }));
                 }
 
                 // 加载指令 - 记录到状态中
@@ -610,9 +609,9 @@ impl<'a> RedundantLoadElim<'a> {
                     );
 
                     // 保守地假设所有全局内存都被修改
-                    state.valid_loads.retain(|(obj, _, _), _| {
-                        !matches!(obj, MemoryObject::Global { .. })
-                    });
+                    state
+                        .valid_loads
+                        .retain(|(obj, _, _), _| !matches!(obj, MemoryObject::Global { .. }));
                 }
 
                 _ => {}

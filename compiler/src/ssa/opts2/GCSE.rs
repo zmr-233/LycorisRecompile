@@ -169,7 +169,7 @@ impl<'a> GlobalCSE<'a> {
     fn is_commutative(&self, op: BinOp) -> bool {
         matches!(
             op,
-            BinOp::IAdd | BinOp::IMul | BinOp::And | BinOp::Or |  BinOp::Eq | BinOp::Ne
+            BinOp::IAdd | BinOp::IMul | BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne
         )
     }
 
