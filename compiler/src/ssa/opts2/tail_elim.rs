@@ -4,9 +4,9 @@
 
 use crate::prelude::*;
 use crate::ssa::ctx::{CoreContext, FuncContext};
+use crate::ssa::cursor::{Cursor, FuncCursor};
+use crate::ssa::inst_builder::InstBuilderBase;
 use crate::ssa::ir::*;
-use crate::ssa::ir_impl::InstructionMapper;
-use std::collections::HashMap;
 
 /// 执行尾递归消除优化
 pub fn tail_elim(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CEResult<bool> {
@@ -33,31 +33,52 @@ pub fn tail_elim(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CERe
         return Ok(false);
     }
 
-    // 1. 确定循环头。在最优实现中，循环头就是原始的函数入口块。
-    let loop_header = func_ctx.func.entry;
+    // 1. 创建一个新的入口块，并用它替换旧的入口块
+    let original_entry = func_ctx.func.entry;
+    let loop_header = original_entry; // 旧的入口块现在变成了循环头
 
-    // 2. 将所有尾递归调用转换为到循环头的跳转。
-    //    这一步必须在值替换之前完成，因为我们需要原始的指令来找到替换目标。
-    for (_block, inst, args) in &tail_calls {
-        convert_tailcall_to_jump(func_ctx, *inst, loop_header, *args);
+    let new_entry = func_ctx.func.dfg.make_block();
+    func_ctx.func.entry = new_entry; // 设置新的函数入口
+    func_ctx.func.layout.insert_block(new_entry, loop_header); // 在循环头前插入新入口
+
+    // 2. 为新入口块创建参数，并跳转到循环头
+    {
+        let mut cursor = FuncCursor::new(&mut func_ctx.func, core_ctx);
+        cursor.goto_bottom(new_entry);
+
+        let sig_params = cursor.func.signature.params.clone();
+        let mut new_entry_params = Vec::new();
+        for ty in sig_params {
+            let param = cursor.func.dfg.append_block_param(new_entry, ty);
+            new_entry_params.push(param);
+        }
+
+        // 跳转到循环头（旧入口），传递参数
+        let block_call = cursor.func.dfg.block_call(loop_header, &new_entry_params);
+        let jump_data = InstructionData::Jump { target: block_call };
+        let (_, _) = cursor.ins().build(jump_data);
+    }
+
+    // 3. 将每个尾递归调用转换为跳转到循环头
+    for (_block, inst, args) in tail_calls {
+        convert_tailcall_to_jump(func_ctx, inst, loop_header, args);
         changed = true;
     }
 
-    // 3. 更新过程内分析。
-    //    在进行任何可能影响CFG的更改后，立即更新分析结果，以确保后续操作的正确性。
+    // 4. 更新过程内分析
     func_ctx.intraproc_analyses(core_ctx)?;
 
     Ok(changed)
 }
 
-/// 将尾调用指令 `ReturnCall` 替换为 `Jump` 指令。
+/// 将尾调用转换为循环跳转
 fn convert_tailcall_to_jump(
     func_ctx: &mut FuncContext,
     tail_call_inst: Inst,
     loop_header: Block,
     args: ValueVec,
 ) {
-    // 获取参数列表。这里我们直接复用尾调用传递的参数值列表。
+    // 获取参数列表
     let args_vec = {
         let args_slice = func_ctx.func.dfg.valuevec(args);
         args_slice.to_vec()
@@ -71,8 +92,7 @@ fn convert_tailcall_to_jump(
     );
     let jump_data = InstructionData::Jump { target: block_call };
 
-    // 直接替换指令数据，保持指令在布局中的位置不变。
-    // 这是最关键的操作，将递归调用变成了循环跳转。
+    // 直接替换指令数据，保持指令在布局中的位置不变
     func_ctx.func.dfg.replace_inst(tail_call_inst, jump_data);
 }
 
