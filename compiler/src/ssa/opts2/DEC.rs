@@ -67,7 +67,9 @@ fn run_useless_instruction_elimination(
                 // **核心修复**: 在检查值的类型之前，首先解析其别名。
                 // 这确保了 liveness 能够跨越别名链进行传播。
                 let resolved_operand = func.dfg.resolve_aliases(operand);
-                if let ValueData::Inst { inst: def_inst, .. } = *func.dfg.valuedata(resolved_operand) {
+                if let ValueData::Inst { inst: def_inst, .. } =
+                    *func.dfg.valuedata(resolved_operand)
+                {
                     if live_insts.insert(def_inst) {
                         worklist.push_back(def_inst);
                     }
@@ -124,6 +126,13 @@ fn run_dead_block_argument_elimination_v2(
     // --- 阶段 2: 收集需要修改的信息 ---
     let mut modifications = Vec::<(Block, Vec<usize>)>::new();
     for block in func_ctx.func.layout.blocks() {
+        // 作为一个过程内优化，DEC 绝不能修改函数的外部接口。
+        // 函数的入口块参数等同于函数的签名，修改它们是过程间优化 (如 function_simplification) 的职责。
+        // 因此，我们明确禁止 DEC 修改入口块的参数。
+        if block == func_ctx.func.entry {
+            continue;
+        }
+
         let params = func_ctx.func.dfg.block_params(block);
         if params.is_empty() {
             continue;
