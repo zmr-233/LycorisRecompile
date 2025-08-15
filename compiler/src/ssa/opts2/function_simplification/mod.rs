@@ -15,7 +15,7 @@
 
 use crate::ssa::ctx::{CoreContext, FuncContexts};
 use crate::ssa::ir::FuncRef;
-use crate::ssa::opts2::DEC;
+use crate::ssa::opts2::DCE;
 use crate::{prelude::*, ssa_log}; // <--- 导入 DCE Pass
 
 pub mod analyzer;
@@ -51,7 +51,7 @@ pub fn run_function_simplification(
         let func_refs: Vec<FuncRef> = func_ctxs.ctxs.keys().collect();
         for func_ref in func_refs {
             if let Some(func_ctx) = func_ctxs.ctxs.get_mut(func_ref) {
-                if DEC::run_dce(func_ctx, core_ctx)? {
+                if DCE::run_dce(func_ctx, core_ctx)? {
                     dce_changed = true;
                 }
             }

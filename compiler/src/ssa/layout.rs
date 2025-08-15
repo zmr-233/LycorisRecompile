@@ -330,7 +330,25 @@ impl Layout {
             Some(a) => self.insts[a].next = inst.into(),
         }
     }
-
+    /// 在指令after之后插入指令inst
+    pub fn insert_inst_after(&mut self, inst: Inst, after: Inst) {
+        debug_assert_eq!(self.inst_block(inst), None);
+        let block = self
+            .inst_block(after)
+            .expect("Instruction after insertion point not in the layout");
+        let before = self.insts[after].next;
+        {
+            let inst_node = &mut self.insts[inst];
+            inst_node.block = block.into();
+            inst_node.prev = after.into();
+            inst_node.next = before;
+        }
+        self.insts[after].next = inst.into();
+        match before {
+            None => self.blocks[block].last_inst = inst.into(),
+            Some(b) => self.insts[b].prev = inst.into(),
+        }
+    }
     /// 移除指令
     pub fn remove_inst(&mut self, inst: Inst) {
         let block = self.inst_block(inst).expect("Instruction already removed.");
