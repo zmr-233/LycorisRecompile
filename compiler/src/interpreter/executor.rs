@@ -931,6 +931,19 @@ impl<'a> Executor<'a> {
 
         // 验证参数数量匹配
         if args.len() != entry_params.len() {
+            //先打印哪个函数调用了哪个函数
+            eprintln!(
+                "Calling function {} with args: {:?}",
+                target_func.name, args
+            );
+            eprintln!("Entry params: {:?}", entry_params);
+            // 抛出错误
+            eprintln!(
+                "Function {} expects {} arguments, got {}",
+                target_func.name,
+                entry_params.len(),
+                args.len()
+            );
             return Err(CErr::runtime_err(format!(
                 "Function {} expects {} arguments, got {}",
                 target_func.name,
