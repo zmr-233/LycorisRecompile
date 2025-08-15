@@ -185,6 +185,12 @@ impl FuncContext {
         self.intraproc_analyses(core_ctx)?;
         super::opts1::remove_unreach(&mut self.func, core_ctx, &mut self.cfg, &self.domtree)?;
 
+        /*  let _ = super::opts2::tail_fmt(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
+        let _ = super::opts2::tail_elim(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?; */
+
         // 常量块参数移除 -- 可能真正的位置应该放在Opts2
         // self.intraproc_analyses(core_ctx)?;
         // super::opts1::remove_const_phi(&mut self.func, core_ctx, &self.cfg, &self.domtree)?;
@@ -195,29 +201,42 @@ impl FuncContext {
     /// 阶段2优化
     pub fn optimize_phase2(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         // 地址计算展开为低级计算
+
+        let _ = super::opts2::dec(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
         let expander = super::opts2::AddressExpander::new(&mut self.func, core_ctx);
         expander.run();
         self.intraproc_analyses(core_ctx)?;
 
-        let _ = super::opts2::tail_fmt(self, core_ctx);
-        self.intraproc_analyses(core_ctx)?;
+        /*  let _ = super::opts2::dec(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?; */
 
-        let _ = super::opts2::tail_elim(self, core_ctx);
+        /*  let _ = super::opts2::dec(self, core_ctx);
         self.intraproc_analyses(core_ctx)?;
 
         // 冗余加载消除
         let _ = super::opts2::rle(self, core_ctx);
         self.intraproc_analyses(core_ctx)?;
 
+        let _ = super::opts2::dec(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
         let _ = super::opts2::licm(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
+        let _ = super::opts2::dec(self, core_ctx);
         self.intraproc_analyses(core_ctx)?;
 
         // 公共子表达式消除
         let _ = super::opts2::gcse(self, core_ctx);
         self.intraproc_analyses(core_ctx)?;
 
-        let _ = super::opts2::rle(self, core_ctx);
+        let _ = super::opts2::dec(self, core_ctx);
         self.intraproc_analyses(core_ctx)?;
+
+        let _ = super::opts2::rle(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?; */
+
         Ok(())
     }
 
@@ -267,6 +286,7 @@ impl FuncContexts {
     }
 
     pub fn optimize(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        self.recompute_all_analyses(core_ctx)?;
         // ==================== OPTIMIZATIONS 1 ========================
         // 过程内优化
         for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
@@ -277,6 +297,7 @@ impl FuncContexts {
         self.interproc_analyses(core_ctx)?;
         let mut inliner = super::opts1::Inliner::new(core_ctx, self);
         inliner.run()?;
+
         self.recompute_all_analyses(core_ctx)?;
 
         // ==================== OPTIMIZATIONS 2 ========================
@@ -284,6 +305,9 @@ impl FuncContexts {
         for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
             func_ctx.optimize_phase2(core_ctx)?;
         }
+        self.recompute_all_analyses(core_ctx)?;
+
+        let _ = super::opts2::run_function_simplification(self, core_ctx);
         self.recompute_all_analyses(core_ctx)?;
 
         /*  // 过程间：循环不变代码移动
