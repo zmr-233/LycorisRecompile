@@ -466,7 +466,7 @@ pub const SPILL_TEMP_REG: XReg = XReg::T6;
 /// 最大压力 -- 调试使用设置为6
 pub const XREGS_MAX_PRESSURE: usize = PRECOLORED_XREGS.len(); // 6;
 pub const FREGS_MAX_PRESSURE: usize = PRECOLORED_FREGS.len(); // 6;
-pub const CALLEE_SAVED_XREGS_LEN: usize = CALLEE_SAVED_XREGS.len(); // S1-S11 (S0作为FP不可用)
+pub const CALLEE_SAVED_XREGS_LEN: usize = CALLEE_SAVED_XREGS.len() - 2; // S1-S11 (S0作为FP不可用)
 pub const CALLEE_SAVED_FREGS_LEN: usize = CALLEE_SAVED_FREGS.len(); // Fs0-Fs11 (全部可用)
 
 /// 整数参数 -- 调试使用为3
