@@ -294,17 +294,17 @@ impl StackLayout {
         //
         //   (高地址)
         //                              +---------------------------+
-        //   ...                        | incoming_arg[N]           | NFP + 8 + 8*N
+        //   ...                        | incoming_arg[N]           | NFP + 24 + 8*N
         //                              +---------------------------+
-        //                              | incoming_arg[0]           | NFP + 0
-        //  NFP (s0) after prologue --> +---------------------------+------------ <-- Old SP at function entry (CFA) & New FP after prologue
-        //   ...                        | extend_tail_arg[1]        | NFP - 8 (假设因为复用只增加两个)
+        //                              | incoming_arg[0]           | NFP + 16
+        //  NFP (s0) after prologue --> +---------------------------+
+        //   ...                        | extend_tail_arg[1]        | NFP + 8 (假设因为复用只增加两个)
         //                              +---------------------------+
-        //                              | extend_tail_arg[0]        | NFP - 16
+        //                              | extend_tail_arg[0]        | NFP
+        //                              +---------------------------+------------ <-- Old SP at function entry (CFA) & New FP after prologue
+        //                              | return address            | NFP - 8
         //                              +---------------------------+
-        //                              | return address            | NFP - 24
-        //                              +---------------------------+
-        //                              | saved old_fp (s0)         | NFP - 32
+        //                              | saved old_fp (s0)         | NFP - 16
         //                              +---------------------------+
         //                              | callee_saves, locals...   |
         //                              | ...                       |
@@ -337,12 +337,12 @@ impl StackLayout {
             assign_positive_offset(&mut current_positive_fp_offset, &mut self.slots[slot_id]);
         }
 
-        // 1.2 接着为尾调用扩展槽分配空间，这是本次修复的核心
+        // 1.2 为 extend_tail_args 分配空间
         for &slot_id in &self.extend_tail_args {
             assign_positive_offset(&mut current_positive_fp_offset, &mut self.slots[slot_id]);
         }
 
-        // 1.3 计算总的传入参数区域大小
+        // 1.2 计算总的传入参数区域大小
         let total_arg_area_size = if current_positive_fp_offset > 16 {
             (current_positive_fp_offset - 16) as u32
         } else {
@@ -372,18 +372,19 @@ impl StackLayout {
         let mut slots_to_layout_in_frame = Vec::new();
         let mut laid_out = HashSet::new();
 
-        // 按照惯例，先保存 FP
-        if let Some(slot_id) = self.old_fp {
-            if laid_out.insert(slot_id) {
-                slots_to_layout_in_frame.push(slot_id);
-            }
-        }
-        // 再保存 RA
+        // RA
         if let Some(slot_id) = self.return_address {
             if laid_out.insert(slot_id) {
                 slots_to_layout_in_frame.push(slot_id);
             }
         }
+        // FP
+        if let Some(slot_id) = self.old_fp {
+            if laid_out.insert(slot_id) {
+                slots_to_layout_in_frame.push(slot_id);
+            }
+        }
+
         // 然后是其他 callee-saved 寄存器
         for &slot_id in &self.callee_saves {
             if laid_out.insert(slot_id) {
@@ -391,7 +392,7 @@ impl StackLayout {
             }
         }
 
-        // 2.2 分配 callee_saves (包括 old_fp 和 return_address)
+        // 2.2 分配 callee_saves
         let callee_saves_start = current_negative_fp_offset;
         for &slot_id in &slots_to_layout_in_frame {
             assign_negative_offset(&mut current_negative_fp_offset, &mut self.slots[slot_id]);
@@ -421,17 +422,17 @@ impl StackLayout {
 
         // =================================================================================
         // 步骤 4: 计算所有槽相对于 SP 的偏移量
-        // 关系: address = FP + fp_offset = SP + sp_offset
-        // 因为: FP = SP + total_frame_size
-        // 所以: SP + total_frame_size + fp_offset = SP + sp_offset
-        // => sp_offset = fp_offset + total_frame_size
+        // address = FP + fp_offset = SP + sp_offset
+        // FP = SP + total_frame_size
+        // SP + total_frame_size + fp_offset = SP + sp_offset
+        // ====> sp_offset = fp_offset + total_frame_size
         // =================================================================================
         // outgoing_args 的偏移量是基于 SP 的，从 0 开始
         let mut current_sp_offset = 0i64;
         for &slot_id in &self.outgoing_args {
             let slot = &mut self.slots[slot_id];
             slot.sp_offset = Some(current_sp_offset);
-            // 同时可以计算出它们的 fp_offset (虽然很少使用)
+            // 同时计算 fp_offset
             slot.fp_offset = Some(current_sp_offset - self.total_frame_size as i64);
             current_sp_offset += slot.size as i64;
         }

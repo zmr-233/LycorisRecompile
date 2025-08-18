@@ -212,7 +212,7 @@ impl FuncContext {
     pub fn intraproc_analyses(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         self.compute_cfg(core_ctx)?;
         self.compute_domtree(core_ctx)?;
-        // self.compute_loop_analysis(core_ctx)?;
+        self.compute_loop_analysis(core_ctx)?;
         Ok(())
     }
 }
@@ -272,10 +272,10 @@ impl FuncContexts {
             func_ctx.optimize_phase2(core_ctx)?;
         }
         self.recompute_all_analyses(core_ctx)?;
-        for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
-            func_ctx.compute_loop_analysis(core_ctx)?;
-            func_ctx.loop_analysis.dump();
-        }
+        // for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
+        //     func_ctx.compute_loop_analysis(core_ctx)?;
+        //     func_ctx.loop_analysis.dump();
+        // }
 
         Ok(())
     }

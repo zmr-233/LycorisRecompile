@@ -568,9 +568,9 @@ pub const PRECOLORED_FREGS: [FReg; 32] = [
     FReg::Ft11,
 ];
 
-pub const CALLEE_SAVED_XREGS: [XReg; 11] = [
-    // XReg::Sp, // 栈顶
-    // XReg::S0, // 栈底
+pub const CALLEE_SAVED_XREGS: [XReg; 13] = [
+    XReg::Sp, // 栈顶
+    XReg::S0, // 栈底
     XReg::S1,
     XReg::S2,
     XReg::S3,

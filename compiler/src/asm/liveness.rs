@@ -228,7 +228,7 @@ impl<'a> LivenessAnalyzer<'a> {
 
     /// 计算基本的活跃变量信息（数据流分析）
     fn compute_liveness(&mut self) {
-        // 获取块顺序（RPO），然后反转得到后序
+        // PRO => PO
         let po: Vec<_> = self.func.cfg.block_order().iter().rev().copied().collect();
 
         let mut changed = true;
@@ -266,24 +266,6 @@ impl<'a> LivenessAnalyzer<'a> {
                         }
                         live_in.extend(uses);
                     }
-                    // 特殊处理入口块参数
-                    // 非入口块参数通过 edge_params 机制转换为 mv 指令，不在这里处理
-                    if block_id == self.func.cfg.entry() {
-                        // 使用VirtFunc::args中的信息
-                        for arg_pair in &self.func.args {
-                            match arg_pair {
-                                super::inst::ArgPair::RegArg { vreg, .. } => {
-                                    // 寄存器传递的参数立即活跃
-                                    live_in.insert(*vreg);
-                                }
-                                super::inst::ArgPair::StackArg { .. } => {
-                                    // 栈传递的参数不加入live_in，它们已经在栈上
-                                }
-                                super::inst::ArgPair::None => {}
-                            }
-                        }
-                    }
-                    // 非入口块：块参数已经通过 edge_params 转换为 mv 指令，依靠控制流分析活跃变量
                 }
 
                 // 更新活跃变量信息
@@ -526,43 +508,12 @@ impl<'a> LivenessAnalyzer<'a> {
             }
         }
 
-        // 特殊处理 Call 指令：如果包含 caller-saved 寄存器
-        if self.include_caller_saved
-            && matches!(inst, MInst::Call { .. } | MInst::CallPseudo { .. })
-        {
-            // Call 指令会破坏所有 caller-saved 寄存器
-            // 将它们视为定义（即被破坏）
-
-            // 但是对于 CallPseudo，如果有返回值，不要将物理返回寄存器加入 defs
-            // 因为返回值虚拟寄存器已经代表了这个值
-            let skip_ret_xreg = if let MInst::CallPseudo { ret, .. } = inst {
-                matches!(ret, ArgPair::RegArg { .. })
-            } else {
-                false
-            };
-
-            let skip_ret_freg = if let MInst::CallPseudo { ret, .. } = inst {
-                if let ArgPair::RegArg { vreg, .. } = ret {
-                    vreg.is_freg()
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
+        // 特殊处理 Call 指令： 如果包含 caller-saved 寄存器
+        if self.include_caller_saved && inst.is_call() {
             for xreg in CALLER_SAVED_XREGS.iter() {
-                // 如果这是返回寄存器且有返回值，跳过
-                if skip_ret_xreg && *xreg == CALL_RET_XREG {
-                    continue;
-                }
                 collector.defs.push(xreg.to_reg());
             }
             for freg in CALLER_SAVED_FREGS.iter() {
-                // 如果这是浮点返回寄存器且有浮点返回值，跳过
-                if skip_ret_freg && *freg == CALL_RET_FREG {
-                    continue;
-                }
                 collector.defs.push(freg.to_reg());
             }
         }

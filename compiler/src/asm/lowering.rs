@@ -291,7 +291,7 @@ fn expand_instructions_and_generate_frame(
 }
 
 // ===================================================================
-// 辅助函数 (修复和优化后)
+// 辅助函数
 // ===================================================================
 
 /// 生成函数序言
@@ -365,7 +365,7 @@ fn emit_move(dest: Reg, src: Reg, insts: &mut Vec<MInst>) {
     }
 }
 
-/// [CRITICAL FIX] 处理函数调用的并行移动（参数准备）
+/// 处理函数调用的并行移动（参数准备）
 fn emit_parallel_moves(args: &[ArgPair], insts: &mut Vec<MInst>) {
     let mut pending_moves: Vec<(Reg, Reg)> = args
         .iter()
