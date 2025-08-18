@@ -935,7 +935,9 @@ impl<'a> Executor<'a> {
         // 设置入口块参数值
         for (param_value, arg_value) in entry_params.iter().zip(args.iter()) {
             // 从param_value中提取实际的块参数索引
-            if let ValueData::BlockParam { idx: param_idx, .. } = &target_func.dfg.valuedata(*param_value) {
+            if let ValueData::BlockParam { idx: param_idx, .. } =
+                &target_func.dfg.valuedata(*param_value)
+            {
                 self.env
                     .current_frame_mut()
                     .unwrap()

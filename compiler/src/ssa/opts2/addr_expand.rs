@@ -66,10 +66,14 @@ struct PtrInfo {
 }
 
 impl<'a, 'c> AddressExpander<'a, 'c> {
-    pub fn new(func: &'a mut Function, core_ctx: &'c mut CoreContext, domtree: &'a DominatorTree) -> Self {
-        Self { 
-            func, 
-            core_ctx, 
+    pub fn new(
+        func: &'a mut Function,
+        core_ctx: &'c mut CoreContext,
+        domtree: &'a DominatorTree,
+    ) -> Self {
+        Self {
+            func,
+            core_ctx,
             domtree,
             precise_insertion: true, // 默认启用精确插入
         }
@@ -130,14 +134,14 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         for block in self.func.layout.blocks() {
             for inst in self.func.layout.block_insts(block) {
                 let inst_data = &self.func.dfg.insts[inst];
-                
+
                 // 辅助闭包：记录全局变量使用
                 let mut record_global_use = |sym: Global| {
                     let block_uses = global_uses.entry(sym).or_default();
                     // 只记录每个块中的第一次使用
                     block_uses.entry(block).or_insert(Some(inst));
                 };
-                
+
                 match inst_data {
                     // ArrayGet/Put/Slice 可能使用全局符号作为指针
                     InstructionData::ArrayGet { ptr, .. }
@@ -218,7 +222,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
     fn find_lca(&self, block_a: Block, block_b: Block) -> Block {
         // 使用一个集合来记录block_a到根的路径
         let mut ancestors = HashSet::new();
-        
+
         // 记录block_a到根的所有祖先
         let mut current = block_a;
         loop {
@@ -228,7 +232,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                 None => break, // 到达根节点
             }
         }
-        
+
         // 从block_b向上查找，直到找到第一个在ancestors中的块
         current = block_b;
         loop {
@@ -240,7 +244,10 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                 None => {
                     // 如果block_b的路径没有与block_a的路径相交，说明至少有一个不可达
                     // 这种情况下返回入口块作为fallback
-                    return self.func.layout.entry_block()
+                    return self
+                        .func
+                        .layout
+                        .entry_block()
                         .expect("Function must have an entry block");
                 }
             }
@@ -793,11 +800,15 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
             } else {
                 // 缓存未命中，这是第一次遇到这个全局变量
                 // 1. 获取预计算好的插入策略
-                let strategy = state.global_insertion_strategies.get(&sym)
+                let strategy = state
+                    .global_insertion_strategies
+                    .get(&sym)
                     .expect("Insertion strategy should have been precomputed for all used globals");
 
                 // 2. 保存当前cursor的位置
-                let current_block = cursor.current_block().expect("Cursor must be at a valid position");
+                let current_block = cursor
+                    .current_block()
+                    .expect("Cursor must be at a valid position");
                 let current_inst = cursor.current_inst();
 
                 // 3. 根据策略移动cursor到插入位置
@@ -814,16 +825,16 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                 let global_addr_inst = cursor.ins().global_addr(sym);
                 let new_addr = cursor.func.dfg.inst_results(global_addr_inst)[0];
                 let new_token = cursor.func.dfg.inst_results(global_addr_inst)[1];
-                
+
                 // 5. 恢复cursor的位置
                 cursor.goto_first_insertion_point(current_block);
                 if let Some(inst) = current_inst {
                     cursor.set_position(CursorPosition::At(inst));
                 }
-                
+
                 // 6. 更新缓存
                 state.global_addr_cache.insert(sym, (new_addr, new_token));
-                
+
                 // 7. 返回新生成的地址和传入的token
                 // 为什么是传入的token？因为global_addr自身虽然产生token，但那个token的逻辑位置
                 // 是在插入点。在当前使用点，我们必须遵守当前的数据流依赖，使用传入的token。
@@ -965,17 +976,26 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
             if let ValueData::GlobalSymbol { sym, ty } = value_data {
                 if matches!(ty, Type::ArrayPtr { .. }) {
                     needs_update = true;
-                    
+
                     // 检查下一个参数是否是对应的内存令牌
                     if i + 1 < original_args.len() {
                         let next_arg = original_args[i + 1];
                         let resolved_next = Self::resolve_value(next_arg, state);
                         let next_data = *cursor.func.dfg.valuedata(resolved_next);
-                        
-                        if let ValueData::GlobalSymbol { sym: next_sym, ty: next_ty } = next_data {
+
+                        if let ValueData::GlobalSymbol {
+                            sym: next_sym,
+                            ty: next_ty,
+                        } = next_data
+                        {
                             if next_sym == sym && matches!(next_ty, Type::MemToken) {
                                 // 找到配对的令牌，使用get_base_address获取实际的地址和令牌
-                                let (addr, token) = Self::get_base_address(cursor, resolved_arg, resolved_next, state);
+                                let (addr, token) = Self::get_base_address(
+                                    cursor,
+                                    resolved_arg,
+                                    resolved_next,
+                                    state,
+                                );
                                 new_args.push(addr);
                                 new_args.push(token);
                                 i += 2; // 跳过下一个参数
@@ -983,14 +1003,15 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                             }
                         }
                     }
-                    
+
                     // 如果没有找到配对的令牌，尝试从缓存获取
                     if let Some(&(cached_addr, _)) = state.global_addr_cache.get(&sym) {
                         new_args.push(cached_addr);
                     } else {
                         // 没有配对令牌，创建一个虚拟令牌来调用get_base_address
                         let dummy_token = resolved_arg; // 使用自身作为虚拟令牌
-                        let (addr, _) = Self::get_base_address(cursor, resolved_arg, dummy_token, state);
+                        let (addr, _) =
+                            Self::get_base_address(cursor, resolved_arg, dummy_token, state);
                         new_args.push(addr);
                     }
                 } else if matches!(ty, Type::MemToken) {
@@ -1003,7 +1024,8 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                         // 如果缓存中没有，创建地址和令牌
                         // 这种情况比较特殊，通常不应该发生
                         let dummy_ptr = resolved_arg; // 使用自身作为虚拟指针
-                        let (_, token) = Self::get_base_address(cursor, dummy_ptr, resolved_arg, state);
+                        let (_, token) =
+                            Self::get_base_address(cursor, dummy_ptr, resolved_arg, state);
                         new_args.push(token);
                     }
                 } else {
@@ -1014,7 +1036,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                 // 非全局符号，直接使用解析后的值
                 new_args.push(resolved_arg);
             }
-            
+
             i += 1;
         }
 

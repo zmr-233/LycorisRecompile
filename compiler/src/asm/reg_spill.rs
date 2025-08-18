@@ -1186,26 +1186,32 @@ impl<'a, 'b> Spiller<'a, 'b> {
                                     "INFO: Directly inserting spill for {} in predecessor block {:?}",
                                     reg, pred_id
                                 );
-                                
+
                                 // 直接在前驱块的末尾（terminator之前）插入spill
-                                let pred_block = self.env.vfunc.block_datas.get_mut(&pred_id)
+                                let pred_block = self
+                                    .env
+                                    .vfunc
+                                    .block_datas
+                                    .get_mut(&pred_id)
                                     .expect("Predecessor block must exist");
-                                
+
                                 // 找到第一个terminator的位置
-                                let insert_pos = pred_block.insts.iter()
+                                let insert_pos = pred_block
+                                    .insts
+                                    .iter()
                                     .position(|inst| inst.is_terminator())
                                     .unwrap_or(pred_block.insts.len());
-                                
+
                                 // 创建spill指令
                                 let spill_inst = MInst::Spill {
                                     slot: slot_id,
                                     reg,
                                     kind: slot_kind,
                                 };
-                                
+
                                 // 插入spill指令
                                 pred_block.insts.insert(insert_pos, spill_inst);
-                                
+
                                 if self.insert_comments {
                                     let comment = MInst::Comment {
                                         label: format!(

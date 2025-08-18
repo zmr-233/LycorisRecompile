@@ -66,7 +66,7 @@ impl<'a> RegAllocEnv<'a> {
         let debug_irc = false;
         let run_finalize = run_spill && run_irc;
         // let run_finalize = false;
-    
+
         Self {
             cctx,
             fctx,
@@ -174,15 +174,18 @@ impl<'a> RegAllocEnv<'a> {
 // 辅助方法
 // ===================================================================
 impl RegAllocEnv<'_> {
-    pub fn make_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc){
+    pub fn make_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
         // 检查是否已经有映射
         if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
             let slot_kind = self.vfunc.stack.get_disc(slot_id);
-            eprintln!("make_slot_id Panic: 居然要重新溢出{}到{}持久化栈位置，这肯定有大问题", reg, slot_kind);
+            eprintln!(
+                "make_slot_id Panic: 居然要重新溢出{}到{}持久化栈位置，这肯定有大问题",
+                reg, slot_kind
+            );
             return (slot_id, slot_kind);
         }
         eprintln!("INFO: make_slot_id: {}", reg);
-        
+
         let slot_kind = SlotKind::Spill { vreg: reg };
         let slot_data = SlotData {
             id: SlotId::new(0),
@@ -192,27 +195,29 @@ impl RegAllocEnv<'_> {
             fp_offset: None,
             sp_offset: None,
         };
-        
+
         let slot_id = self.vfunc.stack.add_slot(slot_data);
         self.vfunc.stack.add_spill_slot(slot_id);
-        
+
         (slot_id, slot_kind.into())
     }
 
     /// 为寄存器分配或获取溢出槽
     pub fn get_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
-        
         // 检查是否已经有映射
         if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
             let slot_kind = self.vfunc.stack.get_disc(slot_id);
             eprintln!("INFO: get_slot_id: {}", reg);
             return (slot_id, slot_kind);
         }
-        
+
         // 这是一个临时的修复，真正的问题在于我们没有在正确的时机生成spill
         // TODO: 找到并修复根本原因
-        eprintln!("Panic: get_slot_id 为从未spill的寄存器 {} 分配槽位，你应该能看到一个很离谱的数字", reg);
-        
+        eprintln!(
+            "Panic: get_slot_id 为从未spill的寄存器 {} 分配槽位，你应该能看到一个很离谱的数字",
+            reg
+        );
+
         let slot_kind = SlotKind::Spill { vreg: reg };
         let slot_data = SlotData {
             id: SlotId::new(123),
@@ -222,10 +227,10 @@ impl RegAllocEnv<'_> {
             fp_offset: None,
             sp_offset: None,
         };
-        
+
         let slot_id = self.vfunc.stack.add_slot(slot_data);
         self.vfunc.stack.add_spill_slot(slot_id);
-        
+
         (slot_id, SlotKind::FpAddress.into())
     }
 }
@@ -240,12 +245,14 @@ impl RegAllocEnv<'_> {
     /// - Spill/Reload指令本身就是为了降低压力而插入的
     /// - 允许在Spill/Reload指令处临时超过压力阈值
     /// - 这是正常现象，因为这些指令会立即调整W集合
-    /// 
+    ///
     /// Call-Aware Spilling 额外约束：
     /// - 在CallPseudo/RetCallPseudo处，跨周期变量数不能超过callee-saved寄存器数
     /// - 这确保了IRC阶段一定能成功着色（k-colorable）
     fn verify_register_pressure(&self, liveness: &LivenessAnalysis) {
-        use super::reg::{FREGS_MAX_PRESSURE, XREGS_MAX_PRESSURE, CALLEE_SAVED_XREGS_LEN, CALLEE_SAVED_FREGS_LEN};
+        use super::reg::{
+            CALLEE_SAVED_FREGS_LEN, CALLEE_SAVED_XREGS_LEN, FREGS_MAX_PRESSURE, XREGS_MAX_PRESSURE,
+        };
         use std::collections::BTreeSet;
 
         let mut violations = Vec::new();
@@ -317,26 +324,36 @@ impl RegAllocEnv<'_> {
                                         inst_idx, inst, x_pressure
                                     ));
                                 }
-                                
+
                                 // Call-Aware Spilling检查：在CallPseudo/RetCallPseudo处验证跨周期变量约束
-                                if matches!(inst, MInst::CallPseudo { .. } | MInst::RetCallPseudo { .. }) {
+                                if matches!(
+                                    inst,
+                                    MInst::CallPseudo { .. } | MInst::RetCallPseudo { .. }
+                                ) {
                                     // 获取当前的活跃寄存器集合
                                     if let Some(liveness_info) = liveness.liveness.get(block_id) {
                                         // 提取ABI绑定的寄存器
                                         let mut abi_bound_x = BTreeSet::new();
-                                        
+
                                         match inst {
                                             MInst::CallPseudo { args, ret, .. } => {
                                                 // 收集参数寄存器
                                                 for arg in args {
-                                                    if let super::inst::ArgPair::RegArg { vreg, .. } = arg {
+                                                    if let super::inst::ArgPair::RegArg {
+                                                        vreg,
+                                                        ..
+                                                    } = arg
+                                                    {
                                                         if matches!(vreg, Reg::VX(_) | Reg::X(_)) {
                                                             abi_bound_x.insert(vreg.clone());
                                                         }
                                                     }
                                                 }
                                                 // 收集返回值寄存器
-                                                if let super::inst::ArgPair::RegArg { vreg, .. } = ret {
+                                                if let super::inst::ArgPair::RegArg {
+                                                    vreg, ..
+                                                } = ret
+                                                {
                                                     if matches!(vreg, Reg::VX(_) | Reg::X(_)) {
                                                         abi_bound_x.insert(vreg.clone());
                                                     }
@@ -345,7 +362,11 @@ impl RegAllocEnv<'_> {
                                             MInst::RetCallPseudo { args, .. } => {
                                                 // 只有参数，没有返回值
                                                 for arg in args {
-                                                    if let super::inst::ArgPair::RegArg { vreg, .. } = arg {
+                                                    if let super::inst::ArgPair::RegArg {
+                                                        vreg,
+                                                        ..
+                                                    } = arg
+                                                    {
                                                         if matches!(vreg, Reg::VX(_) | Reg::X(_)) {
                                                             abi_bound_x.insert(vreg.clone());
                                                         }
@@ -354,7 +375,7 @@ impl RegAllocEnv<'_> {
                                             }
                                             _ => {}
                                         }
-                                        
+
                                         // 计算活跃的X寄存器
                                         let live_x: BTreeSet<Reg> = liveness_info
                                             .live_out
@@ -362,10 +383,11 @@ impl RegAllocEnv<'_> {
                                             .filter(|r| matches!(r, Reg::VX(_) | Reg::X(_)))
                                             .cloned()
                                             .collect();
-                                        
+
                                         // 计算跨周期变量（活跃但非ABI绑定）
-                                        let live_through_x: BTreeSet<_> = live_x.difference(&abi_bound_x).collect();
-                                        
+                                        let live_through_x: BTreeSet<_> =
+                                            live_x.difference(&abi_bound_x).collect();
+
                                         // 检查跨周期变量数是否超过callee-saved寄存器数
                                         if live_through_x.len() > CALLEE_SAVED_XREGS_LEN {
                                             call_violations.push(format!(
@@ -449,26 +471,36 @@ impl RegAllocEnv<'_> {
                                         inst_idx, inst, f_pressure
                                     ));
                                 }
-                                
+
                                 // Call-Aware Spilling检查：在CallPseudo/RetCallPseudo处验证跨周期变量约束
-                                if matches!(inst, MInst::CallPseudo { .. } | MInst::RetCallPseudo { .. }) {
+                                if matches!(
+                                    inst,
+                                    MInst::CallPseudo { .. } | MInst::RetCallPseudo { .. }
+                                ) {
                                     // 获取当前的活跃寄存器集合
                                     if let Some(liveness_info) = liveness.liveness.get(block_id) {
                                         // 提取ABI绑定的浮点寄存器
                                         let mut abi_bound_f = BTreeSet::new();
-                                        
+
                                         match inst {
                                             MInst::CallPseudo { args, ret, .. } => {
                                                 // 收集参数寄存器
                                                 for arg in args {
-                                                    if let super::inst::ArgPair::RegArg { vreg, .. } = arg {
+                                                    if let super::inst::ArgPair::RegArg {
+                                                        vreg,
+                                                        ..
+                                                    } = arg
+                                                    {
                                                         if matches!(vreg, Reg::VF(_) | Reg::F(_)) {
                                                             abi_bound_f.insert(vreg.clone());
                                                         }
                                                     }
                                                 }
                                                 // 收集返回值寄存器
-                                                if let super::inst::ArgPair::RegArg { vreg, .. } = ret {
+                                                if let super::inst::ArgPair::RegArg {
+                                                    vreg, ..
+                                                } = ret
+                                                {
                                                     if matches!(vreg, Reg::VF(_) | Reg::F(_)) {
                                                         abi_bound_f.insert(vreg.clone());
                                                     }
@@ -477,7 +509,11 @@ impl RegAllocEnv<'_> {
                                             MInst::RetCallPseudo { args, .. } => {
                                                 // 只有参数，没有返回值
                                                 for arg in args {
-                                                    if let super::inst::ArgPair::RegArg { vreg, .. } = arg {
+                                                    if let super::inst::ArgPair::RegArg {
+                                                        vreg,
+                                                        ..
+                                                    } = arg
+                                                    {
                                                         if matches!(vreg, Reg::VF(_) | Reg::F(_)) {
                                                             abi_bound_f.insert(vreg.clone());
                                                         }
@@ -486,7 +522,7 @@ impl RegAllocEnv<'_> {
                                             }
                                             _ => {}
                                         }
-                                        
+
                                         // 计算活跃的F寄存器
                                         let live_f: BTreeSet<Reg> = liveness_info
                                             .live_out
@@ -494,10 +530,11 @@ impl RegAllocEnv<'_> {
                                             .filter(|r| matches!(r, Reg::VF(_) | Reg::F(_)))
                                             .cloned()
                                             .collect();
-                                        
+
                                         // 计算跨周期变量（活跃但非ABI绑定）
-                                        let live_through_f: BTreeSet<_> = live_f.difference(&abi_bound_f).collect();
-                                        
+                                        let live_through_f: BTreeSet<_> =
+                                            live_f.difference(&abi_bound_f).collect();
+
                                         // 检查跨周期变量数是否超过callee-saved寄存器数
                                         if live_through_f.len() > CALLEE_SAVED_FREGS_LEN {
                                             call_violations.push(format!(
@@ -538,25 +575,30 @@ impl RegAllocEnv<'_> {
         if has_real_violation {
             eprintln!("\n========== 寄存器压力校验错误 ==========");
             eprintln!("函数: {:?}", self.vfunc.func_name);
-            
+
             if has_pressure_violation {
-                eprintln!("\n【压力违规】预期: X<={}, F<={}", XREGS_MAX_PRESSURE, FREGS_MAX_PRESSURE);
+                eprintln!(
+                    "\n【压力违规】预期: X<={}, F<={}",
+                    XREGS_MAX_PRESSURE, FREGS_MAX_PRESSURE
+                );
                 eprintln!("严重违规（非Spill/Reload指令超压）:");
                 for violation in violations {
                     eprintln!("{}", violation);
                 }
             }
-            
+
             if has_call_aware_violation {
                 eprintln!("\n【Call-Aware Spilling违规】");
-                eprintln!("预期: 跨周期X变量<={}, 跨周期F变量<={}", 
-                         CALLEE_SAVED_XREGS_LEN, CALLEE_SAVED_FREGS_LEN);
+                eprintln!(
+                    "预期: 跨周期X变量<={}, 跨周期F变量<={}",
+                    CALLEE_SAVED_XREGS_LEN, CALLEE_SAVED_FREGS_LEN
+                );
                 eprintln!("以下Call点的跨周期变量过多，无法保证k-colorability:");
                 for violation in call_violations {
                     eprintln!("{}", violation);
                 }
             }
-            
+
             eprintln!("\n错误: MIN算法未能正确处理寄存器压力或Call-Aware约束");
             eprintln!("这将导致IRC阶段着色失败！");
         } else if !spill_warnings.is_empty() {
