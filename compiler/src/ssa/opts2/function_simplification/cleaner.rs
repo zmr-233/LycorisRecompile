@@ -91,7 +91,12 @@ impl<'a> Cleaner<'a> {
         for (func_ref, func_ctx) in self.func_ctxs.ctxs.iter() {
             for block in func_ctx.func.layout.clone().blocks() {
                 for inst in func_ctx.func.layout.block_insts(block) {
-                    if let Some(callee_ref) = func_ctx.func.dfg.insts[inst].callee() {
+                    // **正确修复**: 明确只匹配常规的 `Call` 指令。
+                    // `ReturnCall` 是一个终止指令，它在语义上等同于 `return`，
+                    // 绝不能因为其返回值在当前函数中“未使用”而被消除。
+                    // 之前的 `inst.callee()` 方法会错误地同时匹配 Call 和 ReturnCall。
+                    // 实际上这无关紧要，因为 `ReturnCall` 会被尾递归展开
+                    if let InstructionData::Call { func: callee_ref, .. } = func_ctx.func.dfg.insts[inst] {
                         if let Some(summary) = self.analysis.function_summaries.get(callee_ref) {
                             let use_count = use_counts.get(&inst).copied().unwrap_or(0);
                             ssa_log!(

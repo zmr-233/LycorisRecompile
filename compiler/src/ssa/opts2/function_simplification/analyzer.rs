@@ -170,8 +170,7 @@ impl<'a> Analyzer<'a> {
                 match inst_data {
                     InstructionData::ArrayPut { .. }
                     | InstructionData::Store { .. }
-                    | InstructionData::ReturnCall { .. } // 把返回调用也视为副作用其实无伤大雅 因为尾调用展开会彻底消除所有的returncall
-                    // 这里是否应该把其他终结指令也考虑为具有副作用呢?但是目前的测试是通过的 ,可能需要在观察下
+                     
                     | InstructionData::GlobalScalarSet { .. } => {
                         summary.has_side_effects = true;
                         ssa_log!(
@@ -180,6 +179,16 @@ impl<'a> Analyzer<'a> {
                             func.name
                         );
                     }
+                    InstructionData::ReturnCall { .. } =>
+                    {
+                         summary.has_side_effects = true;
+                        ssa_log!(
+                            trace,
+                            "Analyzer:       -> Found return call, marking '{}' as having side effects.",
+                            func.name
+                        );
+                    }// 把返回调用也视为副作用其实无伤大雅 因为尾调用展开会彻底消除所有的returncall
+                    // 这里是否应该把其他终结指令也考虑为具有副作用呢?但是目前的测试是通过的 ,可能需要在观察下
                     InstructionData::Call {
                         func: callee_ref, ..
                     }

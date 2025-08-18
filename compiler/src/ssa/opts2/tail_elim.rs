@@ -5,43 +5,76 @@
 use crate::prelude::*;
 use crate::ssa::ctx::{CoreContext, FuncContext};
 use crate::ssa::cursor::{Cursor, FuncCursor};
-use crate::ssa::inst_builder::InstBuilderBase;
+use crate::ssa::inst_builder::InstBuilder; // 导入 InstBuilder trait
 use crate::ssa::ir::*;
 
 /// 执行尾递归消除优化
 pub fn tail_elim(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CEResult<bool> {
-    // 获取函数引用
     let func_ref = core_ctx.name_ref(&func_ctx.func.name);
     let mut changed = false;
 
-    // 查找所有尾递归调用
-    let mut tail_calls = Vec::new();
+    // **修复**: 查找所有尾调用，并区分为递归调用和通用调用
+    let mut tail_recursive_calls = Vec::new();
+    let mut general_tail_calls = Vec::new();
+
     for block in func_ctx.func.layout.blocks() {
         if let Some(inst) = func_ctx.func.layout.last_inst(block) {
-            if let Some(InstructionData::ReturnCall { func, args }) =
-                func_ctx.func.dfg.insts.get(inst)
+            if let Some(InstructionData::ReturnCall {
+                func: callee_ref,
+                args,
+            }) = func_ctx.func.dfg.insts.get(inst)
             {
-                if *func == func_ref {
-                    tail_calls.push((block, inst, *args));
+                if *callee_ref == func_ref {
+                    // Case 1: 尾递归调用
+                    tail_recursive_calls.push((inst, *args));
+                } else {
+                    // Case 2: 通用尾调用
+                    // 检查返回签名是否兼容
+                    if let Some(callee_ext_func) = core_ctx.ext_funcs.get(*callee_ref) {
+                        if func_ctx.func.signature.returns == callee_ext_func.signature.returns {
+                            general_tail_calls.push((inst, *callee_ref, *args));
+                        }
+                    }
                 }
             }
         }
     }
 
-    // 如果没有尾递归调用，直接返回
-    if tail_calls.is_empty() {
-        return Ok(false);
+    // --- 处理通用尾调用 ---
+    // 必须在处理尾递归之前进行，因为它会改变块的布局
+    if !general_tail_calls.is_empty() {
+        changed = true;
+        for (inst, callee_ref, args) in general_tail_calls {
+                 let mut cursor = FuncCursor::new(&mut func_ctx.func, core_ctx).at_inst(inst);
+            let args_vec = cursor.func.dfg.valuevec(args).to_vec();
+
+            // 1. 插入一个新的 `call` 指令
+            let call_inst = cursor.ins().call(callee_ref, &args_vec);
+            let call_results = cursor.func.dfg.inst_results(call_inst).to_vec();
+
+            // 2. 插入一个新的 `return` 指令
+            cursor.ins().return_(&call_results);
+
+            // 3. 移除旧的 `return_call` 指令
+            cursor.goto_inst(inst);
+            cursor.remove_inst();
+        }
     }
 
-    // 1. 创建一个新的入口块，并用它替换旧的入口块
+    // --- 处理尾递归调用 ---
+    if tail_recursive_calls.is_empty() {
+        return Ok(changed);
+    }
+
+    // 1. 创建一个新的入口块 (如果需要)
     let original_entry = func_ctx.func.entry;
-    let loop_header = original_entry; // 旧的入口块现在变成了循环头
+    let loop_header = original_entry;
 
     let new_entry = func_ctx.func.dfg.make_block();
-    func_ctx.func.entry = new_entry; // 设置新的函数入口
-    func_ctx.func.layout.insert_block(new_entry, loop_header); // 在循环头前插入新入口
+    func_ctx.func.entry = new_entry;
+    func_ctx.func.layout.insert_block(new_entry, loop_header);
 
-    // 2. 为新入口块创建参数，并跳转到循环头
+    // 2. 为新入口块创建参数并跳转到循环头
     {
         let mut cursor = FuncCursor::new(&mut func_ctx.func, core_ctx);
         cursor.goto_bottom(new_entry);
@@ -53,14 +86,11 @@ pub fn tail_elim(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CERe
             new_entry_params.push(param);
         }
 
-        // 跳转到循环头（旧入口），传递参数
-        let block_call = cursor.func.dfg.block_call(loop_header, &new_entry_params);
-        let jump_data = InstructionData::Jump { target: block_call };
-        let (_, _) = cursor.ins().build(jump_data);
+        cursor.ins().jump(loop_header, &new_entry_params);
     }
 
     // 3. 将每个尾递归调用转换为跳转到循环头
-    for (_block, inst, args) in tail_calls {
+    for (inst, args) in tail_recursive_calls {
         convert_tailcall_to_jump(func_ctx, inst, loop_header, args);
         changed = true;
     }
@@ -94,9 +124,4 @@ fn convert_tailcall_to_jump(
 
     // 直接替换指令数据，保持指令在布局中的位置不变
     func_ctx.func.dfg.replace_inst(tail_call_inst, jump_data);
-}
-
-/// 向核心上下文注册优化通道
-pub fn register_tail_elim_pass(ctx: &mut CoreContext) {
-    // 可以在这里注册优化通道，如果系统支持
 }

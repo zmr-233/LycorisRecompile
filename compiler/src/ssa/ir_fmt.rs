@@ -109,7 +109,7 @@ impl<'a> FunctionFormatter<'a> {
     }
 
     /// 格式化值
-    fn format_value(&self, value: Value) -> String {
+    pub fn format_value(&self, value: Value) -> String {
         let data = self.func.dfg.valuedata(value);
         match data {
             ValueData::Const { c, .. } => format!("{}", c),
@@ -145,7 +145,7 @@ impl<'a> FunctionFormatter<'a> {
     }
 
     /// 格式化指令
-    fn format_instruction(&self, inst: Inst) -> String {
+    pub fn format_instruction(&self, inst: Inst) -> String {
         let inst_data = &self.func.dfg.insts[inst];
         let results = self.func.dfg.inst_results(inst);
 

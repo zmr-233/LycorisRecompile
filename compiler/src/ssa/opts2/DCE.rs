@@ -10,29 +10,71 @@
 //! 因为它假设所有代码块都是可达的。
 
 use crate::prelude::*;
-use crate::ssa::ctx::{CoreContext, FuncContext};
+// **修改**: 引入 FuncContexts
+use crate::ssa::ctx::{CoreContext, FuncContext, FuncContexts};
 use crate::ssa::dfg::DataFlowGraph;
 use crate::ssa::ir::*;
+use crate::ssa::ir_fmt::FunctionFormatter;
+use crate::ssa_log;
 use std::collections::{HashSet, VecDeque};
 
-/// 执行死代码消除 (DCE) 的主循环
-pub fn run_dce(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CEResult<bool> {
+// **新增**: 过程间优化的新入口点
+/// 在所有函数上运行DCE，直到整个程序达到不动点。
+pub fn run_interprocedural_dce(
+    func_ctxs: &mut FuncContexts,
+    core_ctx: &mut CoreContext,
+) -> CEResult<bool> {
     let mut total_changed = false;
     loop {
+        let mut changed_this_iteration = false;
+        // 遍历所有函数，对每个函数调用原有的过程内DCE
+        for func_ctx in func_ctxs.ctxs.values_mut() {
+            if run_dce(func_ctx, core_ctx)? {
+                changed_this_iteration = true;
+            }
+        }
+
+        if changed_this_iteration {
+            total_changed = true;
+        } else {
+            // 如果一次完整的遍历没有做出任何改变，则说明达到了不动点
+            break;
+        }
+    }
+    Ok(total_changed)
+}
+
+/// 执行死代码消除 (DCE) 的主循环 (原有的过程内函数，保持不变)
+pub fn run_dce(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CEResult<bool> {
+    let mut total_changed = false;
+    let mut iteration = 0;
+    loop {
+        iteration += 1;
+        ssa_log!(
+            debug,
+            "DCE Pass: Starting iteration {} for function @{}",
+            iteration,
+            func_ctx.func.name
+        );
         let mut changed_this_iteration = false;
 
         if run_useless_instruction_elimination(func_ctx, core_ctx)? {
             changed_this_iteration = true;
         }
 
-        // **彻底重写**: 运行新的、更健壮的块参数消除逻辑
         if run_dead_block_argument_elimination_v2(func_ctx, core_ctx)? {
             changed_this_iteration = true;
         }
 
         if changed_this_iteration {
             total_changed = true;
+            ssa_log!(debug, "DCE Pass: Iteration {} made changes.", iteration);
         } else {
+            ssa_log!(
+                debug,
+                "DCE Pass: Iteration {} reached a fixed point. Exiting.",
+                iteration
+            );
             break;
         }
     }
@@ -42,62 +84,127 @@ pub fn run_dce(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CEResu
 /// 消除无用的指令
 fn run_useless_instruction_elimination(
     func_ctx: &mut FuncContext,
-    _core_ctx: &mut CoreContext,
+    core_ctx: &mut CoreContext,
 ) -> CEResult<bool> {
-    let func = &mut func_ctx.func;
+    let formatter = FunctionFormatter::new(&func_ctx.func, core_ctx);
     let mut live_insts = HashSet::<Inst>::new();
     let mut worklist = VecDeque::<Inst>::new();
 
-    // --- Mark Phase ---
-    for block in func.layout.blocks() {
-        for inst in func.layout.block_insts(block) {
-            if let Some(inst_data) = func.dfg.insts.get(inst) {
+    // --- Mark Phase (只读) ---
+    ssa_log!(trace, "DCE Inst Elim: Starting Mark Phase...");
+    for block in func_ctx.func.layout.blocks() {
+        for inst in func_ctx.func.layout.block_insts(block) {
+            if let Some(inst_data) = func_ctx.func.dfg.insts.get(inst) {
                 if has_side_effects(inst_data) {
                     if live_insts.insert(inst) {
                         worklist.push_back(inst);
+                        ssa_log!(
+                            trace,
+                            "  - Found live root (side-effect): {} in {}",
+                            formatter.format_instruction(inst),
+                            block
+                        );
                     }
                 }
             }
         }
     }
+    ssa_log!(trace, "DCE Inst Elim: Found {} live roots.", worklist.len());
 
+    ssa_log!(trace, "DCE Inst Elim: Propagating liveness...");
     while let Some(live_inst) = worklist.pop_front() {
-        if let Some(inst_data) = func.dfg.insts.get(live_inst) {
-            for_each_operand(inst_data, &func.dfg, |operand| {
-                // **核心修复**: 在检查值的类型之前，首先解析其别名。
-                // 这确保了 liveness 能够跨越别名链进行传播。
-                let resolved_operand = func.dfg.resolve_aliases(operand);
+        ssa_log!(
+            trace,
+            "  - Processing live inst: {}",
+            formatter.format_instruction(live_inst)
+        );
+        if let Some(inst_data) = func_ctx.func.dfg.insts.get(live_inst) {
+            for_each_operand(inst_data, &func_ctx.func.dfg, |operand| {
+                ssa_log!(trace, "    - Operand: {}", operand);
+                let resolved_operand = func_ctx.func.dfg.resolve_aliases(operand);
+                if resolved_operand != operand {
+                    ssa_log!(trace, "      - Resolved alias to: {}", resolved_operand);
+                }
+
                 if let ValueData::Inst { inst: def_inst, .. } =
-                    *func.dfg.valuedata(resolved_operand)
+                    *func_ctx.func.dfg.valuedata(resolved_operand)
                 {
                     if live_insts.insert(def_inst) {
                         worklist.push_back(def_inst);
+                        ssa_log!(
+                            trace,
+                            "      - Marking defining inst {} as LIVE and adding to worklist.",
+                            def_inst
+                        );
+                    } else {
+                        ssa_log!(
+                            trace,
+                            "      - Defining inst {} was already live.",
+                            def_inst
+                        );
                     }
+                } else {
+                    ssa_log!(
+                        trace,
+                        "      - Operand is not an instruction result (e.g., const, block param)."
+                    );
                 }
             });
         }
     }
 
     // --- Sweep Phase ---
+    // **修复**: 分离只读的收集阶段和可写的移除阶段
+
+    // 1. 收集与格式化 (只读)
+    ssa_log!(trace, "DCE Inst Elim: Starting Sweep Phase (Collection)...");
     let mut insts_to_remove = Vec::new();
-    for block in func.layout.blocks() {
-        for inst in func.layout.block_insts(block) {
+    let mut total_insts = 0;
+    for block in func_ctx.func.layout.blocks() {
+        for inst in func_ctx.func.layout.block_insts(block) {
+            total_insts += 1;
             if !live_insts.contains(&inst) {
                 insts_to_remove.push(inst);
+                ssa_log!(
+                    trace,
+                    "  - Marking for removal (dead): {}",
+                    formatter.format_instruction(inst)
+                );
+            } else {
+                ssa_log!(
+                    trace,
+                    "  - Keeping (live): {}",
+                    formatter.format_instruction(inst)
+                );
             }
         }
     }
+    ssa_log!(
+        debug,
+        "DCE Inst Elim: Total insts: {}, Live insts: {}, Dead insts to remove: {}",
+        total_insts,
+        live_insts.len(),
+        insts_to_remove.len()
+    );
 
-    if !insts_to_remove.is_empty() {
-        for inst in insts_to_remove {
-            if func.layout.inst_block(inst).is_some() {
-                func.layout.remove_inst(inst);
-            }
-        }
-        return Ok(true);
+    if insts_to_remove.is_empty() {
+        return Ok(false);
     }
 
-    Ok(false)
+    // 2. 移除 (可写)
+    // 此时 `formatter` 不再被使用，其不可变借用结束，我们可以安全地获取可变借用。
+    let func = &mut func_ctx.func;
+    for inst in insts_to_remove {
+        if func.layout.inst_block(inst).is_some() {
+            // 注意：这里的日志不能再使用 formatter，但我们已经在上面记录了足够的信息。
+            // 如果需要，可以预先格式化字符串并与 inst 一起存储。
+            ssa_log!(trace, "  - Removing dead instruction: {}", inst);
+            // **潜在Bug修复**: 在从布局中移除前，先从DFG中分离其结果。
+            func.dfg.detach_inst_results(inst);
+            func.layout.remove_inst(inst);
+        }
+    }
+    return Ok(true);
 }
 
 /// **V2版本**: 消除无用的块参数 (别名感知且更健壮)
@@ -105,6 +212,7 @@ fn run_dead_block_argument_elimination_v2(
     func_ctx: &mut FuncContext,
     _core_ctx: &mut CoreContext,
 ) -> CEResult<bool> {
+    ssa_log!(trace, "DCE Block Arg Elim: Starting...");
     // --- 阶段 1: 分析 (别名感知) ---
     let mut used_values = HashSet::<Value>::new();
     let all_insts: Vec<_> = func_ctx
@@ -117,19 +225,29 @@ fn run_dead_block_argument_elimination_v2(
     for inst in all_insts {
         if let Some(inst_data) = func_ctx.func.dfg.insts.get(inst) {
             for_each_operand(inst_data, &func_ctx.func.dfg, |operand| {
-                // **核心修复**: 在将值放入 used 集合之前，解析其别名
-                used_values.insert(func_ctx.func.dfg.resolve_aliases(operand));
+                let resolved = func_ctx.func.dfg.resolve_aliases(operand);
+                if used_values.insert(resolved) {
+                    ssa_log!(
+                        trace,
+                        "  - Found used value: {} (from operand {})",
+                        resolved,
+                        operand
+                    );
+                }
             });
         }
     }
+    ssa_log!(
+        trace,
+        "DCE Block Arg Elim: Found {} unique used values.",
+        used_values.len()
+    );
 
     // --- 阶段 2: 收集需要修改的信息 ---
     let mut modifications = Vec::<(Block, Vec<usize>)>::new();
     for block in func_ctx.func.layout.blocks() {
-        // 作为一个过程内优化，DEC 绝不能修改函数的外部接口。
-        // 函数的入口块参数等同于函数的签名，修改它们是过程间优化 (如 function_simplification) 的职责。
-        // 因此，我们明确禁止 DEC 修改入口块的参数。
         if block == func_ctx.func.entry {
+            ssa_log!(trace, "  - Skipping entry block {}.", block);
             continue;
         }
 
@@ -137,36 +255,64 @@ fn run_dead_block_argument_elimination_v2(
         if params.is_empty() {
             continue;
         }
+        ssa_log!(
+            trace,
+            "  - Analyzing params for block {}: {:?}",
+            block,
+            params
+        );
 
         let mut unused_indices = Vec::new();
         for (i, &param_val) in params.iter().enumerate() {
-            // **核心修复**: 检查参数时，同样解析其别名
             let resolved_param = func_ctx.func.dfg.resolve_aliases(param_val);
             if !used_values.contains(&resolved_param) {
                 unused_indices.push(i);
+                ssa_log!(
+                    trace,
+                    "    - Param {} ({}, resolved to {}) is UNUSED.",
+                    i,
+                    param_val,
+                    resolved_param
+                );
+            } else {
+                ssa_log!(
+                    trace,
+                    "    - Param {} ({}, resolved to {}) is USED.",
+                    i,
+                    param_val,
+                    resolved_param
+                );
             }
         }
 
         if !unused_indices.is_empty() {
-            // 为了安全地移除，我们需要反向排序索引
             unused_indices.sort_unstable_by(|a, b| b.cmp(a));
+            ssa_log!(
+                trace,
+                "  - Scheduling removal of params at indices {:?} from block {}",
+                unused_indices,
+                block
+            );
             modifications.push((block, unused_indices));
         }
     }
 
     if modifications.is_empty() {
+        ssa_log!(debug, "DCE Block Arg Elim: No dead block arguments found.");
         return Ok(false);
     }
 
     // --- 阶段 3: 应用修改 ---
+    ssa_log!(trace, "DCE Block Arg Elim: Applying modifications...");
     for (block, unused_indices) in modifications {
-        // 3a. 修改所有前驱跳转指令的参数列表
         let preds: Vec<_> = func_ctx.cfg.pred_iter(block).cloned().collect();
+        ssa_log!(
+            trace,
+            "  - Modifying predecessors for {}: {:?}",
+            block,
+            preds
+        );
         for pred in preds {
-            // **修复**: 为了解决借用冲突，我们将对 `dfg` 的可变借用拆分。
-            // 我们不能通过 `func_ctx.func.dfg.insts.get_mut()` 持有一个长生命周期的借用，
-            // 然后再尝试通过 `func_ctx.func.dfg.valuevec_mut()` 进行另一次可变借用。
-            // 通过分别借用 `dfg` 的不同字段，可以向编译器证明这些操作是安全的。
             let insts = &mut func_ctx.func.dfg.insts;
             let jump_tables = &mut func_ctx.func.dfg.jump_tables;
             let value_vecs = &mut func_ctx.func.dfg.value_vecs;
@@ -175,23 +321,41 @@ fn run_dead_block_argument_elimination_v2(
                 let destinations = term_inst.branch_destination_mut(jump_tables);
                 for dest in destinations {
                     if dest.block() == block {
-                        // 直接操作拆分借用后的 `value_vecs`
                         let args_vec = &mut value_vecs[dest.args];
+                        ssa_log!(
+                            trace,
+                            "    - In pred block {}, inst {}: modifying args for jump to {}. Before: {:?}",
+                            pred.block,
+                            pred.inst,
+                            block,
+                            args_vec
+                        );
                         for &index_to_remove in &unused_indices {
                             args_vec.remove(index_to_remove);
                         }
+                        ssa_log!(trace, "      After: {:?}", args_vec);
                     }
                 }
             }
         }
 
-        // 3b. 修改块本身的参数列表
+        ssa_log!(
+            trace,
+            "  - Modifying param list for block {}. Before: {:?}",
+            block,
+            func_ctx.func.dfg.block_params(block)
+        );
         for &index_to_remove in &unused_indices {
             let param_to_remove = func_ctx.func.dfg.block_params(block)[index_to_remove];
             func_ctx.func.dfg.remove_block_param(param_to_remove);
         }
+        ssa_log!(
+            trace,
+            "    After: {:?}",
+            func_ctx.func.dfg.block_params(block)
+        );
     }
-
+    ssa_log!(debug, "DCE Block Arg Elim: Removed dead block arguments.");
     Ok(true)
 }
 
@@ -282,12 +446,9 @@ fn for_each_operand(
             action(*value);
             action(*token);
         }
-        // **修复**: 完整地处理 BranchTable 的所有操作数
         BranchTable { cond, table } => {
             action(*cond);
-            // **修复**: 使用 JumpTableData 提供的 all_branches() API 来访问跳转目标
             for target in dfg.jump_tables.get(*table).unwrap().all_branches() {
-                // 遍历每个目标块的参数
                 for &arg in dfg.valuevec(target.args) {
                     action(arg);
                 }
