@@ -1,15 +1,14 @@
 //! Loop Analysis
 //!
-//! 核心算法基于DomTree：
-//! 1. 循环头是支配其至少一个前驱的块
-//! 2. 从回边的源块开始，逆向DFS找到所有循环体内的块
-//! 3. 构建循环树，确定父子关系
-//! 4. 计算每个循环的嵌套深度
+//! 备注/附录:
+//! - RPO顺序保证: 必须按RPO处理循环头，确保外层循环在内层循环之前，否则会出事情
+//! - 逆序遍历: 在discover_loop_blocks中反向遍历，保证内层循环先于外层循环处理
 
 use crate::prelude::*;
 use crate::ssa::cfg::ControlFlowGraph;
 use crate::ssa::domtree::DominatorTree;
 use crate::ssa::function::Function;
+use std::collections::HashSet;
 
 /// 循环嵌套深度
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -84,8 +83,6 @@ impl LoopData {
 }
 
 /// 循环分析
-///
-/// 分析后提供查询接口
 #[derive(Debug)]
 pub struct LoopAnalysis {
     /// 所有循环的数据
@@ -94,6 +91,8 @@ pub struct LoopAnalysis {
     block_loop_map: RefSecMap<Block, Option<Loop>>,
     /// 是否有效
     valid: bool,
+    /// 是否启用调试打印
+    debug: bool,
 }
 
 impl LoopAnalysis {
@@ -102,7 +101,16 @@ impl LoopAnalysis {
             loops: RefMap::new(),
             block_loop_map: RefSecMap::new(),
             valid: false,
+            debug: false,
         }
+    }
+
+    pub fn set_debug(&mut self, enabled: bool) {
+        self.debug = enabled;
+    }
+
+    pub fn is_debug_enabled(&self) -> bool {
+        self.debug
     }
 
     pub fn clear(&mut self) {
@@ -113,26 +121,25 @@ impl LoopAnalysis {
 
     /// 计算循环分析
     pub fn compute(&mut self, func: &Function, cfg: &ControlFlowGraph, domtree: &DominatorTree) {
-        // 如果已经有效且为同一个函数，则不重新计算
-        if self.valid {
-            // eprintln!("DEBUG: 循环分析已有效，跳过重新计算 - 函数: {}", func.name);
-            return;
+        // 总是清理并重新计算，确保状态一致
+        self.clear();
+
+        if self.debug {
+            eprintln!("\n=== 开始循环分析: 函数 {} ===", func.name);
         }
 
-        self.clear();
-        // eprintln!("DEBUG: 开始循环分析 - 函数: {}", func.name);
         // 查找所有循环头
         self.find_loop_headers(func, cfg, domtree);
-        // eprintln!("DEBUG: 发现循环头：{}", self.loops.len());
+
+        if self.debug {
+            eprintln!("发现 {} 个循环头", self.loops.len());
+        }
+
         // 发现每个循环包含的块
         self.discover_loop_blocks(func, cfg, domtree);
-        // eprintln!("DEBUG: 发现循环体：{}", self.block_loop_map.len());
 
         // 分配循环深度
         self.assign_loop_levels();
-
-        // 打印循环分析详情
-        // self.print_analysis_details();
 
         self.valid = true;
     }
@@ -219,24 +226,25 @@ impl LoopAnalysis {
         cfg: &ControlFlowGraph,
         domtree: &DominatorTree,
     ) {
-        // 收集所有循环头块并按Block ID排序以确保确定性
-        let mut loop_headers: Vec<Block> = domtree
+        // 收集所有循环头块，保持 RPO 顺序
+        let loop_headers: Vec<Block> = domtree
             .cfg_postorder()
             .iter()
-            .rev()
+            .rev() // 转换为RPO顺序
+            .filter(|&&block| Self::is_block_loop_header(block, cfg, domtree))
             .copied()
-            .filter(|&block| Self::is_block_loop_header(block, cfg, domtree))
             .collect();
 
-        // 按Block ID排序确保稳定的处理顺序
-        loop_headers.sort_by_key(|block| block.index());
-
-        // 为每个循环头创建LoopData，使用确定性的方法
-        // 避免使用intern，因为LoopData会在后续阶段被修改
+        // 按照 RPO 顺序创建循环
         for block in loop_headers {
             let loop_data = LoopData::new(block, None);
+            // 使用 insert 而不是 intern，因为每个循环都是唯一的
             let lp = self.loops.insert(loop_data);
             self.block_loop_map.insert(block, Some(lp));
+
+            if self.debug {
+                eprintln!("创建循环 {:?} 头块 {:?}", lp, block);
+            }
         }
     }
 
@@ -249,17 +257,38 @@ impl LoopAnalysis {
     ) {
         let mut stack: Vec<Block> = Vec::new();
 
-        // 收集所有循环（需要复制以避免借用冲突）
-        let loops: Vec<Loop> = self.loops().collect();
+        // 收集所有循环及其头块，按照头块的 RPO 顺序排序
+        let mut loops_with_headers: Vec<(Loop, Block)> = Vec::new();
+        for (lp, data) in self.loops.iter() {
+            loops_with_headers.push((lp, data.header));
+        }
 
-        // 反向处理每个循环（对应伪后序遍历）
-        for lp in loops.into_iter().rev() {
+        // 根据头块在 RPO 中的位置排序 -- 通过 domtree 的 RPO
+        let rpo: Vec<Block> = domtree.cfg_postorder().iter().rev().copied().collect();
+        let block_to_rpo_idx: RefSecMap<Block, usize> = {
+            let mut map = RefSecMap::new();
+            for (idx, &block) in rpo.iter().enumerate() {
+                map.insert(block, idx);
+            }
+            map
+        };
+
+        loops_with_headers.sort_by_key(|(_, header)| {
+            block_to_rpo_idx.get(*header).copied().unwrap_or(usize::MAX)
+        });
+
+        // 反向处理每个循环，对应伪后序遍历 -- 确保先处理内层循环，再处理外层循环
+        for (lp, _) in loops_with_headers.into_iter().rev() {
             let header = match self.loops.get(lp) {
                 Some(data) => data.header,
                 None => continue,
             };
 
-            // 将所有被循环头支配的前驱加入栈（这些是回边）
+            if self.debug {
+                eprintln!("处理循环 {:?} (头: {:?})", lp, header);
+            }
+
+            // 收集所有回边（被循环头支配的前驱）
             stack.clear();
             stack.extend(
                 cfg.pred_iter(header)
@@ -267,52 +296,111 @@ impl LoopAnalysis {
                     .map(|pred| pred.block),
             );
 
+            if self.debug {
+                eprintln!("  回边源: {:?}", stack.clone());
+            }
+
             // DFS遍历循环体
             while let Some(node) = stack.pop() {
-                let continue_dfs = match self.block_loop_map.get(node).and_then(|&opt| opt) {
+                let continue_dfs: Option<Block>;
+
+                match self.block_loop_map.get(node).and_then(|&opt| opt) {
                     None => {
-                        // 未访问过的节点，标记为当前循环的一部分
+                        // 节点未访问过，标记为当前循环的一部分
                         self.block_loop_map.insert(node, Some(lp));
-                        true
+                        if self.debug {
+                            eprintln!("    块 {:?} 加入循环 {:?}", node, lp);
+                        }
+                        continue_dfs = Some(node);
                     }
                     Some(node_loop) => {
-                        // 节点已属于某个循环，检查是否需要更新循环树
-                        let mut current_loop = node_loop;
-                        let mut found_lp = false;
+                        // 节点已属于某个循环，需要建立循环树关系
+                        let initial_node_loop = node_loop;
+                        let mut node_loop = node_loop;
+                        let mut node_loop_parent_option =
+                            self.loops.get(node_loop).and_then(|d| d.parent);
 
-                        // 沿着循环树向上查找
-                        loop {
-                            if current_loop == lp {
-                                found_lp = true;
+                        // 向上遍历，找到还没有父循环的最外层循环
+                        while let Some(node_loop_parent) = node_loop_parent_option {
+                            if node_loop_parent == lp {
+                                // 已经遇到 lp，停止（已访问）
                                 break;
-                            }
-                            match self.loops.get(current_loop).and_then(|data| data.parent) {
-                                Some(parent) => current_loop = parent,
-                                None => break,
+                            } else {
+                                node_loop = node_loop_parent;
+                                node_loop_parent_option =
+                                    self.loops.get(node_loop).and_then(|d| d.parent);
                             }
                         }
 
-                        if !found_lp && current_loop != lp {
-                            // node_loop 是 lp 的内层循环
-                            if let Some(loop_data) = self.loops.get_mut(current_loop) {
-                                loop_data.parent = Some(lp);
+                        // 现在 node_loop_parent_option 要么是：
+                        // - None：node_loop 是 lp 的新内层循环
+                        // - Some(...)：初始的 node_loop 已经是 lp 的已知内层循环
+                        match node_loop_parent_option {
+                            Some(_) => {
+                                // 已经是 lp 的子循环，停止 DFS
+                                if self.debug {
+                                    eprintln!(
+                                        "    块 {:?} 已在循环 {:?} (是 {:?} 的子循环)，停止",
+                                        node, initial_node_loop, lp
+                                    );
+                                }
+                                continue_dfs = None;
                             }
-                            // 继续从内层循环的头开始遍历
-                            self.loops
-                                .get(current_loop)
-                                .map(|data| data.header)
-                                .is_some()
-                        } else {
-                            // 已经处理过
-                            false
+                            None => {
+                                if node_loop != lp {
+                                    // 设置父循环关系
+                                    if self.debug {
+                                        eprintln!(
+                                            "    设置循环 {:?} 的父循环为 {:?}",
+                                            node_loop, lp
+                                        );
+                                    }
+
+                                    if let Some(loop_data) = self.loops.get_mut(node_loop) {
+                                        loop_data.parent = Some(lp);
+                                    }
+                                    // 关键：从内层循环的头节点继续 DFS
+                                    continue_dfs =
+                                        self.loops.get(node_loop).map(|data| data.header);
+
+                                    if self.debug {
+                                        if let Some(header) = continue_dfs {
+                                            eprintln!("    从内层循环头 {:?} 继续 DFS", header);
+                                        }
+                                    }
+                                } else {
+                                    // lp 是单块循环，停止
+                                    if self.debug {
+                                        eprintln!("    遇到循环自身 {:?}，停止", lp);
+                                    }
+                                    continue_dfs = None;
+                                }
+                            }
                         }
                     }
-                };
-
-                // 继续DFS：将前驱加入栈
-                if continue_dfs {
-                    stack.extend(cfg.pred_iter(node).map(|pred| pred.block));
                 }
+
+                // 继续 DFS：将前驱加入栈
+                if let Some(continue_block) = continue_dfs {
+                    let preds: Vec<_> = cfg
+                        .pred_iter(continue_block)
+                        .map(|pred| pred.block)
+                        .collect();
+                    if self.debug && !preds.is_empty() {
+                        eprintln!("    添加 {:?} 的前驱到栈: {:?}", continue_block, preds);
+                    }
+                    stack.extend(preds);
+                }
+            }
+        }
+
+        if self.debug {
+            eprintln!("\n循环树结构:");
+            for (lp, data) in self.loops.iter() {
+                eprintln!(
+                    "  循环 {:?}: 头={:?}, 父={:?}",
+                    lp, data.header, data.parent
+                );
             }
         }
     }
@@ -321,10 +409,11 @@ impl LoopAnalysis {
     fn assign_loop_levels(&mut self) {
         let mut stack: Vec<Loop> = Vec::new();
 
-        // 收集所有循环
-        let loops: Vec<Loop> = self.loops().collect();
+        // 使用 HashSet 检测循环依赖
+        let mut visited = HashSet::new();
 
-        for lp in loops {
+        // 遍历所有循环，计算嵌套深度
+        for lp in self.loops.iter().map(|(lp, _)| lp).collect::<Vec<_>>() {
             // 跳过已分配深度的循环
             if let Some(data) = self.loops.get(lp) {
                 if !data.level.is_invalid() {
@@ -332,58 +421,58 @@ impl LoopAnalysis {
                 }
             }
 
+            // 使用栈来处理循环树，避免递归
             stack.clear();
+            visited.clear();
             stack.push(lp);
-            let mut iteration_count = 0;
-            let max_iterations = 1000; // 防止无限循环
+            visited.insert(lp);
 
-            // 使用栈计算深度，避免递归
             while let Some(&current) = stack.last() {
-                iteration_count += 1;
-
-                if iteration_count > max_iterations {
-                    // eprintln!("ERROR: LoopAnalysis - 检测到无限循环! 当前栈: {:?}", stack);
-                    break;
-                }
-
                 let parent_opt = self.loops.get(current).and_then(|data| data.parent);
 
                 match parent_opt {
                     Some(parent) => {
-                        // 检查是否会形成循环依赖
-                        if stack.contains(&parent) {
-                            // eprintln!(
-                            //     "WARNING: LoopAnalysis - 检测到循环依赖! 父循环 {:?} 已在栈中，将其设为顶层循环",
-                            //     parent
-                            // );
-                            // 检测到循环依赖，设置为顶层循环
-                            if let Some(data) = self.loops.get_mut(current) {
-                                data.level = LoopLevel::root().inc();
-                            }
-                            stack.pop();
-                            continue;
+                        // 检测循环依赖
+                        if visited.contains(&parent) {
+                            // 发现循环依赖！这不应该发生
+                            panic!(
+                                "循环父指针依赖检测！循环 {:?} 的祖先链形成了环。\n\
+                                当前栈: {:?}\n\
+                                尝试添加的父循环: {:?}\n\
+                                这表明 discover_loop_blocks 产生了错误的循环树结构。",
+                                current, stack, parent
+                            );
                         }
 
-                        // 检查父循环是否已有深度
+                        // 有父循环，检查父循环的深度
                         let parent_level = self.loops.get(parent).map(|data| data.level);
 
-                        if let Some(level) = parent_level {
-                            if !level.is_invalid() {
+                        match parent_level {
+                            Some(level) if !level.is_invalid() => {
                                 // 父循环已有深度，设置当前循环深度
                                 if let Some(data) = self.loops.get_mut(current) {
                                     data.level = level.inc();
                                 }
                                 stack.pop();
-                            } else {
+                                visited.remove(&current);
+                            }
+                            Some(_) => {
                                 // 父循环还没有深度，先处理父循环
                                 stack.push(parent);
+                                visited.insert(parent);
                             }
-                        } else {
-                            // 父循环不存在，将当前循环设为顶层循环
-                            if let Some(data) = self.loops.get_mut(current) {
-                                data.level = LoopLevel::root().inc();
+                            None => {
+                                // 父循环不存在（不应该发生），设为顶层循环
+                                eprintln!(
+                                    "警告: 循环 {:?} 引用了不存在的父循环 {:?}",
+                                    current, parent
+                                );
+                                if let Some(data) = self.loops.get_mut(current) {
+                                    data.level = LoopLevel::root().inc();
+                                }
+                                stack.pop();
+                                visited.remove(&current);
                             }
-                            stack.pop();
                         }
                     }
                     None => {
@@ -392,27 +481,51 @@ impl LoopAnalysis {
                             data.level = LoopLevel::root().inc();
                         }
                         stack.pop();
+                        visited.remove(&current);
                     }
                 }
             }
         }
     }
 
+    /// 获取循环中的所有块（包括嵌套循环的块）
+    pub fn get_all_blocks_in_loop(&self, lp: Loop) -> HashSet<Block> {
+        let mut result = HashSet::new();
+
+        // 遍历所有块，检查它们是否属于这个循环
+        for (block, &block_loop_opt) in self.block_loop_map.iter() {
+            if let Some(block_loop) = block_loop_opt {
+                // 检查块是否属于该循环或其嵌套循环
+                let mut current_loop = Some(block_loop);
+                while let Some(curr) = current_loop {
+                    if curr == lp {
+                        result.insert(block);
+                        break;
+                    }
+                    // 向上遍历父循环
+                    current_loop = self.loops.get(curr).and_then(|data| data.parent);
+                }
+            }
+        }
+
+        result
+    }
+
     /// 打印循环分析详情
     #[allow(dead_code)]
-    fn print_analysis_details(&self) {
-        // eprintln!("=== 循环分析详情 ===");
+    pub fn dump(&self) {
+        eprintln!("=== 循环分析详情 ===");
         for (lp, data) in self.loops.iter() {
-            eprintln!("循环 {:?}:", lp);
-            eprintln!("  - 循环头: {:?}", data.header);
+            eprintln!("循环 {}:", lp);
+            eprintln!("  - 循环头: {}", data.header);
             eprintln!("  - 父循环: {:?}", data.parent);
             eprintln!("  - 深度: {:?}", data.level);
         }
-        // eprintln!("块到循环映射:");
+        eprintln!("块到循环映射:");
         for (block, lp) in self.block_loop_map.iter() {
-            eprintln!("  块 {:?} -> 循环 {:?}", block, lp);
+            eprintln!("  块 {} -> 循环 {:?}", block, lp);
         }
-        eprintln!("===================");
+        // eprintln!("===================");
     }
 }
 

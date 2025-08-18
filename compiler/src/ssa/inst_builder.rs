@@ -200,20 +200,14 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         dfg.first_result(inst)
     }
 
-    // 逻辑运算
-    fn and(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(BinOp::And, x, y);
-        dfg.first_result(inst)
-    }
-
-    fn or(self, x: Value, y: Value) -> Value {
-        let (inst, dfg) = self.Binary(BinOp::Or, x, y);
-        dfg.first_result(inst)
-    }
-
     // 一元运算
     fn ineg(self, val: Value) -> Value {
         let (inst, dfg) = self.Unary(UnaryOp::INeg, val);
+        dfg.first_result(inst)
+    }
+
+    fn bnot(self, val: Value) -> Value {
+        let (inst, dfg) = self.Unary(UnaryOp::BNot, val);
         dfg.first_result(inst)
     }
 

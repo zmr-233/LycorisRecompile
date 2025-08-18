@@ -72,8 +72,8 @@ fn run_licm_on_loop(lp: Loop, fctx: &mut FuncContext, cctx: &mut CoreContext) {
     // 使用工作清单处理依赖关系
     let mut worklist: Vec<Inst> = Vec::new();
     for block in &blocks_in_loop {
-        let mut inst_cursor = fctx.func.layout.block_insts(*block);
-        while let Some(inst) = inst_cursor.next() {
+        let inst_cursor = fctx.func.layout.block_insts(*block);
+        for inst in inst_cursor {
             if fctx.func.dfg.insts.contains_key(inst) {
                 worklist.push(inst);
             }
@@ -143,23 +143,21 @@ fn can_move_inst(
         | Brif { .. }
         | Jump { .. }
         | BranchTable { .. }
-        | Unreachable => return false,
+        | Unreachable => false,
         ArrayGet { .. }
         | GlobalScalarGet { .. }
         | ArrayAlloc { .. }
         | ArraySlice { .. }
         | Store { .. }
-        | Load { .. } => return false,
+        | Load { .. } => false,
         Binary { lhs, rhs, .. } => {
-            return is_operand_or_moved(*lhs, lp, info, dfg, layout, moved_insts)
-                && is_operand_or_moved(*rhs, lp, info, dfg, layout, moved_insts);
+            is_operand_or_moved(*lhs, lp, info, dfg, layout, moved_insts)
+                && is_operand_or_moved(*rhs, lp, info, dfg, layout, moved_insts)
         }
         Unary { val, .. } | Cast { val, .. } => {
-            return is_operand_or_moved(*val, lp, info, dfg, layout, moved_insts);
+            is_operand_or_moved(*val, lp, info, dfg, layout, moved_insts)
         }
-        _ => {
-            return false;
-        }
+        _ => false,
     }
 }
 
@@ -188,6 +186,5 @@ fn is_operand_or_moved(
             return !info.is_in_loop(block, lp);
         }
     }
-
     false
 }

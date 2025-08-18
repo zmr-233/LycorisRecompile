@@ -7,7 +7,7 @@ TARGET_FILE="compiler/src/asm/generated/selection.rs"
 run_isle() {
     local -n includes=$1
 
-    rm "$TARGET_FILE"
+    # rm "$TARGET_FILE"
     cargo run -p islec -- -o "$TARGET_FILE" "${includes[@]}"
     local exit_code=$?
     

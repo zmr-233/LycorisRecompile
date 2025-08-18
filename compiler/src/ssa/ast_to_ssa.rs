@@ -638,11 +638,14 @@ fn convert_while(
     builder: &mut FunctionBuilder,
 ) -> Result<(), String> {
     // 创建基本块
+    // let preheader_block = builder.create_block();
     let header_block = builder.create_block();
     let body_block = builder.create_block();
     let exit_block = builder.create_block();
 
     // 跳转到循环头
+    // builder.ins().jump(preheader_block, &[]);
+    // builder.switch_to_block(preheader_block);
     builder.ins().jump(header_block, &[]);
 
     // 循环头
@@ -833,7 +836,7 @@ fn convert_decl_item(
 
         // 解析初始化列表
         let (array_init, non_const_inits) = if let Some(init_expr) = init {
-            parse_array_init_with_non_const_v2(ast_ctx, init_expr, ty, builder)?
+            parse_array_init_v2(ast_ctx, init_expr, ty, builder)?
         } else {
             (ArrayInit::Undef, Vec::new())
         };
@@ -1092,7 +1095,7 @@ fn parse_array_indices(
 
 /// 解析数组初始化，分离常量和非常量值
 /// 返回 (ArrayInit, Vec<(indices, value)>) - 常量初始化和非常量初始化列表
-fn parse_array_init_with_non_const_v2(
+fn parse_array_init_v2(
     ast_ctx: &AstContext,
     init_expr: ast::ExprRef,
     array_ty: &ast::TypeNode,
@@ -1193,7 +1196,7 @@ fn parse_array_init_with_non_const_v2(
     }
 }
 
-/// 递归解析多维数组初始化列表 - 新版本支持非常量值
+/// 递归解析多维数组初始化列表
 fn parse_init_list_v2(
     ast_ctx: &AstContext,
     array_ty: &ast::TypeNode,
@@ -1303,347 +1306,6 @@ fn compute_multidim_indices(linear_idx: usize, dims: &[usize]) -> Vec<usize> {
     indices
 }
 
-/// 解析数组初始化，分离常量和非常量值
-/// 返回 (ArrayInit, Vec<(indices, value)>) - 常量初始化和非常量初始化列表
-fn parse_array_init_with_non_const(
-    ast_ctx: &AstContext,
-    init_expr: ast::ExprRef,
-    array_ty: &ast::TypeNode,
-    builder: &mut FunctionBuilder,
-) -> Result<(ArrayInit, Vec<(Vec<Value>, Value)>), String> {
-    // 计算数组维度和总大小
-    let dims: Vec<usize> = array_ty
-        .dimensions
-        .iter()
-        .filter_map(|d| d.map(|v| v as usize))
-        .collect();
-    let total_size: usize = dims.iter().product();
-
-    if total_size == 0 || dims.is_empty() {
-        return Err(format!("Invalid array dimensions: {:?}", dims));
-    }
-
-    if let Some(expr) = ast_ctx.exprs.get(init_expr) {
-        if let ast::ExprKind::InitList(items) = &expr.kind {
-            // 检查是否为空初始化列表 {} - 应该使用零初始化
-            if items.is_empty() {
-                return Ok((ArrayInit::Zero, Vec::new()));
-            }
-
-            // 递归解析初始化列表
-            let mut values = Vec::new();
-            let mut indices_values = Vec::new();
-            parse_init_list_with_indices(
-                ast_ctx,
-                array_ty,
-                builder,
-                items,
-                &dims,
-                0,
-                &mut values,
-                &mut indices_values,
-                &Vec::new(),
-            )?;
-
-            // 分类处理每个初始化值
-            let elem_ty = convert_base_type(array_ty.base);
-            let mut const_values = Vec::new();
-            let mut non_const_inits = Vec::new();
-            let mut has_non_const = false;
-
-            // 创建一个默认值映射
-            let mut value_map = std::collections::HashMap::<usize, Value>::new();
-
-            for (idx, val) in indices_values {
-                let linear_idx = calculate_linear_index(&idx, &dims);
-                if linear_idx < total_size {
-                    if builder.func.dfg.valuedata(val).is_const() {
-                        value_map.insert(linear_idx, val);
-                    } else {
-                        has_non_const = true;
-                        let idx_values: Vec<Value> = idx
-                            .iter()
-                            .map(|&i| builder.ins().iconst32(i as i32))
-                            .collect();
-                        non_const_inits.push((idx_values, val));
-                    }
-                }
-            }
-
-            // 如果有非常量值，组装常量部分为 ArrayInit
-            if has_non_const {
-                // 创建完整的常量数组
-                for i in 0..total_size {
-                    const_values.push(
-                        value_map.get(&i).cloned().unwrap_or_else(|| {
-                            create_default_value(elem_ty, &mut builder.func.dfg)
-                        }),
-                    );
-                }
-                let values_ref = builder.func.dfg.make_valuevec(&const_values);
-                return Ok((ArrayInit::List { vals: values_ref }, non_const_inits));
-            }
-
-            // 否则按照原来的逻辑处理（全部是常量）
-            // 检查零初始化的几种情况：
-            // 1. 单个零值 {0} - 无论数组大小都使用零初始化
-            if values.len() == 1 && is_zero_value(values[0], &builder.func.dfg) {
-                return Ok((ArrayInit::Zero, Vec::new()));
-            }
-
-            // 2. 所有提供的值都是零 - 使用零初始化
-            let mut all_zeros = true;
-            for &val in &values {
-                if !is_zero_value(val, &builder.func.dfg) {
-                    all_zeros = false;
-                    break;
-                }
-            }
-
-            if all_zeros {
-                return Ok((ArrayInit::Zero, Vec::new()));
-            }
-
-            // 否则使用常量列表初始化
-            while values.len() < total_size {
-                values.push(create_default_value(elem_ty, &mut builder.func.dfg));
-            }
-            values.truncate(total_size);
-            let values_ref = builder.func.dfg.make_valuevec(&values);
-            Ok((ArrayInit::List { vals: values_ref }, Vec::new()))
-        } else {
-            // 单个表达式初始化（应该不会出现）
-            Err("Array must be initialized with init list".to_string())
-        }
-    } else {
-        Ok((ArrayInit::Zero, Vec::new()))
-    }
-}
-
-/// 计算多维数组的线性索引
-fn calculate_linear_index(indices: &[usize], dims: &[usize]) -> usize {
-    let mut idx = 0;
-    let mut stride = 1;
-    for i in (0..indices.len()).rev() {
-        idx += indices[i] * stride;
-        if i < dims.len() {
-            stride *= dims[i];
-        }
-    }
-    idx
-}
-
-/// 递归解析多维数组初始化列表，记录索引
-fn parse_init_list_with_indices(
-    ast_ctx: &AstContext,
-    array_ty: &ast::TypeNode,
-    builder: &mut FunctionBuilder,
-    items: &[ast::ExprRef],
-    dims: &[usize],
-    dim_idx: usize,
-    values: &mut Vec<Value>,
-    indices_values: &mut Vec<(Vec<usize>, Value)>,
-    current_indices: &Vec<usize>,
-) -> Result<(), String> {
-    if dim_idx >= dims.len() {
-        return Ok(());
-    }
-
-    let mut item_idx = 0;
-    for &item in items {
-        if let Some(expr) = ast_ctx.exprs.get(item) {
-            match &expr.kind {
-                ast::ExprKind::InitList(sub_items) => {
-                    if dim_idx + 1 < dims.len() {
-                        // 嵌套初始化列表，递归处理下一维度
-                        let mut new_indices = current_indices.clone();
-                        new_indices.push(item_idx);
-                        parse_init_list_with_indices(
-                            ast_ctx,
-                            array_ty,
-                            builder,
-                            sub_items,
-                            dims,
-                            dim_idx + 1,
-                            values,
-                            indices_values,
-                            &new_indices,
-                        )?;
-                    } else {
-                        // 最内层仍然是初始化列表，展开处理
-                        let mut sub_idx = 0;
-                        for &sub_item in sub_items {
-                            let val = convert_expr(ast_ctx, sub_item, builder)?;
-                            values.push(val);
-                            let mut final_indices = current_indices.clone();
-                            final_indices.push(item_idx);
-                            final_indices.push(sub_idx);
-                            indices_values.push((final_indices, val));
-                            sub_idx += 1;
-                        }
-                    }
-                }
-                _ => {
-                    // 标量值
-                    let val = convert_expr(ast_ctx, item, builder)?;
-                    values.push(val);
-                    let mut final_indices = current_indices.clone();
-                    final_indices.push(item_idx);
-                    indices_values.push((final_indices, val));
-                }
-            }
-        } else {
-            return Err(format!(
-                "Invalid expression reference in init list: {:?}",
-                item
-            ));
-        }
-        item_idx += 1;
-    }
-    Ok(())
-}
-
-/// 解析数组初始化
-/// InitList {...}
-fn parse_array_init(
-    ast_ctx: &AstContext,
-    init_expr: ast::ExprRef,
-    array_ty: &ast::TypeNode,
-    builder: &mut FunctionBuilder,
-) -> Result<ArrayInit, String> {
-    // 计算数组维度和总大小
-    let dims: Vec<usize> = array_ty
-        .dimensions
-        .iter()
-        .filter_map(|d| d.map(|v| v as usize))
-        .collect();
-    let total_size: usize = dims.iter().product();
-
-    if total_size == 0 || dims.is_empty() {
-        return Err(format!("Invalid array dimensions: {:?}", dims));
-    }
-
-    if let Some(expr) = ast_ctx.exprs.get(init_expr) {
-        if let ast::ExprKind::InitList(items) = &expr.kind {
-            // 检查是否为空初始化列表 {} - 应该使用零初始化
-            if items.is_empty() {
-                return Ok(ArrayInit::Zero);
-            }
-
-            // 递归解析初始化列表
-            let mut values = Vec::new();
-            parse_init_list(ast_ctx, array_ty, builder, items, &dims, 0, &mut values)?;
-
-            // 检查零初始化的几种情况：
-            // 1. 空列表 {} (已在上面处理)
-            // 2. 单个零值 {0} 且数组较大
-            // 3. 所有提供的值都是零且数组较大
-            let elem_ty = convert_base_type(array_ty.base);
-
-            // 情况2: {0} 等价于零初始化
-            if values.len() == 1 && is_zero_value(values[0], &builder.func.dfg) {
-                return Ok(ArrayInit::Zero);
-            }
-
-            // 情况3: 检查是否所有提供的值都是零
-            let mut all_zeros = true;
-            for &val in &values {
-                if !is_zero_value(val, &builder.func.dfg) {
-                    all_zeros = false;
-                    break;
-                }
-            }
-
-            // 如果所有值都是零，使用零初始化
-            if all_zeros {
-                return Ok(ArrayInit::Zero);
-            }
-
-            // 填充剩余的元素为零
-            while values.len() < total_size {
-                let zero_val = create_default_value(elem_ty, &mut builder.func.dfg);
-                values.push(zero_val);
-            }
-            values.truncate(total_size); // 截断多余的元素
-            let values_ref = builder.func.dfg.make_valuevec(&values);
-            Ok(ArrayInit::List { vals: values_ref })
-        } else {
-            // 单个表达式初始化（应该不会出现）
-            Err("Array must be initialized with init list".to_string())
-        }
-    } else {
-        Ok(ArrayInit::Zero)
-    }
-}
-
-/// 递归解析多维数组初始化列表
-fn parse_init_list(
-    ast_ctx: &AstContext,
-    array_ty: &ast::TypeNode,
-    builder: &mut FunctionBuilder,
-    items: &[ast::ExprRef],
-    dims: &[usize],
-    dim_idx: usize,
-    values: &mut Vec<Value>,
-) -> Result<(), String> {
-    if dim_idx >= dims.len() {
-        return Ok(());
-    }
-
-    // 计算当前维度每个元素占用的空间
-    let elem_size = if dim_idx + 1 < dims.len() {
-        dims[dim_idx + 1..].iter().product()
-    } else {
-        1 // 最后一维的元素
-    };
-
-    for &item in items {
-        if let Some(expr) = ast_ctx.exprs.get(item) {
-            match &expr.kind {
-                ast::ExprKind::InitList(sub_items) => {
-                    if dim_idx + 1 < dims.len() {
-                        // 嵌套初始化列表，递归处理下一维度
-                        let old_len = values.len();
-                        parse_init_list(
-                            ast_ctx,
-                            array_ty,
-                            builder,
-                            sub_items,
-                            dims,
-                            dim_idx + 1,
-                            values,
-                        )?;
-                        // 填充当前子数组剩余元素为零
-                        let expected_len = old_len + elem_size;
-                        let elem_ty = convert_base_type(array_ty.base);
-                        let zero_val = create_default_value(elem_ty, &mut builder.func.dfg);
-                        while values.len() < expected_len {
-                            values.push(zero_val);
-                        }
-                    } else {
-                        // 最内层仍然是初始化列表，展开处理
-                        for &sub_item in sub_items {
-                            let val = convert_expr(ast_ctx, sub_item, builder)?;
-                            values.push(val);
-                        }
-                    }
-                }
-                _ => {
-                    // 标量值
-                    let val = convert_expr(ast_ctx, item, builder)?;
-                    values.push(val);
-                }
-            }
-        } else {
-            return Err(format!(
-                "Invalid expression reference in init list: {:?}",
-                item
-            ));
-        }
-    }
-    Ok(())
-}
-
 //==============================================================================
 // 值处理
 //==============================================================================
@@ -1718,7 +1380,7 @@ pub fn convert_type(ty: &ast::TypeNode, ctx: &mut CoreContext) -> Result<Type, S
 
         let dims_vec: Vec<Option<u32>> =
             ty.dimensions.iter().map(|&d| d.map(|v| v as u32)).collect();
-        let dims = ctx.make_u32optvec(dims_vec);
+        let dims = ctx.make_type_dims(dims_vec);
 
         Ok(Type::ArrayPtr {
             elem: elem_ty,

@@ -383,7 +383,7 @@ impl MemoryManager {
 
         let slot_data = &stack_slots[slot];
         let elem_type = ArrayElemType::from_type(slot_data.elem).unwrap();
-        let dims = vec![slot_data.size / self.get_elem_type_size(elem_type)];
+        let dims = vec![slot_data.size as u32 / self.get_elem_type_size(elem_type)];
         let mem_id = self.allocate(object, elem_type, &dims, None)?;
         let token = RuntimeValue::MemToken { object, version: 0 };
 

@@ -6,7 +6,6 @@
 
 use crate::prelude::*;
 use crate::ssa::function::Function;
-use std::collections::HashSet;
 
 /// 基本块的前驱信息
 /// 包含源块和具体的分支/跳转指令
@@ -31,8 +30,8 @@ struct CFGNode {
     /// 前驱列表 - 所有能跳转到此块的指令
     pub predecessors: Vec<BlockPredecessor>,
 
-    /// 后继列表 - 此块能跳转到的所有目标块
-    pub successors: HashSet<Block>,
+    /// 后继列表 - 此块能跳转到的所有目标块（保持顺序）
+    pub successors: Vec<Block>,
 }
 
 /// 控制流图
@@ -114,8 +113,11 @@ impl ControlFlowGraph {
 
     /// 添加一条从 from 块的 from_inst 指令到 to 块的边
     fn add_edge(&mut self, from: Block, from_inst: Inst, to: Block) {
-        // 更新 from 的后继
-        self.data.get_or_insert_default(from).successors.insert(to);
+        // 更新 from 的后继（避免重复）
+        let from_node = self.data.get_or_insert_default(from);
+        if !from_node.successors.contains(&to) {
+            from_node.successors.push(to);
+        }
 
         // 更新 to 的前驱
         let pred = BlockPredecessor::new(from, from_inst);
@@ -143,7 +145,7 @@ impl ControlFlowGraph {
     fn invalidate_block_successors(&mut self, block: Block) {
         // 获取该块的所有后继
         let successors: Vec<Block> = if let Some(node) = self.data.get(block) {
-            node.successors.iter().copied().collect()
+            node.successors.to_vec()
         } else {
             return;
         };

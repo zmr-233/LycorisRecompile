@@ -48,6 +48,7 @@ cat > "$EXCLUDE_FILE" << 'EOF'
 *.ssa
 *.log
 *.interp
+*.S
 CLAUDE.md
 
 # 保留的文件类型: .sy .in .out .pdf libsysy.a sylib.c sylib.h
@@ -55,7 +56,6 @@ CLAUDE.md
 EOF
 
 echo "已更新 $EXCLUDE_FILE 文件"
-echo "现在tests目录中会忽略所有 .ast 和 .log 文件"
 echo ""
 echo "可以使用以下命令查看被排除的文件:"
 echo "  cd tests && git ls-files --others --exclude-from=\$(cat .git | sed 's/gitdir: //')/info/exclude"

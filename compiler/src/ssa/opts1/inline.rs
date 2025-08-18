@@ -496,6 +496,8 @@ fn replace_call_with_jump(
             },
         },
     );
+    // Jump指令不应该有返回值，清空原来的返回值
+    func.dfg.detach_inst_results(call_inst);
     // eprintln!("[INLINE DEBUG] 已替换为跳转到入口块 {:?}", inlined_entry);
 }
 

@@ -113,11 +113,11 @@ impl<'a> FunctionFormatter<'a> {
         let data = self.func.dfg.valuedata(value);
         match data {
             ValueData::Const { c, .. } => format!("{}", c),
-            ValueData::Inst { inst, idx, .. } => {
+            ValueData::Inst { inst, idx, ty } => {
                 if *idx == 0 {
-                    format!("%inst{}", inst.index())
+                    format!("%inst{}({})", inst.index(), self.format_type(ty))
                 } else {
-                    format!("%inst{}.{}", inst.index(), idx)
+                    format!("%inst{}.{}({})", inst.index(), idx, self.format_type(ty))
                 }
             }
             ValueData::BlockParam { block, idx, .. } => {

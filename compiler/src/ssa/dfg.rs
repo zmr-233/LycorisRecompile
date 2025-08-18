@@ -148,15 +148,18 @@ impl DataFlowGraph {
     ///
     /// 更新：由于BlockParam的idx会被更新，使用intern会导致值重复
     /// 必须使用insert来确保每个值都有唯一的引用
+    ///
+    /// 更新：全部使用insert, 否则会导致后端寄存器分配重叠!
     pub fn make_value(&mut self, data: ValueData) -> Value {
         // 对于BlockParam、Alias和Union，必须使用insert避免引用重复
-        match &data {
-            ValueData::BlockParam { .. } | ValueData::Alias { .. } | ValueData::Union { .. } => {
-                self.values.insert(data)
-            }
-            // 其他类型可以安全地使用intern进行去重
-            _ => self.values.intern_owned(data),
-        }
+        // match &data {
+        //     ValueData::BlockParam { .. } | ValueData::Alias { .. } | ValueData::Union { .. } => {
+        //         self.values.insert(data)
+        //     }
+        //     // 其他类型可以安全地使用intern进行去重
+        //     _ => self.values.intern_owned(data),
+        // }
+        self.values.insert(data)
     }
 
     pub fn value_type(&self, v: Value) -> Type {
@@ -180,10 +183,12 @@ impl DataFlowGraph {
             .insert(values.into_iter().copied().collect())
     }
 
+    #[inline]
     pub fn valuevec(&self, vec: ValueVec) -> &Vec<Value> {
         &self.value_vecs[vec]
     }
 
+    #[inline]
     pub fn valuevec_mut(&mut self, vec: ValueVec) -> &mut Vec<Value> {
         &mut self.value_vecs[vec]
     }
@@ -191,6 +196,18 @@ impl DataFlowGraph {
     /// 解析值的别名，返回最终的非别名值
     pub fn resolve_aliases(&self, value: Value) -> Value {
         resolve_aliases(&self.values, value)
+    }
+
+    /// 获取值的真正定义来源
+    pub fn value_def(&self, value: Value) -> &ValueData {
+        let value_data = self.valuedata(value);
+        match value_data {
+            &ValueData::Alias { original, .. } => {
+                // 递归解析别名，避免返回Alias
+                self.value_def(self.resolve_aliases(original))
+            }
+            _ => value_data,
+        }
     }
 
     /// 替换所有值别名的使用并删除别名
@@ -389,6 +406,7 @@ impl DataFlowGraph {
 
 impl DataFlowGraph {
     pub fn make_inst(&mut self, data: InstructionData) -> Inst {
+        // 禁止使用intern, 必须使用 insert !
         self.insts.0.insert(data)
     }
 
@@ -426,7 +444,7 @@ impl DataFlowGraph {
     }
 
     /// 获取指令的第一个结果值
-    pub fn first_result(&mut self, inst: Inst) -> Value {
+    pub fn first_result(&self, inst: Inst) -> Value {
         self.inst_result(inst, 0)
     }
 
@@ -438,6 +456,10 @@ impl DataFlowGraph {
         } else {
             &EMPTY_VEC
         }
+    }
+
+    pub fn inst_destination(&self, inst: Inst) -> &[BlockCall] {
+        self.insts[inst].branch_destination(&self.jump_tables)
     }
 
     /// 获取指令的特定索引的结果值
@@ -525,15 +547,18 @@ pub fn infer_inst_result_types(
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                         vec![Type::Bool]
                     }
-                    // 逻辑运算返回Bool类型
-                    BinOp::And | BinOp::Or => vec![Type::Bool],
                     // 算术运算结果类型与操作数相同
                     _ => vec![dfg.value_type(*lhs)],
                 }
             }
-            InstructionData::Unary { val, .. } => {
-                // 一元运算结果类型与操作数相同
-                vec![dfg.value_type(*val)]
+            InstructionData::Unary { op, val } => {
+                use super::ir::UnaryOp;
+                match op {
+                    // 逻辑非总是返回Bool类型
+                    UnaryOp::Not => vec![Type::Bool],
+                    // 其他一元运算（INeg, BNot, FNeg）结果类型与操作数相同
+                    UnaryOp::INeg | UnaryOp::BNot | UnaryOp::FNeg => vec![dfg.value_type(*val)],
+                }
             }
             InstructionData::Call { func, .. } => {
                 // 函数调用返回函数签名中的返回类型
@@ -600,7 +625,7 @@ pub fn infer_inst_result_types(
                             original_dims.iter().skip(sdims_count).cloned().collect();
 
                         // 创建新的维度
-                        let new_dims = ctx.make_u32optvec(new_dims_vec);
+                        let new_dims = ctx.make_type_dims(new_dims_vec);
 
                         vec![Type::ArrayPtr {
                             elem,

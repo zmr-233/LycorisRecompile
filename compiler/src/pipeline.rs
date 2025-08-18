@@ -1,5 +1,5 @@
 use crate::utils::metadata::MetadataPass;
-use crate::{Settings, interpreter, lexer, parser, ssa, utils::prelude::*}; //asm,
+use crate::{Settings, asm, interpreter, lexer, parser, ssa, utils::prelude::*};
 use clap::ValueEnum;
 use enum_dispatch::enum_dispatch;
 use std::{fs::File, path::PathBuf};
@@ -56,6 +56,8 @@ pub struct CompilerContext {
     pub interp_results: Option<String>,
     pub cur_stage: CompilerStage,
     pub metadata: CompilerMetadata,
+    // 汇编程序
+    pub rvprog: Option<asm::RvProg>,
 }
 impl CompilerContext {
     pub fn new(settings: Settings) -> Self {
@@ -69,6 +71,7 @@ impl CompilerContext {
             interp_results: None,
             cur_stage: CompilerStage::None,
             metadata: CompilerMetadata::new(),
+            rvprog: None,
         }
     }
 }
@@ -94,7 +97,7 @@ pub enum MainPass {
     Parser(parser::ParserPass),
     SSA(ssa::SSAPass),
     Interpreter(interpreter::InterpPass),
-    // ASM(asm::AsmPass),
+    ASM(asm::AsmPass),
     // SSAOptimizer(SSAOptimizerPass),
     // ASMOptimizer(ASMOptimizerPass) -- 例如窥孔优化，超优化 ...
 }
@@ -117,7 +120,7 @@ impl CompilerPipeline {
             MainPass::Parser(parser::ParserPass::new()),
             MainPass::SSA(ssa::SSAPass::new()),
             MainPass::Interpreter(interpreter::InterpPass::new()),
-            // MainPass::ASM(asm::AsmPass::new()),
+            MainPass::ASM(asm::AsmPass::new()),
         ];
         Self {
             passes,

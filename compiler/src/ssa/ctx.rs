@@ -116,8 +116,13 @@ impl CoreContext {
 
     /// 创建类型维度
     /// TODO: 激进使用 intern 进行去重
-    pub fn make_u32optvec(&mut self, vec: U32OptVecData) -> U32OptVec {
+    pub fn make_type_dims(&mut self, vec: U32OptVecData) -> U32OptVec {
         self.type_dims.intern_owned(vec)
+    }
+
+    /// 获取类型维度数据
+    pub fn get_type_dims(&self, vec: U32OptVec) -> &U32OptVecData {
+        &self.type_dims[vec]
     }
 }
 
@@ -195,11 +200,11 @@ impl FuncContext {
     /// 阶段2优化
     pub fn optimize_phase2(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         // 地址计算展开为低级计算
-        let expander = super::opts2::AddressExpander::new(&mut self.func, core_ctx);
+        let expander = super::opts2::AddressExpander::new(&mut self.func, core_ctx, &self.domtree);
         expander.run();
 
         // 循环变量提取
-        let _ = super::opts2::licm(self, core_ctx);
+        // let _ = super::opts2::licm(self, core_ctx);
         Ok(())
     }
 
@@ -207,7 +212,7 @@ impl FuncContext {
     pub fn intraproc_analyses(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         self.compute_cfg(core_ctx)?;
         self.compute_domtree(core_ctx)?;
-        self.compute_loop_analysis(core_ctx)?;
+        // self.compute_loop_analysis(core_ctx)?;
         Ok(())
     }
 }
@@ -256,9 +261,9 @@ impl FuncContexts {
         }
 
         // 过程间：执行函数内联
-        self.interproc_analyses(core_ctx)?;
-        let mut inliner = super::opts1::Inliner::new(core_ctx, self);
-        inliner.run()?;
+        // self.interproc_analyses(core_ctx)?;
+        // let mut inliner = super::opts1::Inliner::new(core_ctx, self);
+        // inliner.run()?;
         self.recompute_all_analyses(core_ctx)?;
 
         // ==================== OPTIMIZATIONS 2 ========================
@@ -267,6 +272,10 @@ impl FuncContexts {
             func_ctx.optimize_phase2(core_ctx)?;
         }
         self.recompute_all_analyses(core_ctx)?;
+        for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
+            func_ctx.compute_loop_analysis(core_ctx)?;
+            func_ctx.loop_analysis.dump();
+        }
 
         Ok(())
     }
