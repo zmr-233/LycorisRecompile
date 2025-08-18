@@ -270,6 +270,11 @@ struct Spiller<'a, 'b> {
     /// 记录哪些块已经插入了coupling code
     inserted_coupling: BTreeSet<VirtBlockId>,
 
+    /// 记录需要延迟插入的 spill
+    /// 当遇到需要 reload 但从未 spill 的寄存器时，记录在这里
+    /// 格式: (目标块, 寄存器, 插入位置提示)
+    delayed_spills: Vec<(VirtBlockId, Reg, String)>,
+
     /// 物理寄存器数量限制
     k_x: usize,
     k_f: usize,
@@ -316,6 +321,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
             pending_insts: BTreeMap::new(),
             spill_visited: BTreeSet::new(),
             inserted_coupling: BTreeSet::new(),
+            delayed_spills: Vec::new(),
             k_x,
             k_f,
             k_call_x,
@@ -334,6 +340,90 @@ impl<'a, 'b> Spiller<'a, 'b> {
         for &block_id in &rpo_order {
             self.process_block(block_id);
         }
+
+        // 3. 第二阶段：处理所有延迟的 spill
+        self.process_delayed_spills();
+    }
+
+    /// 第二阶段：处理所有延迟的 spill
+    /// 在所有块处理完成后，插入之前记录的延迟 spill
+    fn process_delayed_spills(&mut self) {
+        eprintln!(
+            "\n=== Processing {} delayed spills ===",
+            self.delayed_spills.len()
+        );
+
+        // 按块分组延迟的 spill
+        let mut spills_by_block: BTreeMap<VirtBlockId, Vec<(Reg, String)>> = BTreeMap::new();
+
+        for (block_id, reg, hint) in self.delayed_spills.drain(..) {
+            spills_by_block
+                .entry(block_id)
+                .or_insert_with(Vec::new)
+                .push((reg, hint));
+        }
+
+        // 处理每个块的延迟 spill
+        for (block_id, spills) in spills_by_block {
+            eprintln!(
+                "Processing {} delayed spills for block {:?}",
+                spills.len(),
+                block_id
+            );
+
+            // 获取块的指令列表
+            let block_data = self
+                .env
+                .vfunc
+                .block_datas
+                .get(&block_id)
+                .expect("Block must exist");
+
+            // 找到合适的插入位置（在第一个 terminator 指令之前）
+            // 正向查找第一个 terminator，因为条件跳转会拆分成两条：Bxx 和 Jump
+            let insert_pos = block_data
+                .insts
+                .iter()
+                .position(|inst| inst.is_terminator())
+                .unwrap_or(block_data.insts.len());
+
+            let mut spill_insts = Vec::new();
+
+            // 为每个延迟的寄存器生成 spill 指令
+            for (reg, hint) in spills {
+                let slot_id = *self
+                    .env
+                    .vfunc
+                    .pst_slot_map
+                    .get(&reg)
+                    .expect("Slot must have been allocated");
+                let slot_kind = self.env.vfunc.stack.get_disc(slot_id);
+
+                if self.insert_comments {
+                    spill_insts.push(MInst::Comment {
+                        label: format!("DELAYED SPILL {} ({})", reg, hint),
+                    });
+                }
+
+                spill_insts.push(MInst::Spill {
+                    reg,
+                    slot: slot_id,
+                    kind: slot_kind,
+                });
+
+                eprintln!("  - Generated spill for {} at position {}", reg, insert_pos);
+            }
+
+            // 记录需要插入的指令
+            if !spill_insts.is_empty() {
+                self.pending_insts
+                    .entry(block_id)
+                    .or_insert_with(Vec::new)
+                    .push((insert_pos, spill_insts));
+            }
+        }
+
+        eprintln!("=== Delayed spills processing complete ===\n");
     }
 
     /// 处理单个基本块（合并版本）
@@ -471,7 +561,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                         ),
                     });
                 }
-                let (slot_id, slot_kind) = self.env.get_slot_id(reg);
+                let (slot_id, slot_kind) = self.env.make_slot_id(reg);
                 // let slot_kind = self.env.
                 self.env.vfunc.pst_slot_map.insert(reg, slot_id);
                 coupling_insts.push(MInst::Spill {
@@ -489,7 +579,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                         ),
                     });
                 }
-                let (slot_id, slot_kind) = self.env.get_slot_id(reg);
+                let (slot_id, slot_kind) = self.env.make_slot_id(reg);
                 self.env.vfunc.pst_slot_map.insert(reg, slot_id);
                 coupling_insts.push(MInst::Spill {
                     reg,
@@ -503,10 +593,26 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 // 如果寄存器从未被spill过，需要先分配槽位
                 // 这种情况发生在变量是live-through但第一次需要reload时
                 if !self.env.vfunc.pst_slot_map.contains_key(&reg) {
-                    let (slot_id, slot_kind) = self.env.get_slot_id(reg);
+                    eprintln!(
+                        "DEBUG: Found unspilled register {} needing reload from {:?} to {:?}",
+                        reg, pred_id, succ_id
+                    );
+                    eprintln!(
+                        "DEBUG: Is predecessor {:?} already processed? {}",
+                        pred_id,
+                        self.spill_visited.contains(&pred_id)
+                    );
+
+                    let (slot_id, slot_kind) = self.env.make_slot_id(reg);
                     self.env.vfunc.pst_slot_map.insert(reg, slot_id);
-                    // 需要在前驱块生成一个spill来初始化这个槽
-                    // 这会在后续的延迟处理中完成
+
+                    // 记录延迟的 spill，稍后在第二阶段处理
+                    let hint = format!("From {:?} to {:?} (coupling code)", pred_id, succ_id);
+                    self.delayed_spills.push((pred_id, reg, hint));
+                    eprintln!(
+                        "INFO: Recorded delayed spill for {} in block {:?}",
+                        reg, pred_id
+                    );
                 }
 
                 if self.insert_comments {
@@ -533,8 +639,26 @@ impl<'a, 'b> Spiller<'a, 'b> {
             for reg in need_reload_f {
                 // 如果寄存器从未被spill过，需要先分配槽位
                 if !self.env.vfunc.pst_slot_map.contains_key(&reg) {
-                    let (slot_id, slot_kind) = self.env.get_slot_id(reg);
+                    eprintln!(
+                        "DEBUG: Found unspilled float register {} needing reload from {:?} to {:?}",
+                        reg, pred_id, succ_id
+                    );
+                    eprintln!(
+                        "DEBUG: Is predecessor {:?} already processed? {}",
+                        pred_id,
+                        self.spill_visited.contains(&pred_id)
+                    );
+                    let (slot_id, slot_kind) = self.env.make_slot_id(reg);
                     self.env.vfunc.pst_slot_map.insert(reg, slot_id);
+
+                    // 记录延迟的 spill，稍后在第二阶段处理
+                    let hint =
+                        format!("From {:?} to {:?} (coupling code, float)", pred_id, succ_id);
+                    self.delayed_spills.push((pred_id, reg, hint));
+                    eprintln!(
+                        "INFO: Recorded delayed spill for float {} in block {:?}",
+                        reg, pred_id
+                    );
                 }
 
                 if self.insert_comments {
@@ -1037,9 +1161,69 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 if !s_x.contains(&reg) {
                     // 确保有槽位分配
                     if !self.env.vfunc.pst_slot_map.contains_key(&reg) {
+                        eprintln!(
+                            "DEBUG apply_min: Found unspilled register {} in block {:?} at inst {}",
+                            reg, block_id, i
+                        );
                         // 第一次遇到这个变量需要reload，分配槽位
-                        let (slot_id, slot_kind) = self.env.get_slot_id(reg);
+                        let (slot_id, slot_kind) = self.env.make_slot_id(reg);
                         self.env.vfunc.pst_slot_map.insert(reg, slot_id);
+
+                        // 直接在前驱块插入 spill
+                        // 由于是逆后序处理，前驱块（特别是pre-header）肯定已经被处理过了
+                        let hint =
+                            format!("Needed in block {:?} at inst {} (apply_min)", block_id, i);
+
+                        // 尝试找到前驱块（通常是定义这个寄存器的地方）
+                        let predecessors: Vec<_> =
+                            self.env.vfunc.cfg.predecessors(block_id).collect();
+
+                        // 如果有前驱块，直接在前驱块中插入 spill
+                        // 如果有多个前驱，需要在每个前驱都插入（保守策略）
+                        if !predecessors.is_empty() {
+                            for pred_id in predecessors {
+                                eprintln!(
+                                    "INFO: Directly inserting spill for {} in predecessor block {:?}",
+                                    reg, pred_id
+                                );
+                                
+                                // 直接在前驱块的末尾（terminator之前）插入spill
+                                let pred_block = self.env.vfunc.block_datas.get_mut(&pred_id)
+                                    .expect("Predecessor block must exist");
+                                
+                                // 找到第一个terminator的位置
+                                let insert_pos = pred_block.insts.iter()
+                                    .position(|inst| inst.is_terminator())
+                                    .unwrap_or(pred_block.insts.len());
+                                
+                                // 创建spill指令
+                                let spill_inst = MInst::Spill {
+                                    slot: slot_id,
+                                    reg,
+                                    kind: slot_kind,
+                                };
+                                
+                                // 插入spill指令
+                                pred_block.insts.insert(insert_pos, spill_inst);
+                                
+                                if self.insert_comments {
+                                    let comment = MInst::Comment {
+                                        label: format!(
+                                            "DIRECT SPILL {} for successor {:?} ({})",
+                                            reg, block_id, hint
+                                        ),
+                                    };
+                                    pred_block.insts.insert(insert_pos, comment);
+                                }
+                            }
+                        } else {
+                            // 没有前驱，可能是入口块，记录为延迟spill
+                            self.delayed_spills.push((block_id, reg, hint));
+                            eprintln!(
+                                "WARNING: No predecessors for block {:?}, recording delayed spill for {}",
+                                block_id, reg
+                            );
+                        }
                     }
                     // 标记它在S中（有栈副本）
                     s_x.insert(reg);
@@ -1116,7 +1300,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                     // 确保有槽位分配
                     if !self.env.vfunc.pst_slot_map.contains_key(&reg) {
                         // 第一次遇到这个变量需要reload，分配槽位
-                        let (slot_id, slot_kind) = self.env.get_slot_id(reg);
+                        let (slot_id, slot_kind) = self.env.make_slot_id(reg);
                         self.env.vfunc.pst_slot_map.insert(reg, slot_id);
                     }
                     // 标记它在S中（有栈副本）
@@ -1183,7 +1367,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                         label: format!("MIN SPILL {} at inst {}", reg, i),
                     });
                 }
-                let (slot_id, slot_kind) = self.env.get_slot_id(*reg);
+                let (slot_id, slot_kind) = self.env.make_slot_id(*reg);
                 self.env.vfunc.pst_slot_map.insert(*reg, slot_id);
                 insts_to_insert.push(MInst::Spill {
                     reg: *reg,

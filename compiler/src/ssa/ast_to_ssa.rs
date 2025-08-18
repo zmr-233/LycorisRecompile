@@ -638,14 +638,14 @@ fn convert_while(
     builder: &mut FunctionBuilder,
 ) -> Result<(), String> {
     // 创建基本块
-    // let preheader_block = builder.create_block();
+    let preheader_block = builder.create_block();
     let header_block = builder.create_block();
     let body_block = builder.create_block();
     let exit_block = builder.create_block();
 
     // 跳转到循环头
-    // builder.ins().jump(preheader_block, &[]);
-    // builder.switch_to_block(preheader_block);
+    builder.ins().jump(preheader_block, &[]);
+    builder.switch_to_block(preheader_block);
     builder.ins().jump(header_block, &[]);
 
     // 循环头

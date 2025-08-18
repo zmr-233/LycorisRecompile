@@ -836,13 +836,15 @@ impl Lower<'_> {
                     .zip(&filtered_targets)
                     .zip(&target_regs)
                 {
-                    self.value_lowered_uses[arg_value] += 1;
+                    // 先解析别名，获取实际的值
+                    let resolved_arg = self.fctx.func.dfg.resolve_aliases(arg_value);
+                    self.value_lowered_uses[resolved_arg] += 1;
 
                     // 检查是否为常量
-                    if let ValueData::Const { c, .. } = self.fctx.func.dfg.valuedata(arg_value) {
+                    if let ValueData::Const { c, .. } = self.fctx.func.dfg.valuedata(resolved_arg) {
                         // 常量参数，需要加载
                         transfers.push(ParamTransfer::LoadConst(*c, target_reg));
-                    } else if let Some(src_reg) = self.ensure_vreg(arg_value) {
+                    } else if let Some(src_reg) = self.ensure_vreg(resolved_arg) {
                         // 非常量参数，寄存器移动
                         transfers.push(ParamTransfer::Move(src_reg, target_reg));
                     }

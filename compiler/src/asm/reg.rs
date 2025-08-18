@@ -464,10 +464,12 @@ pub enum RvFReg {
 pub const SPILL_TEMP_REG: XReg = XReg::T6;
 
 /// 最大压力 -- 调试使用设置为6
-pub const XREGS_MAX_PRESSURE: usize = PRECOLORED_XREGS.len(); // 6;
-pub const FREGS_MAX_PRESSURE: usize = PRECOLORED_FREGS.len(); // 6;
-pub const CALLEE_SAVED_XREGS_LEN: usize = CALLEE_SAVED_XREGS.len() - 2; // S1-S11 (S0作为FP不可用)
-pub const CALLEE_SAVED_FREGS_LEN: usize = CALLEE_SAVED_FREGS.len(); // Fs0-Fs11 (全部可用)
+pub const XREGS_MAX_PRESSURE: usize = 5; // PRECOLORED_XREGS.len(); // 6;
+pub const FREGS_MAX_PRESSURE: usize = 5; // PRECOLORED_FREGS.len(); // 6;
+pub const CALLEE_SAVED_XREGS_LEN: usize = 3; // CALLEE_SAVED_XREGS.len(); // S1-S11 (S0作为FP不可用)
+pub const CALLEE_SAVED_FREGS_LEN: usize = 3; // CALLEE_SAVED_FREGS.len(); // Fs0-Fs11 (全部可用)
+pub const CALL_XARGS_LEN: usize = 2; //CALL_XARGS.len();
+pub const CALL_FARGS_LEN: usize = 2; //CALL_FARGS.len();
 
 /// 整数参数 -- 调试使用为3
 pub const CALL_RET_XREG: XReg = XReg::A0;
@@ -481,7 +483,6 @@ pub const CALL_XARGS: [XReg; 8] = [
     XReg::A6,
     XReg::A7,
 ];
-pub const CALL_XARGS_LEN: usize = CALL_XARGS.len();
 
 /// 浮点参数
 pub const CALL_RET_FREG: FReg = FReg::Fa0;
@@ -495,8 +496,6 @@ pub const CALL_FARGS: [FReg; 8] = [
     FReg::Fa6,
     FReg::Fa7,
 ];
-
-pub const CALL_FARGS_LEN: usize = CALL_FARGS.len();
 
 pub const PRECOLORED_XREGS: [XReg; 25] = [
     // XReg::Zero, -- Zero不能用来分配

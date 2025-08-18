@@ -63,7 +63,7 @@ impl<'a> RegAllocEnv<'a> {
         // let run_irc = false;
         //
         let debug_irc = true;
-        // let debug_irc = false;
+        let debug_irc = false;
         let run_finalize = run_spill && run_irc;
         // let run_finalize = false;
     
@@ -174,20 +174,14 @@ impl<'a> RegAllocEnv<'a> {
 // 辅助方法
 // ===================================================================
 impl RegAllocEnv<'_> {
-    /// 为寄存器分配或获取溢出槽
-    pub fn get_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
-        use crate::asm::stack::{SlotData, SlotKind};
-        
+    pub fn make_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc){
         // 检查是否已经有映射
         if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
             let slot_kind = self.vfunc.stack.get_disc(slot_id);
-            
+            eprintln!("make_slot_id Panic: 居然要重新溢出{}到{}持久化栈位置，这肯定有大问题", reg, slot_kind);
             return (slot_id, slot_kind);
         }
-        
-        // 这是一个临时的修复，真正的问题在于我们没有在正确的时机生成spill
-        // TODO: 找到并修复根本原因
-        eprintln!("WARNING: 为从未spill的寄存器 {:?} 分配槽位，请谨慎判断分配是否合理", reg);
+        eprintln!("INFO: make_slot_id: {}", reg);
         
         let slot_kind = SlotKind::Spill { vreg: reg };
         let slot_data = SlotData {
@@ -203,6 +197,36 @@ impl RegAllocEnv<'_> {
         self.vfunc.stack.add_spill_slot(slot_id);
         
         (slot_id, slot_kind.into())
+    }
+
+    /// 为寄存器分配或获取溢出槽
+    pub fn get_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
+        
+        // 检查是否已经有映射
+        if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
+            let slot_kind = self.vfunc.stack.get_disc(slot_id);
+            eprintln!("INFO: get_slot_id: {}", reg);
+            return (slot_id, slot_kind);
+        }
+        
+        // 这是一个临时的修复，真正的问题在于我们没有在正确的时机生成spill
+        // TODO: 找到并修复根本原因
+        eprintln!("Panic: get_slot_id 为从未spill的寄存器 {} 分配槽位，你应该能看到一个很离谱的数字", reg);
+        
+        let slot_kind = SlotKind::Spill { vreg: reg };
+        let slot_data = SlotData {
+            id: SlotId::new(123),
+            kind: slot_kind,
+            size: 8,
+            align: 3,
+            fp_offset: None,
+            sp_offset: None,
+        };
+        
+        let slot_id = self.vfunc.stack.add_slot(slot_data);
+        self.vfunc.stack.add_spill_slot(slot_id);
+        
+        (slot_id, SlotKind::FpAddress.into())
     }
 }
 
