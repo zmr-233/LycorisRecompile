@@ -276,7 +276,10 @@ impl LoopAnalysis {
             // 从所有回边的源节点(latch)开始反向遍历
             for pred in cfg.pred_iter(header) {
                 if domtree.dominates(header, pred.block) {
-                    eprintln!("[loop]     发现回边 (latch): {:?} -> {:?}", pred.block, header);
+                    eprintln!(
+                        "[loop]     发现回边 (latch): {:?} -> {:?}",
+                        pred.block, header
+                    );
                     if loop_body.insert(pred.block) {
                         worklist.push(pred.block);
                     }
@@ -297,7 +300,12 @@ impl LoopAnalysis {
             // 现在我们有了该循环的完整块集合，更新全局的 block_loop_map
             // 只为那些尚未被更内层循环声明的块进行更新
             for &block in &loop_body {
-                if self.block_loop_map.get(block).and_then(|&opt| opt).is_none() {
+                if self
+                    .block_loop_map
+                    .get(block)
+                    .and_then(|&opt| opt)
+                    .is_none()
+                {
                     eprintln!("[loop]       将块 {:?} 分配给最内层循环 {:?}", block, lp);
                     self.block_loop_map.insert(block, Some(lp));
                 }

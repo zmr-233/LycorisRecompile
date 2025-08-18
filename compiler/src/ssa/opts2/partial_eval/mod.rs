@@ -55,7 +55,10 @@ fn get_abstract_value(
             };
             AbstractValue::Constant(rt_val)
         }
-        _ => env.get(&resolved_val).cloned().unwrap_or(AbstractValue::Unknown),
+        _ => env
+            .get(&resolved_val)
+            .cloned()
+            .unwrap_or(AbstractValue::Unknown),
     }
 }
 
@@ -76,29 +79,75 @@ fn try_eval_inst(
             if let (AbstractValue::Constant(l), AbstractValue::Constant(r)) = (lhs_val, rhs_val) {
                 // 模拟二元运算，逻辑与 executor.rs 保持一致
                 let result = match (op, &l, &r) {
-                    (BinOp::IAdd, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Int32(a.wrapping_add(*b))),
-                    (BinOp::ISub, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Int32(a.wrapping_sub(*b))),
-                    (BinOp::IMul, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Int32(a.wrapping_mul(*b))),
-                    (BinOp::IDiv, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) if *b != 0 => Some(RuntimeValue::Int32(a.wrapping_div(*b))),
-                    (BinOp::IMod, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) if *b != 0 => Some(RuntimeValue::Int32(a.wrapping_rem(*b))),
-                    (BinOp::FAdd, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Float32(a + b)),
-                    (BinOp::FSub, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Float32(a - b)),
-                    (BinOp::FMul, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Float32(a * b)),
-                    (BinOp::FDiv, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Float32(a / b)),
-                    (BinOp::Eq, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Bool(a == b)),
-                    (BinOp::Ne, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Bool(a != b)),
-                    (BinOp::Lt, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Bool(a < b)),
-                    (BinOp::Le, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Bool(a <= b)),
-                    (BinOp::Gt, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Bool(a > b)),
-                    (BinOp::Ge, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => Some(RuntimeValue::Bool(a >= b)),
-                    (BinOp::Eq, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Bool(a == b)),
-                    (BinOp::Ne, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Bool(a != b)),
-                    (BinOp::Lt, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Bool(a < b)),
-                    (BinOp::Le, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Bool(a <= b)),
-                    (BinOp::Gt, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Bool(a > b)),
-                    (BinOp::Ge, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => Some(RuntimeValue::Bool(a >= b)),
-                    (BinOp::And, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => Some(RuntimeValue::Bool(*a && *b)),
-                    (BinOp::Or, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => Some(RuntimeValue::Bool(*a || *b)),
+                    (BinOp::IAdd, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Int32(a.wrapping_add(*b)))
+                    }
+                    (BinOp::ISub, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Int32(a.wrapping_sub(*b)))
+                    }
+                    (BinOp::IMul, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Int32(a.wrapping_mul(*b)))
+                    }
+                    (BinOp::IDiv, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) if *b != 0 => {
+                        Some(RuntimeValue::Int32(a.wrapping_div(*b)))
+                    }
+                    (BinOp::IMod, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) if *b != 0 => {
+                        Some(RuntimeValue::Int32(a.wrapping_rem(*b)))
+                    }
+                    (BinOp::FAdd, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Float32(a + b))
+                    }
+                    (BinOp::FSub, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Float32(a - b))
+                    }
+                    (BinOp::FMul, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Float32(a * b))
+                    }
+                    (BinOp::FDiv, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Float32(a / b))
+                    }
+                    (BinOp::Eq, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Bool(a == b))
+                    }
+                    (BinOp::Ne, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Bool(a != b))
+                    }
+                    (BinOp::Lt, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Bool(a < b))
+                    }
+                    (BinOp::Le, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Bool(a <= b))
+                    }
+                    (BinOp::Gt, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Bool(a > b))
+                    }
+                    (BinOp::Ge, RuntimeValue::Int32(a), RuntimeValue::Int32(b)) => {
+                        Some(RuntimeValue::Bool(a >= b))
+                    }
+                    (BinOp::Eq, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Bool(a == b))
+                    }
+                    (BinOp::Ne, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Bool(a != b))
+                    }
+                    (BinOp::Lt, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Bool(a < b))
+                    }
+                    (BinOp::Le, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Bool(a <= b))
+                    }
+                    (BinOp::Gt, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Bool(a > b))
+                    }
+                    (BinOp::Ge, RuntimeValue::Float32(a), RuntimeValue::Float32(b)) => {
+                        Some(RuntimeValue::Bool(a >= b))
+                    }
+                    (BinOp::And, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => {
+                        Some(RuntimeValue::Bool(*a && *b))
+                    }
+                    (BinOp::Or, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => {
+                        Some(RuntimeValue::Bool(*a || *b))
+                    }
                     _ => None,
                 };
                 return Ok(result);
@@ -118,10 +167,14 @@ fn try_eval_inst(
         InstructionData::Cast { val, to } => {
             if let AbstractValue::Constant(from_val) = get_abstract_value(*val, dfg, env) {
                 let result = match (&from_val, to) {
-                    (RuntimeValue::Int32(i), Type::Float32) => Some(RuntimeValue::Float32(*i as f32)),
+                    (RuntimeValue::Int32(i), Type::Float32) => {
+                        Some(RuntimeValue::Float32(*i as f32))
+                    }
                     (RuntimeValue::Float32(f), Type::Int32) => Some(RuntimeValue::Int32(*f as i32)),
                     (RuntimeValue::Int32(i), Type::Bool) => Some(RuntimeValue::Bool(*i != 0)),
-                    (RuntimeValue::Bool(b), Type::Int32) => Some(RuntimeValue::Int32(if *b { 1 } else { 0 })),
+                    (RuntimeValue::Bool(b), Type::Int32) => {
+                        Some(RuntimeValue::Int32(if *b { 1 } else { 0 }))
+                    }
                     // TODO: 添加更多 i64/f64 等转换
                     _ => None,
                 };
@@ -133,7 +186,7 @@ fn try_eval_inst(
                 if let Some(global_data) = core_ctx.globals.get(*sym) {
                     if global_data.is_const {
                         if let GlobalInit::Scalar(const_val) = &global_data.init {
-                             let rt_val = match const_val {
+                            let rt_val = match const_val {
                                 ConstValue::Unit => RuntimeValue::Unit,
                                 ConstValue::Bool { val } => RuntimeValue::Bool(*val),
                                 ConstValue::Int32 { val } => RuntimeValue::Int32(*val),
@@ -216,7 +269,10 @@ impl<'a> PartialEvaluator<'a> {
                 };
 
                 if new_const_ssa_val != result_val {
-                    cursor.func.dfg.change_to_alias(result_val, new_const_ssa_val);
+                    cursor
+                        .func
+                        .dfg
+                        .change_to_alias(result_val, new_const_ssa_val);
                     cursor.remove_inst();
                     changed = true;
                 }

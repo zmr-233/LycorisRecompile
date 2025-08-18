@@ -335,7 +335,6 @@ fn compute_user_counts(func: &Function) -> HashMap<Value, usize> {
     user_counts
 }
 
-
 /// 窥孔优化的主入口函数
 pub fn run_peephole(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CEResult<bool> {
     let mut optimizer = PeepholeOptimizer::new(func_ctx, core_ctx);
@@ -359,7 +358,6 @@ impl<'a> PeepholeOptimizer<'a> {
         loop {
             let mut changed_this_iteration = false;
 
-            
             if super::partial_eval::run_partial_eval(self.func_ctx, self.core_ctx)? {
                 changed_this_iteration = true;
             }
@@ -382,7 +380,7 @@ impl<'a> PeepholeOptimizer<'a> {
     fn run_peephole_patterns(&mut self) -> CEResult<bool> {
         let mut changed = false;
         let blocks: Vec<Block> = self.func_ctx.func.layout.blocks().collect();
-        
+
         // 强度削减需要全局的用户计数
         let user_counts = compute_user_counts(&self.func_ctx.func);
 
@@ -397,7 +395,7 @@ impl<'a> PeepholeOptimizer<'a> {
                     changed = true;
                     // 成功转换后，指令布局已改变，必须重新开始分析当前块
                     // 在这里我们可以跳出内层循环，让外层循环处理
-                    break; 
+                    break;
                 } else if try_algebraic_simplification(&mut cursor, inst, &inst_data)? {
                     changed = true;
                 } else if try_constant_folding(&mut cursor, inst, &inst_data)? {

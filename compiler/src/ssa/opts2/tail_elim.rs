@@ -45,7 +45,7 @@ pub fn tail_elim(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CERe
     if !general_tail_calls.is_empty() {
         changed = true;
         for (inst, callee_ref, args) in general_tail_calls {
-                 let mut cursor = FuncCursor::new(&mut func_ctx.func, core_ctx).at_inst(inst);
+            let mut cursor = FuncCursor::new(&mut func_ctx.func, core_ctx).at_inst(inst);
             let args_vec = cursor.func.dfg.valuevec(args).to_vec();
 
             // 1. 插入一个新的 `call` 指令
