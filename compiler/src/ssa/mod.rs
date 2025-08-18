@@ -14,6 +14,7 @@ pub mod ir_fmt;
 pub mod ir_impl;
 pub mod loop_analysis;
 // pub mod mem_analysis;
+pub mod egraph;
 pub mod layout;
 pub mod opts1;
 pub mod opts2;
