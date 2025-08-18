@@ -1,552 +1,384 @@
+//! 程序 & 模块结构
+//!
+//! - RvProg: 标准RISCV汇编程序, 能够直接emit
+//! - VirtProg: 虚拟汇编程序, 需要寄存器分配/伪指令展开等操作
+//!
+use super::{inst::*, reg::*, stack::*};
+use crate::{
+    asm::cfg::VirtControlFlowGraph,
+    prelude::*,
+    ssa::{
+        ctx::*,
+        globals::{GlobalData, GlobalInit},
+        ir::*,
+    },
+};
 use itertools::Itertools;
-use std::fmt::{self, Debug};
-use strum::{
-    self, AsRefStr, EnumCount, EnumIs, EnumIter, EnumString, FromRepr, IntoStaticStr, VariantArray,
+use std::{
+    collections::HashMap,
+    fmt::{self, Debug, Display},
 };
 
 // ===================================================================
-// program structure
+// 程序段
 // ===================================================================
 
-pub type VirtProg = Prog<VirtInst>;
-pub type RvProg = Prog<RvInst>;
-
 #[derive(Debug, Clone)]
-pub struct Prog<I: AnyInst> {
-    data: Vec<Data>,
-    rodata: Vec<Data>,
-    bss: Vec<Bss>,
-    text: Vec<Func<I>>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Data {
+pub struct DataSection {
     pub label: Label,
     pub data: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
-pub struct Bss {
+pub struct BssSection {
     pub label: Label,
     pub size: usize,
 }
 
 pub type FuncName = String;
 
+// ===================================================================
+// RISCV汇编程序
+// ===================================================================
+
 #[derive(Debug, Clone)]
-pub struct Func<I: AnyInst> {
+pub struct RvBlock {
+    pub label: Label,
+    pub instructions: Vec<RvInst>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RvFunc {
     pub name: FuncName,
     pub exported: bool,
-    pub blocks: Vec<Block<I>>,
+    pub blocks: Vec<RvBlock>,
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct RvProg {
+    pub data: Vec<DataSection>,
+    pub rodata: Vec<DataSection>,
+    pub bss: Vec<BssSection>,
+    pub text: Vec<RvFunc>,
+}
+
+// ===================================================================
+// VirtASM 块级别数据
+// ===================================================================
+
+/// 块ID -- 直接用作Hash的键
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum VirtBlockId {
+    /// 原始SSA基本块
+    BasicBlock { block: Block },
+    /// 关键边分割产生的虚拟块
+    /// pred -> succ 之间的关键边被分割为 pred -> CriticalEdge -> succ
+    CriticalEdge {
+        succ_idx: u32, // 注意这个succ_idx是表示"第几条边"
+        pred: Block,
+        succ: Block,
+    },
+}
+
+impl VirtBlockId {
+    pub fn as_basic(&self) -> Option<Block> {
+        match self {
+            VirtBlockId::BasicBlock { block } => Some(*block),
+            _ => None,
+        }
+    }
+
+    pub fn is_basic(&self) -> bool {
+        matches!(self, VirtBlockId::BasicBlock { .. })
+    }
+
+    pub fn is_edge(&self) -> bool {
+        matches!(self, VirtBlockId::CriticalEdge { .. })
+    }
+
+    pub fn egde_pred(&self) -> Option<Block> {
+        match self {
+            VirtBlockId::CriticalEdge { pred, .. } => Some(*pred),
+            _ => None,
+        }
+    }
+
+    pub fn edge_succ(&self) -> Option<Block> {
+        match self {
+            VirtBlockId::CriticalEdge { succ, .. } => Some(*succ),
+            _ => None,
+        }
+    }
+
+    /// 转换为标签，需要传入 FuncRef 以生成唯一标签
+    pub fn to_label(&self, func_ref: FuncRef) -> Label {
+        // 使用 FuncRef 的 index 作为唯一标识
+        let func_idx = func_ref.index();
+
+        match self {
+            VirtBlockId::BasicBlock { block } => {
+                // 使用 block 的 index 作为标识
+                format!(".LBB_f{}_{}", func_idx, block.index())
+            }
+            VirtBlockId::CriticalEdge {
+                succ_idx,
+                pred,
+                succ,
+            } => {
+                // 使用各个 Block 的 index 作为标识
+                format!(
+                    ".LCE_f{}_{}_{}_{}",
+                    func_idx,
+                    succ_idx,
+                    pred.index(),
+                    succ.index()
+                )
+            }
+        }
+    }
+}
+
+// 为调试目的实现 Display
+impl Display for VirtBlockId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VirtBlockId::BasicBlock { block } => write!(f, "BB_{}", block.index()),
+            VirtBlockId::CriticalEdge {
+                succ_idx,
+                pred,
+                succ,
+            } => {
+                write!(f, "CE_{}_{}_{}", succ_idx, pred.index(), succ.index())
+            }
+        }
+    }
+}
+
+/// 块参数传递信息
+#[derive(Debug, Clone)]
+pub struct EdgeParams {
+    /// 参数传递列表
+    pub transfers: Vec<ParamTransfer>,
+    /// Move 插入位置
+    pub move_loc: VirtBlockId,
+}
+
+/// 参数传递类型
+#[derive(Debug, Clone)]
+pub enum ParamTransfer {
+    /// 寄存器间移动: (src, dst)
+    Move(Reg, Reg),
+    /// 常量加载: (const, dst)
+    LoadConst(crate::ssa::ir::ConstValue, Reg),
+}
+
+/// 块数据
+#[derive(Debug, Clone)]
+pub struct VirtBlockData {
+    /// 块参数 -- 关于入口块参数 & 栈上传入参数问题:
+    /// 入口块参数等同于函数参数，因此入口块的块参数<= CALL_XARGS_LEN 个应当被视作立即活跃
+    /// 而超过8个的部分则被视作Spilled的寄存器 (在caller的传入参数的栈上)
+    pub params: Vec<Reg>,
+    pub insts: Vec<VirtInst>,
+}
+
+impl Default for VirtBlockData {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VirtBlockData {
+    pub fn new() -> Self {
+        Self {
+            params: vec![],
+            insts: vec![],
+        }
+    }
+    pub fn push_inst(&mut self, inst: VirtInst) {
+        self.insts.push(inst);
+    }
+    pub fn insert_inst(&mut self, pos: usize, inst: VirtInst) {
+        self.insts.insert(pos, inst);
+    }
+    pub fn remove_inst(&mut self, pos: usize) -> Option<VirtInst> {
+        if pos < self.insts.len() {
+            Some(self.insts.remove(pos))
+        } else {
+            None
+        }
+    }
+    pub fn replace_inst(&mut self, pos: usize, inst: VirtInst) -> Option<VirtInst> {
+        if pos < self.insts.len() {
+            Some(std::mem::replace(&mut self.insts[pos], inst))
+        } else {
+            None
+        }
+    }
+    pub fn extend_insts(&mut self, insts: impl IntoIterator<Item = VirtInst>) {
+        self.insts.extend(insts);
+    }
+
+    /// 反转指令顺序
+    pub fn reverse_insts(&mut self) {
+        self.insts.reverse();
+    }
+
+    /// 找到第一个终结指令的位置
+    /// 如果没有终结指令，返回块的末尾位置
+    pub fn find_terminator_pos(&self) -> usize {
+        for (i, inst) in self.insts.iter().enumerate() {
+            if inst.is_terminator() {
+                return i;
+            }
+        }
+        self.insts.len()
+    }
+
+    /// 在前面插入
+    pub fn extend_pred_insts(&mut self, insts: impl IntoIterator<Item = VirtInst>) {
+        self.insts.splice(0..0, insts);
+    }
+}
+
+// ===================================================================
+// VirtASM 函数级别数据
+// ===================================================================
+
+/// 寄存器分配时传递的方法
+#[derive(Debug, Default)]
+pub struct VirtFunc {
+    pub func_ref: FuncRef,
+    pub func_name: FuncName,
+    pub exported: bool,
+    pub block_datas: HashMap<VirtBlockId, VirtBlockData>, // 顺序应该由CFG来给出
+    pub cfg: VirtControlFlowGraph,
+    pub stack: StackLayout,
+    /// 持久化从寄存器到栈槽的映射
+    /// 必须是持久化的，不能包括outgoing_args这样会因Call而改变的内存
+    /// 但包括 incoming_args 和 spill_slots
+    pub pst_slot_map: HashMap<Reg, SlotId>,
+    /// 函数参数的ABI约束
+    /// 避免依赖于诡异的"入口块参数"
+    pub args: ArgPairVec,
+}
+impl VirtFunc {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    // 实现更多方法
+}
+
+// ===================================================================
+// VirtASM 全局级数据
+// ===================================================================
 
 #[derive(Debug, Clone)]
-pub struct Block<I: AnyInst> {
-    pub label: Label,
-    pub instructions: Vec<I>,
+pub struct VirtProg {
+    pub data: Vec<DataSection>,
+    pub rodata: Vec<DataSection>,
+    pub bss: Vec<BssSection>,
+    pub global_map: HashMap<Global, Label>, // 映射到标签
+    // 数据段去重支持
+    rodata_map: HashMap<Vec<u8>, Label>, // 从数据内容到标签的映射
+    next_rodata_id: u32,                 // 用于生成唯一标签
 }
 
-// ===================================================================
-// reg types
-// ===================================================================
-
-/// 共用寄存器枚举
-/// 注意: 对于ISLE应该是不透明类型 -- 不能直接暴露
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, AsRefStr, strum::Display, EnumIs)]
-#[strum(serialize_all = "lowercase")]
-pub enum Reg {
-    #[strum(serialize = "{0}")]
-    X(RvXReg),
-    #[strum(serialize = "%x{0}")]
-    V(u32),
-
-    #[strum(serialize = "{0}")]
-    FReg(RvFReg),
-    #[strum(serialize = "%f{0}")]
-    VF(u32),
-
-    #[strum(serialize = "#xsp{0}")]
-    XSpill(u32),
-    #[strum(serialize = "#fsp{0}")]
-    FSpill(u32),
-}
-
-impl Reg {
-    /// 判断是否为物理寄存器
-    pub fn is_physical(&self) -> bool {
-        matches!(self, Reg::X(_) | Reg::FReg(_))
-    }
-
-    /// 判断是否为虚拟寄存器
-    pub fn is_virtual(&self) -> bool {
-        matches!(self, Reg::V(_) | Reg::VF(_))
-    }
-
-    /// 判断是否为溢出槽位
-    pub fn is_spill(&self) -> bool {
-        matches!(self, Reg::XSpill(_) | Reg::FSpill(_))
+impl Default for VirtProg {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct XReg(Reg);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct FReg(Reg);
-
-impl XReg {
-    pub fn inner(&self) -> &Reg {
-        &self.0
-    }
-
-    pub fn to_abi(&self) -> Option<&'static str> {
-        match self.0 {
-            Reg::X(rv) => Some(rv.into()),
-            _ => None,
+impl VirtProg {
+    pub fn new() -> Self {
+        Self {
+            data: Vec::new(),
+            rodata: Vec::new(),
+            bss: Vec::new(),
+            global_map: HashMap::new(),
+            rodata_map: HashMap::new(),
+            next_rodata_id: 0,
         }
     }
 
-    pub fn phys(rv: RvXReg) -> Self {
-        XReg(Reg::X(rv))
-    }
+    /// 初始化全局数据段
+    pub fn init_globals(&mut self, core_ctx: &CoreContext) {
+        for (global_ref, global_data) in core_ctx.globals.iter() {
+            // 生成标签名
+            let label = global_data.name.clone();
+            self.global_map.insert(global_ref, label.clone());
 
-    pub fn virt(id: u32) -> Self {
-        XReg(Reg::V(id))
-    }
-
-    pub fn spill(slot: u32) -> Self {
-        XReg(Reg::XSpill(slot))
-    }
-}
-
-impl FReg {
-    pub fn inner(&self) -> &Reg {
-        &self.0
-    }
-
-    pub fn to_abi(&self) -> Option<&'static str> {
-        match self.0 {
-            Reg::FReg(rv) => Some(rv.into()),
-            _ => None,
+            match &global_data.init {
+                GlobalInit::Zero => {
+                    // 零初始化的变量放入 .bss 段
+                    let size = self.compute_global_size(global_data, core_ctx);
+                    self.bss.push(BssSection { label, size });
+                }
+                GlobalInit::Scalar(val) => {
+                    // 标量常量放入 .data 或 .rodata 段
+                    let data = val.to_abi_bytes();
+                    if global_data.is_const {
+                        self.rodata.push(DataSection { label, data });
+                    } else {
+                        self.data.push(DataSection { label, data });
+                    }
+                }
+                GlobalInit::Array(values) => {
+                    // 数组初始化放入 .data 或 .rodata 段
+                    let mut data = Vec::new();
+                    for val in values {
+                        data.extend(val.to_abi_bytes());
+                    }
+                    if global_data.is_const {
+                        self.rodata.push(DataSection { label, data });
+                    } else {
+                        self.data.push(DataSection { label, data });
+                    }
+                }
+            }
         }
     }
 
-    pub fn phys(rv: RvFReg) -> Self {
-        FReg(Reg::FReg(rv))
+    /// 计算全局变量字节
+    fn compute_global_size(&self, global_data: &GlobalData, core_ctx: &CoreContext) -> usize {
+        let elem_size = global_data.ty.abi_size();
+
+        // 计算数组总元素数
+        let dims = core_ctx.get_type_dims(global_data.dims);
+        let total_elements: usize = dims.iter().filter_map(|d| d.map(|v| v as usize)).product();
+
+        elem_size * total_elements.max(1)
     }
 
-    pub fn virt(id: u32) -> Self {
-        FReg(Reg::VF(id))
+    /// 将初始化数据放入 rodata 段，并实现去重
+    /// 如果相同的数据已经存在，返回已有的标签；否则创建新的数据段
+    pub fn ensure_rodata(&mut self, data: Vec<u8>) -> Label {
+        // 检查是否已存在相同数据
+        if let Some(label) = self.rodata_map.get(&data) {
+            return label.clone();
+        }
+
+        // 创建新的标签
+        let label = format!(".Lconst_{}", self.next_rodata_id);
+        self.next_rodata_id += 1;
+
+        // 添加到 rodata 段
+        self.rodata.push(DataSection {
+            label: label.clone(),
+            data: data.clone(),
+        });
+
+        // 记录映射关系
+        self.rodata_map.insert(data, label.clone());
+
+        label
     }
-
-    pub fn spill(slot: u32) -> Self {
-        FReg(Reg::FSpill(slot))
-    }
 }
-
-// ===================================================================
-// instructions
-// ===================================================================
-
-pub type VirtInst = MInst<XReg, FReg>;
-pub type RvInst = MInst<XReg, FReg>;
-
-pub trait AnyInst: Debug + Clone {}
-impl AnyInst for MInst<XReg, FReg> {}
-
-// 注意: 必须要用 (type Label extern (enum)) 传递引用
-pub type Label = String;
-
-// Unit类型 - 空类型，用于表示没有返回值的操作
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Unit;
-
-// 立即数
-pub type Imm5 = u8; // 32位移位 0-31
-pub type Imm6 = u8; // 64位移位 0-63
-pub type Imm8 = u8;
-pub type Imm12 = i16; // I -2048 to 2047
-pub type Imm20 = i32; // J -524288 to 524287
-pub type UImm20 = u32; // U 0 to 1048575
-pub type Imm64 = i64; // li
-
-/// 指令枚举
-/// TODO: 似乎已经完全没有必要使用泛型了 (?
-#[derive(Debug, Clone, strum::Display)]
-pub enum MInst<XReg: fmt::Display, FReg: fmt::Display> {
-    // 整数加载/存储
-    #[strum(serialize = "li {rd}, {imm}")]
-    Li { rd: XReg, imm: Imm64 }, // lui+addi
-    #[strum(serialize = "la {rd}, {label}")]
-    La { rd: XReg, label: Label }, // auipc+addi
-
-    #[strum(serialize = "lw {rd}, {offset}({rs})")]
-    Lw { rd: XReg, rs: XReg, offset: Imm12 }, // 符号扩展
-    #[strum(serialize = "lwu {rd}, {offset}({rs})")]
-    Lwu { rd: XReg, rs: XReg, offset: Imm12 }, // 零扩展
-    #[strum(serialize = "ld {rd}, {offset}({rs})")]
-    Ld { rd: XReg, rs: XReg, offset: Imm12 },
-
-    #[strum(serialize = "sw {rs2}, {offset}({rs1})")]
-    Sw { rs2: XReg, rs1: XReg, offset: Imm12 },
-    #[strum(serialize = "sd {rs2}, {offset}({rs1})")]
-    Sd { rs2: XReg, rs1: XReg, offset: Imm12 },
-    #[strum(serialize = "mv {rd}, {rs}")]
-    Mv { rd: XReg, rs: XReg }, // addi rd, rs, 0
-
-    // 符号扩展
-    #[strum(serialize = "sext.w {rd}, {rs}")]
-    Sextw { rd: XReg, rs: XReg }, // addiw rd, rs, 0 (i32 -> i64)
-
-    // I64
-    #[strum(serialize = "add {rd}, {rs1}, {rs2}")]
-    Add { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "addi {rd}, {rs}, {imm}")]
-    Addi { rd: XReg, rs: XReg, imm: Imm12 },
-    #[strum(serialize = "sub {rd}, {rs1}, {rs2}")]
-    Sub { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "mul {rd}, {rs1}, {rs2}")]
-    Mul { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "div {rd}, {rs1}, {rs2}")]
-    Div { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "rem {rd}, {rs1}, {rs2}")]
-    Rem { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "divu {rd}, {rs1}, {rs2}")]
-    Divu { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "remu {rd}, {rs1}, {rs2}")]
-    Remu { rd: XReg, rs1: XReg, rs2: XReg },
-
-    // I32
-    #[strum(serialize = "addw {rd}, {rs1}, {rs2}")]
-    Addw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "addiw {rd}, {rs}, {imm}")]
-    Addiw { rd: XReg, rs: XReg, imm: Imm12 },
-    #[strum(serialize = "subw {rd}, {rs1}, {rs2}")]
-    Subw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "mulw {rd}, {rs1}, {rs2}")]
-    Mulw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "divw {rd}, {rs1}, {rs2}")]
-    Divw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "remw {rd}, {rs1}, {rs2}")]
-    Remw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "divuw {rd}, {rs1}, {rs2}")]
-    Divuw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "remuw {rd}, {rs1}, {rs2}")]
-    Remuw { rd: XReg, rs1: XReg, rs2: XReg },
-
-    // 逻辑运算
-    #[strum(serialize = "xor {rd}, {rs1}, {rs2}")]
-    Xor { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "xori {rd}, {rs}, {imm}")]
-    Xori { rd: XReg, rs: XReg, imm: Imm12 },
-    #[strum(serialize = "or {rd}, {rs1}, {rs2}")]
-    Or { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "ori {rd}, {rs}, {imm}")]
-    Ori { rd: XReg, rs: XReg, imm: Imm12 },
-    #[strum(serialize = "and {rd}, {rs1}, {rs2}")]
-    And { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "andi {rd}, {rs}, {imm}")]
-    Andi { rd: XReg, rs: XReg, imm: Imm12 },
-
-    // I64移位
-    #[strum(serialize = "sll {rd}, {rs1}, {rs2}")]
-    Sll { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "slli {rd}, {rs}, {shamt}")]
-    Slli { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
-    #[strum(serialize = "srl {rd}, {rs1}, {rs2}")]
-    Srl { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "srli {rd}, {rs}, {shamt}")]
-    Srli { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
-    #[strum(serialize = "sra {rd}, {rs1}, {rs2}")]
-    Sra { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "srai {rd}, {rs}, {shamt}")]
-    Srai { rd: XReg, rs: XReg, shamt: Imm6 }, // RV64需要6位立即数
-
-    // I32移位
-    #[strum(serialize = "sllw {rd}, {rs1}, {rs2}")]
-    Sllw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "slliw {rd}, {rs}, {shamt}")]
-    Slliw { rd: XReg, rs: XReg, shamt: Imm5 },
-    #[strum(serialize = "srlw {rd}, {rs1}, {rs2}")]
-    Srlw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "srliw {rd}, {rs}, {shamt}")]
-    Srliw { rd: XReg, rs: XReg, shamt: Imm5 },
-    #[strum(serialize = "sraw {rd}, {rs1}, {rs2}")]
-    Sraw { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "sraiw {rd}, {rs}, {shamt}")]
-    Sraiw { rd: XReg, rs: XReg, shamt: Imm5 },
-
-    // I64比较
-    #[strum(serialize = "slt {rd}, {rs1}, {rs2}")]
-    Slt { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "slti {rd}, {rs}, {imm}")]
-    Slti { rd: XReg, rs: XReg, imm: Imm12 },
-    #[strum(serialize = "sltu {rd}, {rs1}, {rs2}")]
-    Sltu { rd: XReg, rs1: XReg, rs2: XReg },
-    #[strum(serialize = "sltiu {rd}, {rs}, {imm}")]
-    Sltiu { rd: XReg, rs: XReg, imm: Imm12 },
-    #[strum(serialize = "seqz {rd}, {rs}")]
-    Seqz { rd: XReg, rs: XReg }, // sltiu rd, rs, 1
-    #[strum(serialize = "snez {rd}, {rs}")]
-    Snez { rd: XReg, rs: XReg }, // sltu rd, zero, rs
-
-    // 浮点加载/存储
-    #[strum(serialize = "flw {fd}, {offset}({rs})")]
-    Flw { fd: FReg, rs: XReg, offset: Imm12 },
-    #[strum(serialize = "fld {fd}, {offset}({rs})")]
-    Fld { fd: FReg, rs: XReg, offset: Imm12 },
-    #[strum(serialize = "fsw {fs}, {offset}({rs})")]
-    Fsw { fs: FReg, rs: XReg, offset: Imm12 },
-    #[strum(serialize = "fsd {fs}, {offset}({rs})")]
-    Fsd { fs: FReg, rs: XReg, offset: Imm12 },
-    #[strum(serialize = "fmv.s {fd}, {fs}")]
-    FmvS { fd: FReg, fs: FReg }, // fsgnj.s fd, fs, fs (f32复制)
-    #[strum(serialize = "fmv.d {fd}, {fs}")]
-    FmvD { fd: FReg, fs: FReg }, // fsgnj.d fd, fs, fs (f64复制)
-
-    // 整数/浮点转换
-    #[strum(serialize = "fcvt.s.w {fd}, {rs}")]
-    FcvtSW { fd: FReg, rs: XReg }, // i32 -> f32
-    #[strum(serialize = "fcvt.s.wu {fd}, {rs}")]
-    FcvtSWu { fd: FReg, rs: XReg }, // u32 -> f32
-    #[strum(serialize = "fcvt.s.l {fd}, {rs}")]
-    FcvtSL { fd: FReg, rs: XReg }, // i64 -> f32
-    #[strum(serialize = "fcvt.s.lu {fd}, {rs}")]
-    FcvtSLu { fd: FReg, rs: XReg }, // u64 -> f32
-    #[strum(serialize = "fcvt.d.w {fd}, {rs}")]
-    FcvtDW { fd: FReg, rs: XReg }, // i32 -> f64
-    #[strum(serialize = "fcvt.d.wu {fd}, {rs}")]
-    FcvtDWu { fd: FReg, rs: XReg }, // u32 -> f64
-    #[strum(serialize = "fcvt.d.l {fd}, {rs}")]
-    FcvtDL { fd: FReg, rs: XReg }, // i64 -> f64
-    #[strum(serialize = "fcvt.d.lu {fd}, {rs}")]
-    FcvtDLu { fd: FReg, rs: XReg }, // u64 -> f64
-
-    #[strum(serialize = "fcvt.w.s {rd}, {fs}, rtz")]
-    FcvtWS { rd: XReg, fs: FReg }, // f32 -> i32
-    #[strum(serialize = "fcvt.wu.s {rd}, {fs}, rtz")]
-    FcvtWuS { rd: XReg, fs: FReg }, // f32 -> u32
-    #[strum(serialize = "fcvt.l.s {rd}, {fs}, rtz")]
-    FcvtLS { rd: XReg, fs: FReg }, // f32 -> i64
-    #[strum(serialize = "fcvt.lu.s {rd}, {fs}, rtz")]
-    FcvtLuS { rd: XReg, fs: FReg }, // f32 -> u64
-    #[strum(serialize = "fcvt.w.d {rd}, {fs}, rtz")]
-    FcvtWD { rd: XReg, fs: FReg }, // f64 -> i32
-    #[strum(serialize = "fcvt.wu.d {rd}, {fs}, rtz")]
-    FcvtWuD { rd: XReg, fs: FReg }, // f64 -> u32
-    #[strum(serialize = "fcvt.l.d {rd}, {fs}, rtz")]
-    FcvtLD { rd: XReg, fs: FReg }, // f64 -> i64
-    #[strum(serialize = "fcvt.lu.d {rd}, {fs}, rtz")]
-    FcvtLuD { rd: XReg, fs: FReg }, // f64 -> u64
-
-    // 浮点转换
-    #[strum(serialize = "fcvt.s.d {fd}, {fs}")]
-    FcvtSD { fd: FReg, fs: FReg }, // f32 -> f64
-    #[strum(serialize = "fcvt.d.s {fd}, {fs}")]
-    FcvtDS { fd: FReg, fs: FReg }, // f64 -> f32
-
-    // F32
-    #[strum(serialize = "fadd.s {fd}, {fs1}, {fs2}")]
-    FaddS { fd: FReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fsub.s {fd}, {fs1}, {fs2}")]
-    FsubS { fd: FReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fmul.s {fd}, {fs1}, {fs2}")]
-    FmulS { fd: FReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fdiv.s {fd}, {fs1}, {fs2}")]
-    FdivS { fd: FReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "feq.s {rd}, {fs1}, {fs2}")]
-    FeqS { rd: XReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "flt.s {rd}, {fs1}, {fs2}")]
-    FltS { rd: XReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fle.s {rd}, {fs1}, {fs2}")]
-    FleS { rd: XReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fneg.s {fd}, {fs}")]
-    FnegS { fd: FReg, fs: FReg }, // fsgnjn.s fd, fs, fs
-
-    // F64
-    #[strum(serialize = "fadd.d {fd}, {fs1}, {fs2}")]
-    FaddD { fd: FReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fsub.d {fd}, {fs1}, {fs2}")]
-    FsubD { fd: FReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fmul.d {fd}, {fs1}, {fs2}")]
-    FmulD { fd: FReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fdiv.d {fd}, {fs1}, {fs2}")]
-    FdivD { fd: FReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "feq.d {rd}, {fs1}, {fs2}")]
-    FeqD { rd: XReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "flt.d {rd}, {fs1}, {fs2}")]
-    FltD { rd: XReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fle.d {rd}, {fs1}, {fs2}")]
-    FleD { rd: XReg, fs1: FReg, fs2: FReg },
-    #[strum(serialize = "fneg.d {fd}, {fs}")]
-    FnegD { fd: FReg, fs: FReg }, // fsgnjn.d fd, fs, fs
-
-    // 控制流
-    #[strum(serialize = "j {label}")]
-    J { label: Label }, // jal zero, label
-    #[strum(serialize = "call {label}")]
-    Call { label: Label }, // jal ra, label
-    #[strum(serialize = "ret")]
-    Ret, // jalr zero, ra, 0
-    #[strum(serialize = "beq {rs1}, {rs2}, {label}")]
-    Beq { rs1: XReg, rs2: XReg, label: Label },
-    #[strum(serialize = "bne {rs1}, {rs2}, {label}")]
-    Bne { rs1: XReg, rs2: XReg, label: Label },
-    #[strum(serialize = "blt {rs1}, {rs2}, {label}")]
-    Blt { rs1: XReg, rs2: XReg, label: Label },
-    #[strum(serialize = "bge {rs1}, {rs2}, {label}")]
-    Bge { rs1: XReg, rs2: XReg, label: Label },
-    #[strum(serialize = "bltu {rs1}, {rs2}, {label}")]
-    Bltu { rs1: XReg, rs2: XReg, label: Label },
-    #[strum(serialize = "bgeu {rs1}, {rs2}, {label}")]
-    Bgeu { rs1: XReg, rs2: XReg, label: Label },
-
-    // 其他
-    #[strum(serialize = "nop")]
-    Nop, // addi zero, zero, 0
-    #[strum(serialize = "fence iorw, iorw")]
-    Fence, // TODO: 内存屏障(用于循环并行化) fence iorw, iorw
-}
-
-// ===================================================================
-// physical reg
-// ===================================================================
-#[repr(i8)]
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    AsRefStr,       // xr.as_ref()
-    IntoStaticStr,  // 'static str = xr.into()
-    strum::Display, // fmt::Display
-    EnumCount,      // RvReg::COUNT
-    EnumIter,       // RvReg::iter(),
-    EnumString,     // RvReg::from_str("t0")
-    EnumIs,         // RvReg::T0.is_t0()
-    FromRepr,       // RvReg::from_repr(5)
-    VariantArray,   // RvReg::VARIANTS = &[RvReg::T0, RvReg::T1, ...]
-)]
-#[strum(serialize_all = "lowercase")]
-pub enum RvXReg {
-    Zero = 0,
-    Ra = 1,
-    Sp = 2,
-    Gp = 3,
-    Tp = 4,
-    T0 = 5,
-    T1 = 6,
-    T2 = 7,
-    S0 = 8,
-    S1 = 9,
-    A0 = 10,
-    A1 = 11,
-    A2 = 12,
-    A3 = 13,
-    A4 = 14,
-    A5 = 15,
-    A6 = 16,
-    A7 = 17,
-    S2 = 18,
-    S3 = 19,
-    S4 = 20,
-    S5 = 21,
-    S6 = 22,
-    S7 = 23,
-    S8 = 24,
-    S9 = 25,
-    S10 = 26,
-    S11 = 27,
-    T3 = 28,
-    T4 = 29,
-    T5 = 30,
-    T6 = 31,
-}
-
-#[repr(i8)]
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    AsRefStr,
-    IntoStaticStr,
-    strum::Display,
-    EnumCount,
-    EnumIter,
-    EnumString,
-    EnumIs,
-    FromRepr,
-    VariantArray,
-)]
-#[strum(serialize_all = "lowercase")]
-pub enum RvFReg {
-    Ft0 = 0,
-    Ft1 = 1,
-    Ft2 = 2,
-    Ft3 = 3,
-    Ft4 = 4,
-    Ft5 = 5,
-    Ft6 = 6,
-    Ft7 = 7,
-    Fs0 = 8,
-    Fs1 = 9,
-    Fa0 = 10,
-    Fa1 = 11,
-    Fa2 = 12,
-    Fa3 = 13,
-    Fa4 = 14,
-    Fa5 = 15,
-    Fa6 = 16,
-    Fa7 = 17,
-    Fs2 = 18,
-    Fs3 = 19,
-    Fs4 = 20,
-    Fs5 = 21,
-    Fs6 = 22,
-    Fs7 = 23,
-    Fs8 = 24,
-    Fs9 = 25,
-    Fs10 = 26,
-    Fs11 = 27,
-    Ft8 = 28,
-    Ft9 = 29,
-    Ft10 = 30,
-    Ft11 = 31,
-}
-
-// ===================================================================
-// Utils for lowering
-// ===================================================================
-
-// TODO:
-// impl XReg {
-//     ...
-//     pub fn zero() -> Self { XReg(Reg::ZERO) }
-//     pub fn sp() -> Self { XReg(Reg::SP) }
-//     pub fn ra() -> Self { XReg(Reg::RA) }
-//     ...
-// }
 
 // ===================================================================
 // Display traits
 // ===================================================================
-
-impl fmt::Display for XReg {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", self.inner())
-    }
-}
-
-impl fmt::Display for FReg {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", self.inner())
-    }
-}
 
 impl fmt::Display for RvProg {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
@@ -558,7 +390,7 @@ impl fmt::Display for RvProg {
         }
 
         if !self.rodata.is_empty() {
-            writeln!(f, ".rodata")?;
+            writeln!(f, ".data")?;
         }
         for rodata_sym in &self.rodata {
             write!(f, "{}", rodata_sym)?;
@@ -582,7 +414,7 @@ impl fmt::Display for RvProg {
     }
 }
 
-impl fmt::Display for Data {
+impl fmt::Display for DataSection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, ".globl {}", self.label)?;
         writeln!(f, ".p2align 3")?;
@@ -598,30 +430,30 @@ impl fmt::Display for Data {
     }
 }
 
-impl fmt::Display for Bss {
+impl fmt::Display for BssSection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, ".comm {}, {}, 8", self.label, self.size)
     }
 }
 
-impl fmt::Display for Func<RvInst> {
+impl fmt::Display for RvFunc {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
         if self.exported {
             writeln!(f, ".globl {}", self.name)?;
         }
         writeln!(f, ".p2align 2")?;
-        writeln!(f, ".type {}, @function:", self.name)?;
+        writeln!(f, ".type {}, @function", self.name)?;
         writeln!(f, "{}:", self.name)?;
         for block in &self.blocks {
             write!(f, "{}", block)?;
         }
         writeln!(f, "END_{}:", self.name)?;
-        writeln!(f, ".size {0}, .END_{0}-{0}", self.name)?;
+        writeln!(f, ".size {0}, END_{0}-{0}", self.name)?;
         Ok(())
     }
 }
 
-impl fmt::Display for Block<RvInst> {
+impl fmt::Display for RvBlock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "{}:", self.label)?;
         for inst in &self.instructions {
@@ -642,18 +474,18 @@ mod test {
         assert_eq!(
             RvProg {
                 data: vec![],
-                rodata: vec![Data {
+                rodata: vec![DataSection {
                     label: "var1".to_owned(),
                     data: "Hello, world!".to_owned().into_bytes()
                 }],
-                bss: vec![Bss {
+                bss: vec![BssSection {
                     label: "var2".to_owned(),
                     size: 1024,
                 }],
-                text: vec![Func::<RvInst> {
+                text: vec![RvFunc {
                     name: "main".to_owned(),
                     exported: true,
-                    blocks: vec![Block::<RvInst> {
+                    blocks: vec![RvBlock {
                         label: "L0".to_owned(),
                         instructions: vec![
                             RvInst::Li {

@@ -74,6 +74,11 @@ impl CErr {
     pub fn ssa_err(msg: impl Display) -> Self {
         Self::SSAError(msg.to_string())
     }
+
+    /// ASM 错误
+    pub fn asm_err(msg: impl Display) -> Self {
+        Self::SSAError(msg.to_string())
+    }
 }
 
 pub type CEResult<V> = Result<V, CErr>;

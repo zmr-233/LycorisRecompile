@@ -53,7 +53,9 @@ pub fn derive_ref_utils(input: TokenStream) -> TokenStream {
             }
 
             pub fn from_ffi(value: u64) -> Self {
-                Self::from_ffi(value)
+                // 使用 slotmap 的 from_ffi 方法
+                use slotmap::Key;
+                Self::from(slotmap::KeyData::from_ffi(value))
             }
         }
     };

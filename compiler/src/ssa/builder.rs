@@ -187,7 +187,7 @@ impl<'a> FunctionBuilder<'a> {
 
     /// 创建类型维度
     pub fn make_u32optvec(&mut self, vec: U32OptVecData) -> U32OptVec {
-        self.ctx.make_u32optvec(vec)
+        self.ctx.make_type_dims(vec)
     }
 
     /// 获取函数引用的签名

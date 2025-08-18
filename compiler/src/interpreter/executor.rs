@@ -158,7 +158,7 @@ impl<'a> Executor<'a> {
                 Ok(ExecutionResult::Jump(target))
             }
 
-            InstructionData::BranchTable { cond, table } => {
+            InstructionData::BranchTable { idx: cond, table } => {
                 let target = self.execute_branch_table(function, *cond, *table)?;
                 Ok(ExecutionResult::Jump(target))
             }
@@ -444,14 +444,6 @@ impl<'a> Executor<'a> {
             (BinOp::Ne, RuntimeValue::Int32(a), RuntimeValue::Float32(b)) => {
                 RuntimeValue::Bool(((*a as f32) - *b).abs() >= f32::EPSILON)
             }
-
-            // 逻辑运算 - 严格类型匹配（SSA层已处理类型转换）
-            (BinOp::And, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => {
-                RuntimeValue::Bool(*a && *b)
-            }
-            (BinOp::Or, RuntimeValue::Bool(a), RuntimeValue::Bool(b)) => {
-                RuntimeValue::Bool(*a || *b)
-            }
             // 删除混合类型逻辑运算 - 现在由SSA层的显式cast处理
             _ => {
                 return Err(CErr::runtime_err(format!(
@@ -478,6 +470,7 @@ impl<'a> Executor<'a> {
 
         let result = match (op, &operand) {
             (UnaryOp::INeg, RuntimeValue::Int32(n)) => RuntimeValue::Int32(-n),
+            (UnaryOp::BNot, RuntimeValue::Int32(n)) => RuntimeValue::Int32(!n), // 按位取反
             (UnaryOp::FNeg, RuntimeValue::Float32(f)) => RuntimeValue::Float32(-f),
             (UnaryOp::Not, RuntimeValue::Bool(b)) => RuntimeValue::Bool(!b),
             // 删除混合类型Not运算纵容 - 现在由SSA层的显式cast处理
@@ -940,12 +933,17 @@ impl<'a> Executor<'a> {
         }
 
         // 设置入口块参数值
-        for (idx, (param_value, arg_value)) in entry_params.iter().zip(args.iter()).enumerate() {
-            self.env
-                .current_frame_mut()
-                .unwrap()
-                .block_params
-                .insert((entry_block, idx as u32), arg_value.clone());
+        for (param_value, arg_value) in entry_params.iter().zip(args.iter()) {
+            // 从param_value中提取实际的块参数索引
+            if let ValueData::BlockParam { idx: param_idx, .. } =
+                &target_func.dfg.valuedata(*param_value)
+            {
+                self.env
+                    .current_frame_mut()
+                    .unwrap()
+                    .block_params
+                    .insert((entry_block, *param_idx), arg_value.clone());
+            }
         }
 
         // 执行函数

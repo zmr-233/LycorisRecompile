@@ -144,6 +144,11 @@ impl Function {
         self.layout.inst_block(inst).unwrap()
     }
 
+    /// 推断指令的结果类型
+    pub fn infer_inst_result_types(&self, ctx: &mut CoreContext, inst: Inst) -> Vec<Type> {
+        super::dfg::infer_inst_result_types(&self.dfg, ctx, inst)
+    }
+
     /// 获取块的后继迭代器
     pub fn successors(&self, block: Block) -> impl Iterator<Item = Block> + '_ {
         // 获取块的最后一条指令

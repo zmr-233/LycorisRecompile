@@ -16,15 +16,28 @@ use crate::prelude::*;
 use crate::ssa::{
     CoreContext,
     cursor::{Cursor, CursorPosition, FuncCursor},
+    domtree::DominatorTree,
     function::Function,
     inst_builder::InstBuilder,
-    ir::*,
+    ir::{Global, *},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub struct AddressExpander<'a, 'c> {
     func: &'a mut Function,
     core_ctx: &'c mut CoreContext,
+    domtree: &'a DominatorTree,
+    /// 是否启用延迟插入优化：如果支配块内有使用，则在首次使用前插入而非块顶端
+    precise_insertion: bool,
+}
+
+/// 全局变量的插入策略
+#[derive(Debug, Clone)]
+struct GlobalInsertionStrategy {
+    /// 插入块
+    block: Block,
+    /// 如果为Some，表示应在该指令之前插入；如果为None，表示在块顶端插入
+    before_inst: Option<Inst>,
 }
 
 /// 过程中状态
@@ -37,6 +50,12 @@ struct ExpanderState {
     ptr_info: HashMap<Value, PtrInfo>,
     /// 原始的别名关系  -- 别名 -> 原始值
     original_aliases: HashMap<Value, Value>,
+    /// 全局地址缓存 - 避免重复生成global.addr
+    /// 映射: Global -> (地址值, 对应的token值)
+    global_addr_cache: HashMap<Global, (Value, Value)>,
+    /// 预计算的全局变量地址指令的最佳插入策略
+    /// 映射: Global -> 插入策略
+    global_insertion_strategies: HashMap<Global, GlobalInsertionStrategy>,
 }
 
 /// 指针的类型信息
@@ -47,8 +66,17 @@ struct PtrInfo {
 }
 
 impl<'a, 'c> AddressExpander<'a, 'c> {
-    pub fn new(func: &'a mut Function, core_ctx: &'c mut CoreContext) -> Self {
-        Self { func, core_ctx }
+    pub fn new(
+        func: &'a mut Function,
+        core_ctx: &'c mut CoreContext,
+        domtree: &'a DominatorTree,
+    ) -> Self {
+        Self {
+            func,
+            core_ctx,
+            domtree,
+            precise_insertion: true, // 默认启用精确插入
+        }
     }
 
     /// 运行地址展开pass
@@ -58,27 +86,32 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
             value_remap: HashMap::default(),
             ptr_info: HashMap::default(),
             original_aliases: HashMap::default(),
+            global_addr_cache: HashMap::default(),
+            global_insertion_strategies: HashMap::default(),
         };
 
         // 0. 收集原始的别名关系
         self.collect_original_aliases(&mut state);
 
-        // 1. 收集所有ArrayAlloc并创建StackSlot
+        // 1. 预计算所有全局变量的最佳插入点
+        self.precompute_global_insertion_points(&mut state);
+
+        // 2. 收集所有ArrayAlloc并创建StackSlot
         self.collect_allocations(&mut state);
 
-        // 2. 收集所有指针类型信息
+        // 3. 收集所有指针类型信息
         self.collect_pointer_info(&mut state);
 
-        // 3. 更新所有ArrayPtr类型为Int64
+        // 4. 更新所有ArrayPtr类型为Int64
         self.update_types_to_i64(&state);
 
-        // 4. 展开所有指令
+        // 5. 展开所有指令
         self.expand_instructions(&mut state);
 
-        // 5. 更新所有分支指令中的参数
+        // 6. 更新所有分支指令中的参数
         self.update_branch_arguments(&state);
 
-        // 6. 应用别名映射
+        // 7. 应用别名映射
         self.apply_aliases(&state);
     }
 
@@ -87,6 +120,136 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         for (value, value_data) in self.func.dfg.all_values().iter() {
             if let ValueData::Alias { original, .. } = value_data {
                 state.original_aliases.insert(value, *original);
+            }
+        }
+    }
+
+    /// 预计算每个全局变量的最佳插入点 (LCA of all uses)
+    fn precompute_global_insertion_points(&self, state: &mut ExpanderState) {
+        // 记录每个全局变量在每个块中的使用情况
+        // Global -> (Block -> Option<首次使用的指令>)
+        let mut global_uses: HashMap<Global, HashMap<Block, Option<Inst>>> = HashMap::new();
+
+        // Pass 1: 收集每个全局变量的所有使用块和首次使用位置
+        for block in self.func.layout.blocks() {
+            for inst in self.func.layout.block_insts(block) {
+                let inst_data = &self.func.dfg.insts[inst];
+
+                // 辅助闭包：记录全局变量使用
+                let mut record_global_use = |sym: Global| {
+                    let block_uses = global_uses.entry(sym).or_default();
+                    // 只记录每个块中的第一次使用
+                    block_uses.entry(block).or_insert(Some(inst));
+                };
+
+                match inst_data {
+                    // ArrayGet/Put/Slice 可能使用全局符号作为指针
+                    InstructionData::ArrayGet { ptr, .. }
+                    | InstructionData::ArrayPut { ptr, .. }
+                    | InstructionData::ArraySlice { ptr, .. } => {
+                        if let ValueData::GlobalSymbol { sym, .. } = self.func.dfg.valuedata(*ptr) {
+                            record_global_use(*sym);
+                        }
+                    }
+                    // GlobalScalarGet/Set 直接使用全局符号
+                    InstructionData::GlobalScalarGet { global, .. }
+                    | InstructionData::GlobalScalarSet { global, .. } => {
+                        if let ValueData::GlobalSymbol { sym, .. } =
+                            self.func.dfg.valuedata(*global)
+                        {
+                            record_global_use(*sym);
+                        }
+                    }
+                    // Call/ReturnCall 的参数可能包含全局符号
+                    InstructionData::Call { args, .. }
+                    | InstructionData::ReturnCall { args, .. } => {
+                        for &arg in &self.func.dfg.value_vecs[*args] {
+                            if let ValueData::GlobalSymbol { sym, .. } =
+                                self.func.dfg.valuedata(arg)
+                            {
+                                record_global_use(*sym);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Pass 2: 为每个全局变量计算其使用块集合的LCA和插入策略
+        for (global, block_uses) in global_uses {
+            if block_uses.is_empty() {
+                continue;
+            }
+
+            let use_blocks: Vec<Block> = block_uses.keys().copied().collect();
+
+            // 计算LCA
+            let mut lca = use_blocks[0];
+            for &other_block in &use_blocks[1..] {
+                lca = self.find_lca(lca, other_block);
+            }
+
+            // 决定插入策略
+            let strategy = if self.precise_insertion {
+                // 如果LCA块本身有使用，则在首次使用前插入
+                if let Some(first_use) = block_uses.get(&lca).and_then(|&opt| opt) {
+                    GlobalInsertionStrategy {
+                        block: lca,
+                        before_inst: Some(first_use),
+                    }
+                } else {
+                    // LCA块没有使用，在块顶端插入
+                    GlobalInsertionStrategy {
+                        block: lca,
+                        before_inst: None,
+                    }
+                }
+            } else {
+                // 禁用精确插入时，总是在块顶端插入
+                GlobalInsertionStrategy {
+                    block: lca,
+                    before_inst: None,
+                }
+            };
+
+            // 存储插入策略
+            state.global_insertion_strategies.insert(global, strategy);
+        }
+    }
+
+    /// 辅助函数：在支配树中查找两个块的LCA
+    fn find_lca(&self, block_a: Block, block_b: Block) -> Block {
+        // 使用一个集合来记录block_a到根的路径
+        let mut ancestors = HashSet::new();
+
+        // 记录block_a到根的所有祖先
+        let mut current = block_a;
+        loop {
+            ancestors.insert(current);
+            match self.domtree.idom(current) {
+                Some(idom) => current = idom,
+                None => break, // 到达根节点
+            }
+        }
+
+        // 从block_b向上查找，直到找到第一个在ancestors中的块
+        current = block_b;
+        loop {
+            if ancestors.contains(&current) {
+                return current;
+            }
+            match self.domtree.idom(current) {
+                Some(idom) => current = idom,
+                None => {
+                    // 如果block_b的路径没有与block_a的路径相交，说明至少有一个不可达
+                    // 这种情况下返回入口块作为fallback
+                    return self
+                        .func
+                        .layout
+                        .entry_block()
+                        .expect("Function must have an entry block");
+                }
             }
         }
     }
@@ -119,14 +282,14 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
             {
                 let _elem_ty =
                     ArrayElemType::from_type(elem).expect("Array element must be primitive type");
-                let elem_size = Self::get_type_size(elem);
+                let elem_size = elem.abi_size();
 
                 // 计算数组大小
                 let dims_vec = &self.core_ctx.type_dims[dims];
                 let mut total_size = elem_size;
                 for &dim in dims_vec.iter() {
                     match dim {
-                        Some(d) => total_size *= d,
+                        Some(d) => total_size *= d as usize,
                         None => panic!("Dynamic array allocation not supported"),
                     }
                 }
@@ -198,7 +361,9 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                     | InstructionData::ArrayPut { .. }
                     | InstructionData::ArraySlice { .. }
                     | InstructionData::GlobalScalarGet { .. }
-                    | InstructionData::GlobalScalarSet { .. } => {
+                    | InstructionData::GlobalScalarSet { .. }
+                    | InstructionData::Call { .. }
+                    | InstructionData::ReturnCall { .. } => {
                         instructions_to_process.push((block, inst, *inst_data));
                     }
                     _ => {}
@@ -244,6 +409,12 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                     token,
                 } => {
                     Self::expand_global_scalar_set(&mut cursor, inst, global, value, token, state);
+                }
+                InstructionData::Call { func, args } => {
+                    Self::expand_call(&mut cursor, inst, func, args, state);
+                }
+                InstructionData::ReturnCall { func, args } => {
+                    Self::expand_return_call(&mut cursor, inst, func, args, state);
                 }
                 _ => {}
             }
@@ -417,7 +588,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         state: &mut ExpanderState,
     ) {
         // 检查ptr是否是全局符号
-        let is_global = if let ValueData::GlobalSymbol { sym, .. } = cursor.func.dfg.valuedata(ptr)
+        let _is_global = if let ValueData::GlobalSymbol { sym, .. } = cursor.func.dfg.valuedata(ptr)
         {
             Some(*sym)
         } else {
@@ -549,20 +720,18 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         cursor: &mut FuncCursor,
         inst: Inst,
         global: Value,
-        _token: Value,
+        token: Value,
         state: &mut ExpanderState,
     ) {
         let value_data = *cursor.func.dfg.valuedata(global);
-        let global_sym = if let ValueData::GlobalSymbol { sym, .. } = value_data {
+        let _global_sym = if let ValueData::GlobalSymbol { sym, .. } = value_data {
             sym
         } else {
             panic!("GlobalScalarGet expects a global symbol");
         };
 
-        // 创建GlobalAddr指令
-        let global_addr_inst = cursor.ins().global_addr(global_sym);
-        let addr = cursor.func.dfg.inst_results(global_addr_inst)[0];
-        let new_token = cursor.func.dfg.inst_results(global_addr_inst)[1];
+        // 使用统一的get_base_address获取地址（使用缓存）
+        let (addr, new_token) = Self::get_base_address(cursor, global, token, state);
 
         // 获取结果类型
         let result_ty = cursor.func.dfg.inst_result_type(inst, 0);
@@ -584,20 +753,18 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         inst: Inst,
         global: Value,
         value: Value,
-        _token: Value,
+        token: Value,
         state: &mut ExpanderState,
     ) {
         let value_data = *cursor.func.dfg.valuedata(global);
-        let global_sym = if let ValueData::GlobalSymbol { sym, .. } = value_data {
+        let _global_sym = if let ValueData::GlobalSymbol { sym, .. } = value_data {
             sym
         } else {
             panic!("GlobalScalarSet expects a global symbol");
         };
 
-        // 创建GlobalAddr指令
-        let global_addr_inst = cursor.ins().global_addr(global_sym);
-        let addr = cursor.func.dfg.inst_results(global_addr_inst)[0];
-        let new_token = cursor.func.dfg.inst_results(global_addr_inst)[1];
+        // 使用统一的get_base_address获取地址（使用缓存）
+        let (addr, new_token) = Self::get_base_address(cursor, global, token, state);
 
         // 创建Store指令
         let value_ty = cursor.func.dfg.value_type(value);
@@ -611,12 +778,12 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         cursor.remove_inst_and_step_back();
     }
 
-    /// 获取基地址，处理全局符号
+    /// 获取基地址，处理全局符号（按需插入）
     fn get_base_address(
         cursor: &mut FuncCursor,
         ptr: Value,
         token: Value,
-        state: &ExpanderState,
+        state: &mut ExpanderState,
     ) -> (Value, Value) {
         // 应用重映射
         let ptr = Self::resolve_value(ptr, state);
@@ -625,10 +792,54 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         // 处理全局符号
         let value_data = *cursor.func.dfg.valuedata(ptr);
         if let ValueData::GlobalSymbol { sym, .. } = value_data {
-            let global_addr_inst = cursor.ins().global_addr(sym);
-            let addr = cursor.func.dfg.inst_results(global_addr_inst)[0];
-            let new_token = cursor.func.dfg.inst_results(global_addr_inst)[1];
-            return (addr, new_token);
+            // 检查缓存
+            if let Some(&(cached_addr, _cached_token)) = state.global_addr_cache.get(&sym) {
+                // 缓存命中，直接返回
+                // 注意：这里的token逻辑需要小心，我们应该使用传入的token
+                return (cached_addr, token);
+            } else {
+                // 缓存未命中，这是第一次遇到这个全局变量
+                // 1. 获取预计算好的插入策略
+                let strategy = state
+                    .global_insertion_strategies
+                    .get(&sym)
+                    .expect("Insertion strategy should have been precomputed for all used globals");
+
+                // 2. 保存当前cursor的位置
+                let current_block = cursor
+                    .current_block()
+                    .expect("Cursor must be at a valid position");
+                let current_inst = cursor.current_inst();
+
+                // 3. 根据策略移动cursor到插入位置
+                if let Some(before_inst) = strategy.before_inst {
+                    // 精确插入：在指定指令之前插入
+                    cursor.goto_first_insertion_point(strategy.block);
+                    cursor.set_position(CursorPosition::At(before_inst));
+                } else {
+                    // 块顶端插入
+                    cursor.goto_first_insertion_point(strategy.block);
+                }
+
+                // 4. 插入 global_addr 指令
+                let global_addr_inst = cursor.ins().global_addr(sym);
+                let new_addr = cursor.func.dfg.inst_results(global_addr_inst)[0];
+                let new_token = cursor.func.dfg.inst_results(global_addr_inst)[1];
+
+                // 5. 恢复cursor的位置
+                cursor.goto_first_insertion_point(current_block);
+                if let Some(inst) = current_inst {
+                    cursor.set_position(CursorPosition::At(inst));
+                }
+
+                // 6. 更新缓存
+                state.global_addr_cache.insert(sym, (new_addr, new_token));
+
+                // 7. 返回新生成的地址和传入的token
+                // 为什么是传入的token？因为global_addr自身虽然产生token，但那个token的逻辑位置
+                // 是在插入点。在当前使用点，我们必须遵守当前的数据流依赖，使用传入的token。
+                return (new_addr, token);
+            }
         }
 
         // 确保地址是Int64类型
@@ -653,13 +864,13 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         }
 
         let dims = &cursor.type_dims()[info.dims];
-        let mut strides = vec![0u32; dims.len()];
+        let mut strides = vec![0usize; dims.len()];
 
         // 计算步长
         if !dims.is_empty() {
-            strides[dims.len() - 1] = Self::get_elem_type_size(info.elem_ty);
+            strides[dims.len() - 1] = info.elem_ty.to_type().abi_size();
             for i in (0..dims.len() - 1).rev() {
-                let dim = dims[i + 1].expect("Dynamic dims not supported");
+                let dim = dims[i + 1].expect("Dynamic dims not supported") as usize;
                 strides[i] = strides[i + 1] * dim;
             }
         }
@@ -742,6 +953,166 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
         final_addr
     }
 
+    /// 展开Call指令中的全局符号参数
+    fn expand_call(
+        cursor: &mut FuncCursor,
+        inst: Inst,
+        func: FuncRef,
+        args: ValueVec,
+        state: &mut ExpanderState,
+    ) {
+        let original_args = cursor.func.dfg.value_vecs[args].clone();
+        let mut new_args = Vec::new();
+        let mut needs_update = false;
+
+        // 处理每个参数，需要成对处理指针和令牌
+        let mut i = 0;
+        while i < original_args.len() {
+            let arg = original_args[i];
+            let resolved_arg = Self::resolve_value(arg, state);
+
+            // 检查是否是全局符号
+            let value_data = *cursor.func.dfg.valuedata(resolved_arg);
+            if let ValueData::GlobalSymbol { sym, ty } = value_data {
+                if matches!(ty, Type::ArrayPtr { .. }) {
+                    needs_update = true;
+
+                    // 检查下一个参数是否是对应的内存令牌
+                    if i + 1 < original_args.len() {
+                        let next_arg = original_args[i + 1];
+                        let resolved_next = Self::resolve_value(next_arg, state);
+                        let next_data = *cursor.func.dfg.valuedata(resolved_next);
+
+                        if let ValueData::GlobalSymbol {
+                            sym: next_sym,
+                            ty: next_ty,
+                        } = next_data
+                        {
+                            if next_sym == sym && matches!(next_ty, Type::MemToken) {
+                                // 找到配对的令牌，使用get_base_address获取实际的地址和令牌
+                                let (addr, token) = Self::get_base_address(
+                                    cursor,
+                                    resolved_arg,
+                                    resolved_next,
+                                    state,
+                                );
+                                new_args.push(addr);
+                                new_args.push(token);
+                                i += 2; // 跳过下一个参数
+                                continue;
+                            }
+                        }
+                    }
+
+                    // 如果没有找到配对的令牌，尝试从缓存获取
+                    if let Some(&(cached_addr, _)) = state.global_addr_cache.get(&sym) {
+                        new_args.push(cached_addr);
+                    } else {
+                        // 没有配对令牌，创建一个虚拟令牌来调用get_base_address
+                        let dummy_token = resolved_arg; // 使用自身作为虚拟令牌
+                        let (addr, _) =
+                            Self::get_base_address(cursor, resolved_arg, dummy_token, state);
+                        new_args.push(addr);
+                    }
+                } else if matches!(ty, Type::MemToken) {
+                    needs_update = true;
+
+                    // 对于单独的内存令牌，从缓存获取
+                    if let Some(&(_, cached_token)) = state.global_addr_cache.get(&sym) {
+                        new_args.push(cached_token);
+                    } else {
+                        // 如果缓存中没有，创建地址和令牌
+                        // 这种情况比较特殊，通常不应该发生
+                        let dummy_ptr = resolved_arg; // 使用自身作为虚拟指针
+                        let (_, token) =
+                            Self::get_base_address(cursor, dummy_ptr, resolved_arg, state);
+                        new_args.push(token);
+                    }
+                } else {
+                    // 其他类型的全局符号保持不变
+                    new_args.push(resolved_arg);
+                }
+            } else {
+                // 非全局符号，直接使用解析后的值
+                new_args.push(resolved_arg);
+            }
+
+            i += 1;
+        }
+
+        // 如果有参数被展开，更新Call指令
+        if needs_update {
+            let new_args_vec = cursor.func.dfg.value_vecs.insert(new_args);
+            cursor.func.dfg.insts[inst] = InstructionData::Call {
+                func,
+                args: new_args_vec,
+            };
+        }
+    }
+
+    /// 展开ReturnCall指令中的全局符号参数
+    fn expand_return_call(
+        cursor: &mut FuncCursor,
+        inst: Inst,
+        func: FuncRef,
+        args: ValueVec,
+        state: &mut ExpanderState,
+    ) {
+        let original_args = cursor.func.dfg.value_vecs[args].clone();
+        let mut new_args = Vec::new();
+        let mut needs_update = false;
+
+        // 处理每个参数（与expand_call相同的逻辑）
+        for &arg in &original_args {
+            let resolved_arg = Self::resolve_value(arg, state);
+
+            // 检查是否是全局符号
+            let value_data = *cursor.func.dfg.valuedata(resolved_arg);
+            if let ValueData::GlobalSymbol { sym, ty } = value_data {
+                if matches!(ty, Type::ArrayPtr { .. }) {
+                    needs_update = true;
+
+                    // 从缓存获取地址（应该在入口块已经生成）
+                    if let Some(&(cached_addr, _)) = state.global_addr_cache.get(&sym) {
+                        new_args.push(cached_addr);
+                    } else {
+                        panic!(
+                            "Global symbol {:?} not found in cache during ReturnCall expansion!",
+                            sym
+                        );
+                    }
+                } else if matches!(ty, Type::MemToken) {
+                    needs_update = true;
+
+                    // 对于内存令牌，从缓存获取
+                    if let Some(&(_, cached_token)) = state.global_addr_cache.get(&sym) {
+                        new_args.push(cached_token);
+                    } else {
+                        panic!(
+                            "Global symbol {:?} token not found in cache during ReturnCall expansion!",
+                            sym
+                        );
+                    }
+                } else {
+                    // 其他类型的全局符号保持不变
+                    new_args.push(resolved_arg);
+                }
+            } else {
+                // 非全局符号，直接使用解析后的值
+                new_args.push(resolved_arg);
+            }
+        }
+
+        // 如果有参数被展开，更新ReturnCall指令
+        if needs_update {
+            let new_args_vec = cursor.func.dfg.value_vecs.insert(new_args);
+            cursor.func.dfg.insts[inst] = InstructionData::ReturnCall {
+                func,
+                args: new_args_vec,
+            };
+        }
+    }
+
     /// 应用所有值的别名映射
     fn apply_aliases(&mut self, state: &ExpanderState) {
         // 首先应用value_remap中的映射
@@ -772,22 +1143,5 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
             current = remapped;
         }
         current
-    }
-
-    /// 获取元素类型大小
-    fn get_elem_type_size(ty: ArrayElemType) -> u32 {
-        Self::get_type_size(ty.to_type())
-    }
-
-    /// 获取类型大小
-    fn get_type_size(ty: Type) -> u32 {
-        match ty {
-            Type::Unit => 0,
-            Type::Bool => 1,
-            Type::Int32 => 4,
-            Type::Float32 => 4,
-            Type::Int64 | Type::Float64 | Type::ArrayPtr { .. } => 8,
-            Type::MemToken => 0,
-        }
     }
 }

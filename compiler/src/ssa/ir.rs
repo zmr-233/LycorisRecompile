@@ -143,8 +143,6 @@ use core::fmt;
 pub type ValueVecData = Vec<ValueData>;
 pub type U32OptVecData = Vec<Option<u32>>;
 
-pub type ValueSlice = [Value]; // 值切片
-
 // 两个向量池 -- 因为RefMap是带有反向引用去重的,因此U32OptVecPool仍然需要使用RefMap
 pub type ValueVecPool = VecPool<ValueVec, Value>;
 pub type U32OptVecPool = RefMap<U32OptVec, Vec<Option<u32>>>;
@@ -227,9 +225,9 @@ pub enum Type {
     Unit,
     Bool,
     Int32,
-    Int64, // 添加 64 位整数支持
+    Int64,
     Float32,
-    Float64, // 添加 64 位浮点支持
+    Float64,
     // 多维数组平铺为单层 ArrayPtr
     // 例如 int[2][3]   => ArrayPtr { elem: Int32, dims: [2, 3] }
     //      int[][3]    => ArrayPtr { elem: Int32, dims: [None, 3] }
@@ -264,6 +262,27 @@ impl Type {
     /// 判断是否为指针类型
     pub fn is_ptr(&self) -> bool {
         matches!(self, Type::ArrayPtr { .. })
+    }
+
+    /// 二进制大小
+    pub fn abi_size(&self) -> usize {
+        match self {
+            Type::Bool => 1,
+            Type::Int32 | Type::Float32 => 4,
+            Type::Int64 | Type::Float64 | Type::ArrayPtr { .. } => 8,
+            Type::Unit | Type::MemToken => 0,
+        }
+    }
+
+    /// 二进制对齐 2^align 字节
+    pub fn abi_align(&self) -> u8 {
+        match self {
+            Type::Bool => 0,
+            Type::Int32 | Type::Float32 => 2,
+            Type::Int64 | Type::Float64 => 3,
+            Type::ArrayPtr { .. } => 3,
+            _ => panic!("unsupported type abi size: {:?}", self),
+        }
     }
 }
 
@@ -336,7 +355,7 @@ impl fmt::Display for MemoryToken {
 pub struct StackSlotData {
     pub elem: Type,     // 元素类型
     pub is_const: bool, // 是否为常量栈槽
-    pub size: u32,      // 栈槽字节
+    pub size: usize,    // 栈槽字节
     pub align: u8,      // 2^align
     pub init: ArrayInit,
 }
@@ -351,7 +370,7 @@ impl StackSlots {
         &mut self,
         elem: Type,
         is_const: bool,
-        size: u32,
+        size: usize,
         align: u8,
         init: ArrayInit,
     ) -> StackSlot {
@@ -479,11 +498,9 @@ pub enum BinOp {
     Gt, // >
     #[strum(to_string = "ge")]
     Ge, // >=
-    // 逻辑运算
-    #[strum(to_string = "and")]
-    And, // &&
-    #[strum(to_string = "or")]
-    Or, // ||
+        // ⚠️警告: 绝对不能在二元运算中加入逻辑运算
+        // 因为是短路 (short-circuiting) 运算符，它们隐含了控制流
+        // 逻辑运算 And-&& / Or-||
 }
 
 /// 一元运算符
@@ -492,6 +509,9 @@ pub enum UnaryOp {
     // 整数运算
     #[strum(to_string = "ineg")]
     INeg,
+    // 位运算
+    #[strum(to_string = "bnot")]
+    BNot, // ~ 按位取反
     // 浮点运算
     #[strum(to_string = "fneg")]
     FNeg,
@@ -506,6 +526,7 @@ impl UnaryOp {
         match self {
             // 数值运算：返回与输入相同的类型
             UnaryOp::INeg => vec![ctrl_typevar],
+            UnaryOp::BNot => vec![ctrl_typevar], // 位运算：返回与输入相同的整数类型
             UnaryOp::FNeg => vec![ctrl_typevar],
 
             // 逻辑运算：总是返回Bool
@@ -516,7 +537,7 @@ impl UnaryOp {
     /// 判断是否可以从操作数推导控制类型
     pub fn infer_from_operand(self) -> bool {
         match self {
-            UnaryOp::INeg | UnaryOp::FNeg | UnaryOp::Not => true,
+            UnaryOp::INeg | UnaryOp::BNot | UnaryOp::FNeg | UnaryOp::Not => true,
         }
     }
 }
@@ -641,7 +662,7 @@ pub enum InstructionData {
     /// 无条件跳转
     Jump { target: BlockCall },
     /// 跳转表
-    BranchTable { cond: Value, table: JumpTable },
+    BranchTable { idx: Value, table: JumpTable },
     /// 条件分支
     Brif {
         cond: Value,

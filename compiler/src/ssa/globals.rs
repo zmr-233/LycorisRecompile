@@ -396,7 +396,7 @@ pub fn declare_globals(ast_root: ast::CompUnitRef, ast_ctx: &AstContext, ctx: &m
                         .iter()
                         .map(|&d| d.map(|v| v as u32))
                         .collect();
-                    let dims = ctx.make_u32optvec(dims_vec);
+                    let dims = ctx.make_type_dims(dims_vec);
 
                     // 第一遍只创建占位符
                     let global_data = GlobalData {
@@ -422,7 +422,7 @@ pub fn declare_globals(ast_root: ast::CompUnitRef, ast_ctx: &AstContext, ctx: &m
                         .iter()
                         .map(|&d| d.map(|v| v as u32))
                         .collect();
-                    let dims = ctx.make_u32optvec(dims_vec);
+                    let dims = ctx.make_type_dims(dims_vec);
 
                     // 第一遍只创建占位符
                     let global_data = GlobalData {
@@ -516,39 +516,59 @@ pub fn declare_globals(ast_root: ast::CompUnitRef, ast_ctx: &AstContext, ctx: &m
                         } else {
                             // 数组常量
                             if let ast::ExprKind::InitList(items) = &expr.kind {
-                                let elem_ty =
-                                    super::ast_to_ssa::convert_base_type(item.ty_info.base);
-                                let dims: Vec<usize> = item
-                                    .ty_info
-                                    .dimensions
-                                    .iter()
-                                    .filter_map(|&d| d.map(|v| v as usize))
-                                    .collect();
-                                let total_size: usize = dims.iter().product();
-                                let mut values = Vec::new();
-                                match eval_const_init_list(
-                                    &eval_ctx,
-                                    items,
-                                    &dims,
-                                    elem_ty,
-                                    0,
-                                    &mut values,
-                                ) {
-                                    Ok(_) => {
-                                        // 填充剩余的元素为零
-                                        let zero_val = match elem_ty {
-                                            Type::Int32 => ConstValue::Int32 { val: 0 },
-                                            Type::Float32 => ConstValue::Float32 { val: 0.0 },
-                                            Type::Bool => ConstValue::Bool { val: false },
-                                            _ => panic!("Invalid element type"),
-                                        };
-                                        while values.len() < total_size {
-                                            values.push(zero_val);
+                                // 检查是否为空初始化列表 {} - 应该使用零初始化
+                                if items.is_empty() {
+                                    Ok(GlobalInit::Zero)
+                                } else {
+                                    let elem_ty =
+                                        super::ast_to_ssa::convert_base_type(item.ty_info.base);
+                                    let dims: Vec<usize> = item
+                                        .ty_info
+                                        .dimensions
+                                        .iter()
+                                        .filter_map(|&d| d.map(|v| v as usize))
+                                        .collect();
+                                    let total_size: usize = dims.iter().product();
+                                    let mut values = Vec::new();
+                                    match eval_const_init_list(
+                                        &eval_ctx,
+                                        items,
+                                        &dims,
+                                        elem_ty,
+                                        0,
+                                        &mut values,
+                                    ) {
+                                        Ok(_) => {
+                                            // 检查是否所有值都是零
+                                            let all_zeros = values.iter().all(|v| match v {
+                                                ConstValue::Int32 { val } => *val == 0,
+                                                ConstValue::Float32 { val } => *val == 0.0,
+                                                ConstValue::Bool { val } => !*val,
+                                                _ => false,
+                                            });
+
+                                            // 如果所有提供的值都是零，使用零初始化
+                                            if all_zeros {
+                                                Ok(GlobalInit::Zero)
+                                            } else {
+                                                // 填充剩余的元素为零
+                                                let zero_val = match elem_ty {
+                                                    Type::Int32 => ConstValue::Int32 { val: 0 },
+                                                    Type::Float32 => {
+                                                        ConstValue::Float32 { val: 0.0 }
+                                                    }
+                                                    Type::Bool => ConstValue::Bool { val: false },
+                                                    _ => panic!("Invalid element type"),
+                                                };
+                                                while values.len() < total_size {
+                                                    values.push(zero_val);
+                                                }
+                                                values.truncate(total_size);
+                                                Ok(GlobalInit::Array(values))
+                                            }
                                         }
-                                        values.truncate(total_size);
-                                        Ok(GlobalInit::Array(values))
+                                        Err(e) => Err(e),
                                     }
-                                    Err(e) => Err(e),
                                 }
                             } else {
                                 Ok(GlobalInit::Zero)
@@ -611,29 +631,48 @@ pub fn declare_globals(ast_root: ast::CompUnitRef, ast_ctx: &AstContext, ctx: &m
                 } else {
                     // 数组变量
                     if let ast::ExprKind::InitList(items) = &init_expr.kind {
-                        let elem_ty = super::ast_to_ssa::convert_base_type(item.ty_info.base);
-                        let dims: Vec<usize> = item
-                            .ty_info
-                            .dimensions
-                            .iter()
-                            .filter_map(|&d| d.map(|v| v as usize))
-                            .collect();
-                        let total_size: usize = dims.iter().product();
-                        let mut values = Vec::new();
-                        eval_const_init_list(&eval_ctx, items, &dims, elem_ty, 0, &mut values)
-                            .unwrap();
-                        // 填充剩余的元素为零
-                        let zero_val = match elem_ty {
-                            Type::Int32 => ConstValue::Int32 { val: 0 },
-                            Type::Float32 => ConstValue::Float32 { val: 0.0 },
-                            Type::Bool => ConstValue::Bool { val: false },
-                            _ => panic!("Invalid element type"),
-                        };
-                        while values.len() < total_size {
-                            values.push(zero_val);
+                        // 检查是否为空初始化列表 {} - 应该使用零初始化
+                        if items.is_empty() {
+                            GlobalInit::Zero
+                        } else {
+                            let elem_ty = super::ast_to_ssa::convert_base_type(item.ty_info.base);
+                            let dims: Vec<usize> = item
+                                .ty_info
+                                .dimensions
+                                .iter()
+                                .filter_map(|&d| d.map(|v| v as usize))
+                                .collect();
+                            let total_size: usize = dims.iter().product();
+                            let mut values = Vec::new();
+                            eval_const_init_list(&eval_ctx, items, &dims, elem_ty, 0, &mut values)
+                                .unwrap();
+
+                            // 检查是否所有值都是零
+                            let all_zeros = values.iter().all(|v| match v {
+                                ConstValue::Int32 { val } => *val == 0,
+                                ConstValue::Float32 { val } => *val == 0.0,
+                                ConstValue::Bool { val } => !*val,
+                                _ => false,
+                            });
+
+                            // 如果所有提供的值都是零，使用零初始化
+                            if all_zeros {
+                                GlobalInit::Zero
+                            } else {
+                                // 填充剩余的元素为零
+                                let zero_val = match elem_ty {
+                                    Type::Int32 => ConstValue::Int32 { val: 0 },
+                                    Type::Float32 => ConstValue::Float32 { val: 0.0 },
+                                    Type::Bool => ConstValue::Bool { val: false },
+                                    _ => panic!("Invalid element type"),
+                                };
+                                while values.len() < total_size {
+                                    values.push(zero_val);
+                                }
+                                values.truncate(total_size);
+                                GlobalInit::Array(values)
+                            }
                         }
-                        values.truncate(total_size);
-                        GlobalInit::Array(values)
                     } else {
                         GlobalInit::Zero
                     }
