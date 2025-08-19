@@ -303,7 +303,8 @@ impl<'a> LivenessAnalyzer<'a> {
                     for &succ in &node.successors {
                         if let Some(succ_next_use) = self.analysis.next_use.get(&succ) {
                             for (reg, dist) in &succ_next_use.entry_next_use {
-                                let new_dist = dist.increment(); // 跨块边界增加1
+                                // FIX: 控制流上直接继承后继块入口的距离，不在边界上增加
+                                let new_dist = *dist;
                                 exit_next_use
                                     .entry(*reg)
                                     .and_modify(|d: &mut NextUseDistance| *d = (*d).min(new_dist))
@@ -320,8 +321,8 @@ impl<'a> LivenessAnalyzer<'a> {
                     // 处理所有指令（逆序）
                     for inst in block.insts.iter().rev() {
                         // 只有在处理使用/定义之前增加距离
-                        // 但跳过纯控制流指令（无条件跳转）和伪指令的距离增加
-                        if !matches!(inst, MInst::J { .. } | MInst::Comment { .. }) {
+                        // 但跳过纯控制流指令--无条件跳转和伪指令的距离增加
+                        if !inst.is_comment() && !inst.is_unconditional_jump() {
                             // 真实指令，所有距离增加1
                             for dist in entry_next_use.values_mut() {
                                 *dist = dist.increment();

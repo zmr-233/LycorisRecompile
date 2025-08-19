@@ -2052,8 +2052,15 @@ impl Lower<'_> {
         let edge_params = std::mem::take(&mut self.edge_params);
 
         for edge_param in edge_params {
-            let insts = self.generate_transfer_instructions(&edge_param.transfers);
-            self.insert_transfer_instructions(edge_param.move_loc, insts);
+            let mut insts = vec![MInst::Comment {
+                label: "------ Phi to move start -----".to_string(),
+            }];
+            insts.extend(self.generate_transfer_instructions(&edge_param.transfers));
+            insts.push(MInst::Comment {
+                label: "------ Phi to move end -----".to_string(),
+            });
+            let block_data = self.ensure_block_data(edge_param.move_loc);
+            block_data.extend_insts_before_first_term(insts);
         }
     }
 
@@ -2188,20 +2195,6 @@ impl Lower<'_> {
                 });
             }
             _ => {} // Unit 等其他类型忽略
-        }
-    }
-
-    /// 插入传递指令到正确位置
-    fn insert_transfer_instructions(&mut self, move_loc: VirtBlockId, insts: Vec<MInst>) {
-        if insts.is_empty() {
-            return;
-        }
-
-        let block_data = self.ensure_block_data(move_loc);
-        let insert_pos = block_data.find_terminator_pos();
-
-        for (i, inst) in insts.into_iter().enumerate() {
-            block_data.insert_inst(insert_pos + i, inst);
         }
     }
 

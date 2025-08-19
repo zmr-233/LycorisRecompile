@@ -639,16 +639,22 @@ impl MInst {
         matches!(self, MInst::CallPseudo { .. } | MInst::RetCallPseudo { .. })
     }
 
+    // 注释 -- 不增加下次使用距离
+    pub fn is_comment(&self) -> bool {
+        matches!(self, MInst::Comment { .. })
+    }
+
+    // 无条件跳转 -- 不增加下次使用距离
+    pub fn is_unconditional_jump(&self) -> bool {
+        matches!(self, MInst::J { .. })
+    }
+
     pub fn extractor_pseudo_call_like(&self) -> Option<(&ArgPairVec, Option<&ArgPair>)> {
         match self {
             MInst::CallPseudo { ret, args, .. } => Some((args, Some(ret))),
             MInst::RetCallPseudo { args, .. } => Some((args, None)),
             _ => None,
         }
-    }
-
-    pub fn is_comment(&self) -> bool {
-        matches!(self, MInst::Comment { .. })
     }
 
     /// 判断是否为终结指令（控制流指令）

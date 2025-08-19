@@ -31,10 +31,8 @@ pub fn lower_module(core_ctx: &CoreContext, func_ctxs: &FuncContexts, debug_opts
         // 检查是否是IRC失败（run_finalize为false但函数仍然返回）
         if !run_finalize {
             irc_failed = true;
-            // IRC失败，只输出这个失败的函数
-            vfuncs.push(vfunc);
-            eprintln!("IRC失败，仅输出失败函数的虚拟汇编");
-            break; // 立即停止处理其他函数
+            // IRC失败或跳过IRC，继续处理其他函数
+            eprintln!("函数 {} 跳过后处理，输出虚拟汇编", vfunc.func_name);
         }
         
         vfuncs.push(vfunc);

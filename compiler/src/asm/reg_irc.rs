@@ -652,6 +652,7 @@ impl<R: IRCNode> IRC<R> {
                     );
                 }
                 eprintln!("  预着色寄存器数量 k = {}", self.precolored.len());
+                eprintln!("ERROR: 节点 {:?} 无法着色！", n);
 
                 // 生成干扰图的graphviz可视化
                 if let Some(func_name) = func_name {
@@ -1083,7 +1084,7 @@ impl RegAllocEnv<'_> {
         irc_f: &mut IRC<FReg>,
     ) -> CEResult<()> {
         let liveness = self
-            .liveness
+            .liveness_analysis
             .as_ref()
             .ok_or_else(|| CErr::Internal("活跃变量分析结果不存在".to_string()))?;
 

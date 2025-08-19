@@ -3,7 +3,7 @@
 //! 使用两阶段构建
 
 use super::{inst::*, liveness::*, prog::*, reg::*, stack::*};
-use crate::{asm::loop_analysis::AsmLoopAnalysis, prelude::*, ssa::ctx::*};
+use crate::{asm::loop_analysis::AsmLoopAnalysis, prelude::*, ssa::{ctx::*, LoopAnalysis}};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 执行寄存器分配
@@ -28,7 +28,7 @@ pub struct RegAllocEnv<'a> {
 
     // -------- 分析字段 --------
     /// 活跃变量分析结果
-    pub liveness: Option<LivenessAnalysis>,
+    pub liveness_analysis: Option<LivenessAnalysis>,
     pub loop_analysis: Option<AsmLoopAnalysis>,
 
     /// 下一个可用的spill槽ID
@@ -42,6 +42,50 @@ pub struct RegAllocEnv<'a> {
     pub run_spill: bool,
     pub run_irc: bool,
     pub run_finalize: bool, // 是否继续后处理
+}
+
+enum AllocEvent{
+    SpillEvent{
+
+    },
+    ReloadEvent{
+
+    }
+}
+
+impl RegAllocEnv<'_> {
+    pub fn get_liveness_info(&self, block_id: VirtBlockId) -> &LivenessInfo{
+        self.liveness_analysis.as_ref().expect("必须提前计算活跃变量分析").liveness.get(&block_id).expect("严重错误: 居然没有活跃变量分析结果")
+    }
+
+    pub fn get_nextuse_info(&self, block_id: VirtBlockId) -> &NextUseInfo{
+        self.liveness_analysis.as_ref().expect("必须提前计算活跃变量分析").next_use.get(&block_id).expect("严重错误: 居然没有下次使用距离分析结果")
+    }
+
+    pub fn get_pressure_info(&self, block_id: VirtBlockId) -> &RegisterPressure{
+        self.liveness_analysis.as_ref().expect("必须提前计算活跃变量分析").pressure.get(&block_id).expect("严重错误: 居然没有压力分析结果")
+    }
+
+    pub fn get_loop_analysis(&self) -> &AsmLoopAnalysis{
+        self.loop_analysis.as_ref().unwrap_or_else(|| panic!("必须提前进行循环分析"))
+    }
+
+    pub fn get_block_data(&self, block_id: VirtBlockId) -> &VirtBlockData{
+        self.vfunc.get_block_data(block_id)
+    }
+
+    pub fn get_block_data_mut(&mut self, block_id: VirtBlockId) -> &mut VirtBlockData{
+        self.vfunc.get_block_data_mut(block_id)
+    }
+
+    pub fn check_has_persistent_spilled(&self, reg: Reg) -> bool{
+        if let Some(slot_id) = self.vfunc.pst_slot_map.get(&reg) {
+            let slot_kind = self.vfunc.stack.get_disc(*slot_id);
+            slot_kind.is_persistent_slot()
+        }else{
+            false
+        }
+    }
 }
 
 impl<'a> RegAllocEnv<'a> {
@@ -67,7 +111,7 @@ impl<'a> RegAllocEnv<'a> {
             fctx,
             vprog,
             vfunc,
-            liveness: None,
+            liveness_analysis: None,
             loop_analysis: None,
             debug_comments,
             next_spill_slot_id,
@@ -87,7 +131,7 @@ impl<'a> RegAllocEnv<'a> {
     pub fn allocate(mut self) -> CEResult<(VirtFunc, bool)> {
         // 1. 计算第一遍活跃变量分析
         let liveness = analyze_liveness(&self.vfunc, true); // <= reg_spill 前不处理ABI约束
-        self.liveness = Some(liveness.clone());
+        self.liveness_analysis = Some(liveness.clone());
         if self.debug_comments && !self.run_spill && !self.run_irc {
             self.insert_liveness_comments(); // 如果启用调试注释，插入活跃变量分析结果
         }
@@ -98,10 +142,10 @@ impl<'a> RegAllocEnv<'a> {
             &liveness,
             &self.vfunc,
         );
-        if self.debug_comments && !self.run_spill && !self.run_irc {
+        // if self.debug_comments && !self.run_spill && !self.run_irc {
             eprintln!("end ASM Loop Analysis==============");
             loop_analysis.dump(); // 如果启用调试注释，输出循环分析结果
-        }
+        // }
         self.loop_analysis = Some(loop_analysis);
 
         // 3. 执行预先解耦合溢出
@@ -109,11 +153,11 @@ impl<'a> RegAllocEnv<'a> {
             eprintln!("跳过预先解耦合溢出 ... ");
             return Ok((self.vfunc, self.run_finalize));
         }
-        crate::asm::reg_spill::run_with_comments(&mut self, true);
+        crate::asm::reg_spill::run(&mut self, true);
 
         // 4. 计算第二遍Liveness（溢出后， 仅仅用于校验压力，因此 include_caller_saved=false）
         let liveness = analyze_liveness(&self.vfunc, true); // <= reg_spill 的校验无需ABI约束
-        self.liveness = Some(liveness.clone());
+        self.liveness_analysis = Some(liveness.clone());
         if self.debug_comments && self.run_spill && !self.run_irc {
             self.insert_liveness_comments(); // 如果启用调试注释，插入活跃变量分析结果
         }
@@ -149,7 +193,7 @@ impl<'a> RegAllocEnv<'a> {
             return Ok((self.vfunc, self.run_finalize));
         }
         let liveness = analyze_liveness(&self.vfunc, true); // <= reg_spill 后需要处理ABI约束
-        self.liveness = Some(liveness.clone());
+        self.liveness_analysis = Some(liveness.clone());
 
         // 6. 执行IRC图着色
         match self.run_irc() {
@@ -179,7 +223,7 @@ impl<'a> RegAllocEnv<'a> {
 impl RegAllocEnv<'_> {
     /// 获取或创建虚拟寄存器的溢出槽位
     /// 保证每个虚拟寄存器在整个生命周期中只对应一个唯一的栈槽
-    pub fn get_or_create_slot_for_vreg(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
+    pub fn ensure_spill_slot(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
         // 如果已经有映射，直接返回
         if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
             let slot_kind = self.vfunc.stack.get_disc(slot_id);
@@ -207,17 +251,45 @@ impl RegAllocEnv<'_> {
         
         (slot_id, slot_kind.into())
     }
+
+    /// 带有检查的Spill
+    pub fn ensure_spill_slot_check(&mut self, reg: Reg) -> (SlotId, SlotKindDisc, bool) {
+        // 如果已经有映射，直接返回
+        if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
+            let slot_kind = self.vfunc.stack.get_disc(slot_id);
+            return (slot_id, slot_kind, false);
+        }
+        
+        // 如果没有映射，创建新槽位
+        let slot_kind = SlotKind::Spill { vreg: reg };
+        let slot_data = SlotData {
+            id: SlotId::new(0),
+            kind: slot_kind,
+            size: 8,
+            align: 3,
+            fp_offset: None,
+            sp_offset: None,
+        };
+        
+        let slot_id = self.vfunc.stack.add_slot(slot_data);
+        self.vfunc.stack.add_spill_slot(slot_id);
+        
+        // 关键：立即将映射插入 pst_slot_map，确保后续调用返回同一个槽位
+        self.vfunc.pst_slot_map.insert(reg, slot_id);
+        
+        (slot_id, slot_kind.into(), true)
+    }
     
     // 保留旧函数名作为别名，向后兼容
     #[deprecated(note = "Use get_or_create_slot_for_vreg instead")]
     pub fn make_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
-        self.get_or_create_slot_for_vreg(reg)
+        self.ensure_spill_slot(reg)
     }
 
     /// 为寄存器分配或获取溢出槽（向后兼容）
     #[deprecated(note = "Use get_or_create_slot_for_vreg instead")]
     pub fn get_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
-        self.get_or_create_slot_for_vreg(reg)
+        self.ensure_spill_slot(reg)
     }
 }
 
@@ -582,7 +654,7 @@ impl RegAllocEnv<'_> {
 impl RegAllocEnv<'_> {
     /// 插入活跃变量分析的调试注释
     fn insert_liveness_comments(&mut self) {
-        let liveness = match &self.liveness {
+        let liveness = match &self.liveness_analysis {
             Some(l) => l,
             None => return,
         };

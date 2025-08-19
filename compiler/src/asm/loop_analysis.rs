@@ -164,6 +164,17 @@ impl AsmLoopAnalysis {
         })
     }
 
+    /// 判断边是否是回边（从循环体指向循环头）
+    pub fn is_back_edge(&self, from: VirtBlockId, to: VirtBlockId) -> bool {
+        // 检查是否存在某个循环，使得(from, to)是其回边
+        self.loops.values().any(|loop_info| {
+            loop_info
+                .back_edges
+                .iter()
+                .any(|&(f, t)| f == from && t == to)
+        })
+    }
+
     /// 获取循环的父循环
     pub fn get_parent(&self, loop_id: AsmLoopId) -> Option<AsmLoopId> {
         self.get_loop_info(loop_id).and_then(|info| info.parent)
