@@ -435,6 +435,37 @@ impl<'a, 'b> Spiller<'a, 'b> {
             }
         }
 
+        // === 关键改进：使用 live_in 过滤候选集 ===
+        // 只考虑在块入口处真正活跃的变量
+        let liveness_info: &LivenessInfo = self.env.get_liveness_info(block_id);
+        let live_in = &liveness_info.live_in;
+
+        // 分离 live_in 中的 X 和 F 寄存器
+        let live_in_x: BTreeSet<Reg> = live_in.iter().filter(|r| r.is_xreg()).cloned().collect();
+        let live_in_f: BTreeSet<Reg> = live_in.iter().filter(|r| r.is_freg()).cloned().collect();
+
+        // 过滤 take 和 cand 集合，只保留 live_in 中的变量
+        take_x.retain(|reg| live_in_x.contains(reg));
+        cand_x.retain(|reg| live_in_x.contains(reg));
+        take_f.retain(|reg| live_in_f.contains(reg));
+        cand_f.retain(|reg| live_in_f.contains(reg));
+
+        if self.debug_show
+            && (!take_x.is_empty()
+                || !cand_x.is_empty()
+                || !take_f.is_empty()
+                || !cand_f.is_empty())
+        {
+            eprintln!(
+                "Block {} 入口过滤后: take_x={:?}, cand_x={:?}",
+                block_id, &take_x, &cand_x
+            );
+            eprintln!(
+                "Block {} 入口过滤后: take_f={:?}, cand_f={:?}",
+                block_id, &take_f, &cand_f
+            );
+        }
+
         // 整数的逻辑 ====================================
         let remaining_x = self.k_x.saturating_sub(take_x.len());
         let best_cand = self.sort_and_take(&cand_x, entry_next_use, remaining_x);
@@ -514,7 +545,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
         if cand_f.len() < self.k_f {
             let free_loop_cnt = self.k_f.saturating_sub(max_p_f);
             if free_loop_cnt > 0 {
-                let add = self.sort_and_take(&live_through_x, entry_next_use, free_loop_cnt);
+                let add = self.sort_and_take(&live_through_f, entry_next_use, free_loop_cnt);
                 eprintln!(
                     "  循环{:?}: max_pressure={}, k={}, 候选{}个，安全加入{}个live-through",
                     loop_id,
@@ -804,6 +835,41 @@ impl<'a, 'b> Spiller<'a, 'b> {
             self.generate_apply_min_reload(block_id, &reload_x, i);
             self.generate_apply_min_reload(block_id, &reload_f, i);
         }
+
+        // === 关键修复：使用 live_out 过滤工作集 ===
+        // 问题：死亡的变量没有被及时清理，像"僵尸"一样污染后继块
+        // 解决：只保留在块出口处真正活跃的变量
+        let liveness_info: &LivenessInfo = self.env.get_liveness_info(block_id);
+        let live_out = &liveness_info.live_out;
+
+        // 过滤前记录调试信息
+        if self.debug_show && (!w_x.is_empty() || !w_f.is_empty()) {
+            eprintln!(
+                "Block {} 出口过滤前: W_X={:?}, W_F={:?}",
+                block_id, &w_x, &w_f
+            );
+            eprintln!("Block {} live_out: {:?}", block_id, live_out);
+        }
+
+        // 分离 live_out 中的 X 和 F 寄存器
+        let live_out_x: BTreeSet<Reg> = live_out.iter().filter(|r| r.is_xreg()).cloned().collect();
+        let live_out_f: BTreeSet<Reg> = live_out.iter().filter(|r| r.is_freg()).cloned().collect();
+
+        // 只保留在出口处仍然活跃的变量
+        w_x.retain(|reg| live_out_x.contains(reg));
+        s_x.retain(|reg| live_out_x.contains(reg)); // S 必须是 W 的子集
+
+        w_f.retain(|reg| live_out_f.contains(reg));
+        s_f.retain(|reg| live_out_f.contains(reg)); // S 必须是 W 的子集
+
+        // 过滤后记录调试信息
+        if self.debug_show && (!w_x.is_empty() || !w_f.is_empty()) {
+            eprintln!(
+                "Block {} 出口过滤后: W_X={:?}, W_F={:?}",
+                block_id, &w_x, &w_f
+            );
+        }
+
         // 提交更改
         BlockExitState { w_x, s_x, w_f, s_f }
     }

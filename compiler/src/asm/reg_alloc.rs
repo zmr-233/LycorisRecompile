@@ -253,11 +253,11 @@ impl RegAllocEnv<'_> {
     }
 
     /// 带有检查的Spill
-    pub fn ensure_spill_slot_check(&mut self, reg: Reg) -> (SlotId, SlotKindDisc, bool) {
+    pub fn ensure_spill_slot_check(&mut self, reg: Reg) -> (SlotId, SlotKindDisc, bool) { // is_spilled
         // 如果已经有映射，直接返回
         if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
             let slot_kind = self.vfunc.stack.get_disc(slot_id);
-            return (slot_id, slot_kind, false);
+            return (slot_id, slot_kind, true);
         }
         
         // 如果没有映射，创建新槽位
@@ -277,19 +277,7 @@ impl RegAllocEnv<'_> {
         // 关键：立即将映射插入 pst_slot_map，确保后续调用返回同一个槽位
         self.vfunc.pst_slot_map.insert(reg, slot_id);
         
-        (slot_id, slot_kind.into(), true)
-    }
-    
-    // 保留旧函数名作为别名，向后兼容
-    #[deprecated(note = "Use get_or_create_slot_for_vreg instead")]
-    pub fn make_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
-        self.ensure_spill_slot(reg)
-    }
-
-    /// 为寄存器分配或获取溢出槽（向后兼容）
-    #[deprecated(note = "Use get_or_create_slot_for_vreg instead")]
-    pub fn get_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
-        self.ensure_spill_slot(reg)
+        (slot_id, slot_kind.into(), false)
     }
 }
 

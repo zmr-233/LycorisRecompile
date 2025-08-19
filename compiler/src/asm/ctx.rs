@@ -2070,26 +2070,148 @@ impl Lower<'_> {
         let mut float_resources = self.prepare_float_resources(transfers);
         let mut float_idx = 0;
 
+        // 首先处理所有的常量加载
         for transfer in transfers {
-            match transfer {
-                ParamTransfer::Move(src, dst) if src != dst => {
-                    if let Some(inst) = self.generate_move_instruction(*src, *dst) {
-                        insts.push(inst);
-                    }
-                }
-                ParamTransfer::LoadConst(c, dst) => {
-                    self.generate_const_load_instructions(
-                        c,
-                        *dst,
-                        &mut insts,
-                        &mut float_resources,
-                        &mut float_idx,
-                    );
-                }
-                _ => {} // src == dst 的情况忽略
+            if let ParamTransfer::LoadConst(c, dst) = transfer {
+                self.generate_const_load_instructions(
+                    c,
+                    *dst,
+                    &mut insts,
+                    &mut float_resources,
+                    &mut float_idx,
+                );
             }
         }
 
+        // 收集所有的Move操作
+        let moves: Vec<(Reg, Reg)> = transfers
+            .iter()
+            .filter_map(|t| match t {
+                ParamTransfer::Move(src, dst) if src != dst => Some((*src, *dst)),
+                _ => None,
+            })
+            .collect();
+
+        // 使用并行复制算法处理Move操作
+        let move_insts = self.generate_parallel_moves(&moves);
+        insts.extend(move_insts);
+
+        insts
+    }
+
+    /// 生成并行移动指令，正确处理循环依赖
+    fn generate_parallel_moves(&mut self, moves: &[(Reg, Reg)]) -> Vec<MInst> {
+        use std::collections::{HashMap, HashSet};
+        
+        let mut insts = Vec::new();
+        
+        // 构建依赖图: dst -> src 的映射
+        let mut src_map: HashMap<Reg, Reg> = HashMap::new();
+        // 记录每个寄存器作为目标的次数
+        let mut dst_count: HashMap<Reg, usize> = HashMap::new();
+        
+        for &(src, dst) in moves {
+            src_map.insert(dst, src);
+            *dst_count.entry(dst).or_insert(0) += 1;
+        }
+        
+        // 记录已处理的寄存器
+        let mut processed: HashSet<Reg> = HashSet::new();
+        
+        // 首先处理所有非循环的移动（拓扑排序）
+        let mut ready = Vec::new();
+        
+        // 找出所有不依赖其他移动的寄存器（即src不是任何其他移动的dst）
+        for &(src, dst) in moves {
+            if !dst_count.contains_key(&src) {
+                ready.push((src, dst));
+            }
+        }
+        
+        // 处理非循环部分
+        while !ready.is_empty() {
+            let mut next_ready = Vec::new();
+            
+            for (src, dst) in ready {
+                if processed.contains(&dst) {
+                    continue;
+                }
+                
+                // 生成移动指令
+                if let Some(inst) = self.generate_move_instruction(src, dst) {
+                    insts.push(inst);
+                }
+                processed.insert(dst);
+                
+                // 检查是否有新的寄存器可以处理
+                for &(next_src, next_dst) in moves {
+                    if next_src == dst && !processed.contains(&next_dst) {
+                        // 检查next_src的所有依赖是否都已处理
+                        if let Some(&dep_src) = src_map.get(&next_src) {
+                            if processed.contains(&next_src) || !dst_count.contains_key(&dep_src) {
+                                next_ready.push((next_src, next_dst));
+                            }
+                        }
+                    }
+                }
+            }
+            
+            ready = next_ready;
+        }
+        
+        // 处理循环依赖
+        for &(src, dst) in moves {
+            if processed.contains(&dst) {
+                continue;
+            }
+            
+            // 检测循环
+            let mut cycle = Vec::new();
+            let mut current = dst;
+            let mut visited_in_cycle = HashSet::new();
+            
+            while !processed.contains(&current) && visited_in_cycle.insert(current) {
+                cycle.push(current);
+                if let Some(&next) = src_map.get(&current) {
+                    current = next;
+                } else {
+                    break;
+                }
+            }
+            
+            if cycle.len() > 1 && current == dst {
+                // 找到了一个循环，使用临时寄存器打破循环
+                let temp = if dst.is_xreg() {
+                    self.vregs.alloc_x().to_reg()
+                } else {
+                    self.vregs.alloc_f().to_reg()
+                };
+                
+                // 保存循环中第一个寄存器的当前值到临时寄存器
+                let first_dst = cycle[0];
+                if let Some(inst) = self.generate_move_instruction(first_dst, temp) {
+                    insts.push(inst);
+                }
+                
+                // 执行循环中的移动（除了最后一个）
+                for i in 0..cycle.len() - 1 {
+                    let dst = cycle[i];
+                    let src = cycle[i + 1];  // 下一个元素是这个位置的源
+                    if let Some(inst) = self.generate_move_instruction(src, dst) {
+                        insts.push(inst);
+                    }
+                    processed.insert(dst);
+                }
+                
+                // 从临时寄存器恢复到最后一个位置
+                let last_dst = cycle[cycle.len() - 1];
+                if let Some(inst) = self.generate_move_instruction(temp, last_dst) {
+                    insts.push(inst);
+                }
+                processed.insert(last_dst);
+            }
+        }
+        
         insts
     }
 
