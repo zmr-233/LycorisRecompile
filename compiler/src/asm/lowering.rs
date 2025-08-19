@@ -18,7 +18,11 @@ use std::collections::{HashMap, HashSet};
 // 核心降级逻辑
 // ===================================================================
 
-pub fn lower_module(core_ctx: &CoreContext, func_ctxs: &FuncContexts, debug_opts: &crate::RegAllocDebugOptions) -> CEResult<(RvProg, bool)> {
+pub fn lower_module(
+    core_ctx: &CoreContext,
+    func_ctxs: &FuncContexts,
+    debug_opts: &crate::RegAllocDebugOptions,
+) -> CEResult<(RvProg, bool)> {
     // 处理全局声明
     let mut vprog = VirtProg::new();
     vprog.init_globals(core_ctx);
@@ -26,10 +30,11 @@ pub fn lower_module(core_ctx: &CoreContext, func_ctxs: &FuncContexts, debug_opts
     // 降级所有函数
     let mut vfuncs = Vec::new();
     let mut irc_failed = false;
-    
+
     for (func_ref, func_ctx) in func_ctxs.ctxs.iter() {
-        let (vfunc, run_finalize) = lower_function(core_ctx, func_ref, func_ctx, &mut vprog, debug_opts)?;
-        
+        let (vfunc, run_finalize) =
+            lower_function(core_ctx, func_ref, func_ctx, &mut vprog, debug_opts)?;
+
         // 检查是否是IRC失败（run_finalize为false但函数仍然返回）
         if !run_finalize {
             irc_failed = true;
@@ -38,10 +43,10 @@ pub fn lower_module(core_ctx: &CoreContext, func_ctxs: &FuncContexts, debug_opts
             eprintln!("IRC失败，仅输出失败函数的虚拟汇编");
             break; // 立即停止处理其他函数
         }
-        
+
         vfuncs.push(vfunc);
     }
-    
+
     // 生成最终的 RvProg
     let rv_prog = emit_rv_prog(vprog, vfuncs);
     Ok((rv_prog, irc_failed))
@@ -60,7 +65,8 @@ pub fn lower_function(
     let vfunc = lower.lower_func()?;
 
     // 2. 寄存器分配
-    let (vfunc, run_finalize) = reg_alloc::allocate_registers(core_ctx, func_ctx, vprog, vfunc, debug_opts)?;
+    let (vfunc, run_finalize) =
+        reg_alloc::allocate_registers(core_ctx, func_ctx, vprog, vfunc, debug_opts)?;
     if !run_finalize {
         eprintln!("根据 run_finalize={run_finalize},跳过后处理（可能是IRC失败）");
         return Ok((vfunc, run_finalize));

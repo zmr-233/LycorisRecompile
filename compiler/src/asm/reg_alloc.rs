@@ -54,14 +54,14 @@ impl<'a> RegAllocEnv<'a> {
     ) -> Self {
         // 计算下一个可用的spill槽ID（在现有槽之后）
         let next_spill_slot_id = vfunc.stack.slot_count();
-        
+
         // 从CLI参数获取调试选项
         let debug_comments = debug_opts.debug_comments;
         let run_spill = !debug_opts.skip_spill;
         let run_irc = !debug_opts.skip_irc;
         let debug_irc = debug_opts.debug_irc;
         let run_finalize = !debug_opts.skip_finalize && run_spill && run_irc;
-    
+
         Self {
             cctx,
             fctx,
@@ -164,7 +164,7 @@ impl<'a> RegAllocEnv<'a> {
                 eprintln!("将输出Spill后的虚拟汇编到.S文件");
                 eprintln!("----------------------------------------\n");
                 eprintln!("提示：请查看 TEMP/func_irc_*.dot 文件获取干扰图可视化");
-                
+
                 // 返回虚拟函数和一个特殊标志表示IRC失败
                 // 使用负值表示IRC失败（-1表示失败但仍要输出）
                 Ok((self.vfunc, false))
@@ -185,10 +185,10 @@ impl RegAllocEnv<'_> {
             let slot_kind = self.vfunc.stack.get_disc(slot_id);
             return (slot_id, slot_kind);
         }
-        
+
         // 如果没有映射，创建新槽位
         eprintln!("INFO: Creating new slot for {}", reg);
-        
+
         let slot_kind = SlotKind::Spill { vreg: reg };
         let slot_data = SlotData {
             id: SlotId::new(0),
@@ -201,13 +201,13 @@ impl RegAllocEnv<'_> {
 
         let slot_id = self.vfunc.stack.add_slot(slot_data);
         self.vfunc.stack.add_spill_slot(slot_id);
-        
+
         // 关键：立即将映射插入 pst_slot_map，确保后续调用返回同一个槽位
         self.vfunc.pst_slot_map.insert(reg, slot_id);
-        
+
         (slot_id, slot_kind.into())
     }
-    
+
     // 保留旧函数名作为别名，向后兼容
     #[deprecated(note = "Use get_or_create_slot_for_vreg instead")]
     pub fn make_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {

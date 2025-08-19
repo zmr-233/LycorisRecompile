@@ -1121,34 +1121,44 @@ impl<'a, 'b> Spiller<'a, 'b> {
             let before_inst_next_use = &before_inst_next_uses[i];
             // 指令执行后的 next-use（用于处理defs）
             let after_inst_next_use = &after_inst_next_uses[i];
-            
+
             // 获取指令的 use 和 def
             let (raw_uses, raw_defs) = self.get_inst_use_def(inst);
             let (uses_x, uses_f) = self.partition_regs(&raw_uses);
             let (defs_x, defs_f) = self.partition_regs(&raw_defs);
-            
+
             // 调试 VX781 相关指令
-            if raw_uses.iter().any(|r| r.to_string().contains("VX781")) || 
-               raw_defs.iter().any(|r| r.to_string().contains("VX781")) {
+            if raw_uses.iter().any(|r| r.to_string().contains("VX781"))
+                || raw_defs.iter().any(|r| r.to_string().contains("VX781"))
+            {
                 eprintln!("DEBUG inst {}: {:?}", i, inst);
                 eprintln!("  uses: {:?}", raw_uses);
                 eprintln!("  defs: {:?}", raw_defs);
                 // 检查 VX781 的 next-use 距离
-                if let Some(vx781) = raw_uses.iter().chain(raw_defs.iter())
-                    .find(|r| r.to_string().contains("VX781")) {
+                if let Some(vx781) = raw_uses
+                    .iter()
+                    .chain(raw_defs.iter())
+                    .find(|r| r.to_string().contains("VX781"))
+                {
                     let dist_before = before_inst_next_use.get(vx781);
                     let dist_after = after_inst_next_use.get(vx781);
                     eprintln!("  VX781 next-use before inst: {:?}", dist_before);
                     eprintln!("  VX781 next-use after inst: {:?}", dist_after);
                 }
             }
-            
+
             // 在指令 298 附近特别调试
             if i >= 296 && i <= 300 {
-                if let Some(vx781_reg) = w_x.iter().chain(w_f.iter())
-                    .find(|r| r.to_string().contains("VX781")) {
-                    eprintln!("DEBUG inst {}: VX781 in W, next-use = {:?}", 
-                        i, before_inst_next_use.get(vx781_reg));
+                if let Some(vx781_reg) = w_x
+                    .iter()
+                    .chain(w_f.iter())
+                    .find(|r| r.to_string().contains("VX781"))
+                {
+                    eprintln!(
+                        "DEBUG inst {}: VX781 in W, next-use = {:?}",
+                        i,
+                        before_inst_next_use.get(vx781_reg)
+                    );
                 }
             }
 
@@ -1277,7 +1287,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 for &def in &defs_x {
                     w_x.insert(def);
                 }
-                
+
                 // 如果新定义导致 W 超限，需要再次限制
                 if w_x.len() > self.k_x {
                     let protected_post_def: BTreeSet<Reg> = defs_x.clone();
@@ -1326,7 +1336,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 for &def in &defs_f {
                     w_f.insert(def);
                 }
-                
+
                 // 如果新定义导致 W 超限，需要再次限制
                 if w_f.len() > self.k_f {
                     let protected_post_def: BTreeSet<Reg> = defs_f.clone();
@@ -1467,15 +1477,21 @@ impl<'a, 'b> Spiller<'a, 'b> {
         for i in 0..need_to_spill.min(spillable.len()) {
             let reg = spillable[i];
             w.remove(&reg);
-            
+
             // 只有当寄存器未来还会被使用时，才生成 spill
-            let dist = next_use.get(&reg).cloned().unwrap_or(NextUseDistance::Infinite);
-            
+            let dist = next_use
+                .get(&reg)
+                .cloned()
+                .unwrap_or(NextUseDistance::Infinite);
+
             // 调试输出
             if reg.to_string().contains("VX781") {
-                eprintln!("DEBUG apply_limit: Deciding spill for VX781, next_use = {:?}", dist);
+                eprintln!(
+                    "DEBUG apply_limit: Deciding spill for VX781, next_use = {:?}",
+                    dist
+                );
             }
-            
+
             if dist != NextUseDistance::Infinite {
                 spilled.insert(reg);
                 // 使用统一接口确保槽位分配，并标记为在栈上
@@ -1484,7 +1500,9 @@ impl<'a, 'b> Spiller<'a, 'b> {
             } else {
                 // 死变量，只从 W 中移除，不生成 spill
                 if reg.to_string().contains("VX781") {
-                    eprintln!("DEBUG apply_limit: VX781 is dead (Infinite), skipping spill generation");
+                    eprintln!(
+                        "DEBUG apply_limit: VX781 is dead (Infinite), skipping spill generation"
+                    );
                 }
             }
         }
@@ -1589,14 +1607,14 @@ impl<'a, 'b> Spiller<'a, 'b> {
     ) {
         let mut before_inst_next_uses = Vec::with_capacity(block.insts.len());
         let mut after_inst_next_uses = Vec::with_capacity(block.insts.len());
-        
+
         // 从块的出口状态开始逆向推导
         let mut current_next_use = block_next_use.exit_next_use.clone();
 
         for inst in block.insts.iter().rev() {
             // 1. 当前状态就是指令执行后的状态
             let next_use_after_inst = current_next_use.clone();
-            
+
             // 2. 基于当前状态，计算指令执行前的状态
             let mut next_use_before_inst = current_next_use; // a. 直接移动所有权
 

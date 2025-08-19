@@ -38,7 +38,7 @@ impl CompilerPass for AsmPass {
 
         let (vprog, irc_failed) = lower_module(core_ctx, func_ctxs, &ctx.settings.reg_alloc_debug)?;
         ctx.rvprog = Some(vprog);
-        ctx.irc_failed = irc_failed;  // 设置IRC失败标志
+        ctx.irc_failed = irc_failed; // 设置IRC失败标志
         Ok(())
     }
 
