@@ -196,7 +196,10 @@
 //! 它承载了 pst_slot_map 全局槽位分配表无法提供的一个至关重要的信息维度：栈上副本的validity
 use itertools::Itertools;
 
-use crate::{asm::reg, prelude::Block};
+use crate::{
+    asm::{reg, stack::SlotId},
+    prelude::Block,
+};
 
 use super::{
     inst::*, liveness::NextUseDistance, liveness::*, loop_analysis::*, prog::*, reg::*,
@@ -247,7 +250,7 @@ struct Spiller<'a, 'b> {
     k_call_f: usize,
 
     /// 是否插入详细的Comment注释
-    debug_comments: bool,
+    debug_show: bool,
 
     /// 是否实际插入
     insert_actual: bool,
@@ -271,8 +274,8 @@ impl<'a, 'b> Spiller<'a, 'b> {
         let k_x = XREGS_MAX_PRESSURE - 8;
         let k_f = FREGS_MAX_PRESSURE - 8;
         // Call-Aware Spilling处理
-        let k_call_x = CALLEE_SAVED_XREGS_LEN;
-        let k_call_f = CALLEE_SAVED_FREGS_LEN;
+        let k_call_x = CALLEE_SAVED_XREGS_LEN.min(k_x);
+        let k_call_f = CALLEE_SAVED_FREGS_LEN.min(k_f);
 
         Self {
             env,
@@ -283,7 +286,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
             k_f,
             k_call_x,
             k_call_f,
-            debug_comments: insert_comments,
+            debug_show: insert_comments,
             insert_actual: true,
         }
     }
@@ -299,6 +302,14 @@ impl<'a, 'b> Spiller<'a, 'b> {
 
     /// 处理单个基本块
     fn process_block(&mut self, block_id: VirtBlockId) {
+        if self.debug_show {
+            let successors: Vec<_> = self.env.vfunc.cfg.successors(block_id).collect();
+            let predecessors: Vec<_> = self.env.vfunc.cfg.predecessors(block_id).collect();
+            eprintln!(
+                "CUR: {block_id} \n    | successors: {:?} \n    | predecessors: {:?}",
+                &successors, &predecessors
+            );
+        }
         // 步骤 1: 初始化入口状态 (W_entry, S_entry)
         let (w_entry_x, w_entry_f) = self.initialize_w_entry(block_id);
         let (s_entry_x, s_entry_f) = self.initialize_s_entry(block_id, &w_entry_x, &w_entry_f);
@@ -344,14 +355,22 @@ impl<'a, 'b> Spiller<'a, 'b> {
         }
 
         if let Some(loop_id) = loop_analysis.is_loop_header(block_id) {
+            eprintln!(
+                "-----------------init_w_for_loop_header({block_id}, {loop_id:?})-----------------"
+            );
             self.init_w_for_loop_header(block_id, loop_id)
         } else {
+            eprintln!("-----------------init_w_for_usual_block({block_id})-----------------");
             self.init_w_for_usual_block(block_id)
         }
     }
 
     /// W1: 初始化普通块的工作集
     fn init_w_for_usual_block(&self, block_id: VirtBlockId) -> (BTreeSet<Reg>, BTreeSet<Reg>) {
+        eprintln!(
+            "CUR: {block_id}, \n||    self.block_states:{:?}",
+            self.block_states
+        );
         // 特殊处理入口块
         if block_id == self.env.vfunc.cfg.entry() {
             // 入口块：使用VirtFunc::args中的信息
@@ -415,15 +434,16 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 unreachable!("出现了不是循环头却有未处理前的情况");
             }
         }
+
         // 整数的逻辑 ====================================
         let remaining_x = self.k_x.saturating_sub(take_x.len());
-        let bad_cand = self.sort_and_take(&cand_x, entry_next_use, remaining_x);
-        let w_x: BTreeSet<Reg> = take_x.union(&bad_cand).cloned().collect();
+        let best_cand = self.sort_and_take(&cand_x, entry_next_use, remaining_x);
+        let w_x: BTreeSet<Reg> = take_x.union(&best_cand).cloned().collect();
 
         // 浮点的逻辑====================================
         let remaining_f = self.k_f.saturating_sub(take_f.len());
-        let bad_cand = self.sort_and_take(&cand_f, entry_next_use, remaining_f);
-        let w_f: BTreeSet<Reg> = take_f.union(&bad_cand).cloned().collect();
+        let best_cand = self.sort_and_take(&cand_f, entry_next_use, remaining_f);
+        let w_f: BTreeSet<Reg> = take_f.union(&best_cand).cloned().collect();
         (w_x, w_f)
     }
 
@@ -586,6 +606,21 @@ impl<'a, 'b> Spiller<'a, 'b> {
             let (raw_uses, raw_defs) = self.get_inst_use_def(inst);
             let (uses_x, uses_f) = self.partition_regs(raw_uses);
             let (defs_x, defs_f) = self.partition_regs(raw_defs);
+
+            // 在处理指令前生成详细的调试注释
+            if self.debug_show {
+                self.generate_inst_debug_comment(
+                    block_id,
+                    i,
+                    inst,
+                    before_next_use,
+                    after_next_use,
+                    &w_x,
+                    &s_x,
+                    &w_f,
+                    &s_f,
+                );
+            }
             // 在函数调用点，存在两类不同性质的寄存器压力：
             // 1. ABI绑定压力：Call的参数和返回值必须使用特定的caller-saved寄存器（A0-A7, Fa0-Fa7）
             // 2. 跨周期压力：普通活跃变量需要在Call前后保持值不变
@@ -607,21 +642,70 @@ impl<'a, 'b> Spiller<'a, 'b> {
             for &reg in &reload_x {
                 w_x.insert(reg);
                 s_x.insert(reg);
-                assert!(self.env.check_has_persistent_spilled(reg));
+                assert!(
+                    self.env.check_has_persistent_spilled(reg),
+                    "要重载那肯定在栈槽上Spill过了，如果断言失败，说明试图Reload还没有Spill的值"
+                );
+            }
+
+            // 生成 Reload 操作的调试注释
+            if self.debug_show && !reload_x.is_empty() {
+                self.generate_state_change_comment(
+                    block_id,
+                    i,
+                    "Reload X",
+                    &reload_x,
+                    "不在W中的uses，需要从栈加载",
+                );
             }
             // 2. 把 uses 留在寄存器中所为此付出代价
             // ⚠️此时已经强制断言每一个操作数都在寄存器中
             let mut spills_x = self.apply_limit(&mut w_x, &mut s_x, before_next_use, k_x);
 
+            // 生成 Spill 操作的调试注释（uses阶段）
+            if self.debug_show && !spills_x.is_empty() {
+                self.generate_state_change_comment(
+                    block_id,
+                    i,
+                    "Spill X (uses)",
+                    &spills_x,
+                    &format!("超出k_x={}限制，按next-use距离选择溢出", k_x),
+                );
+            }
+
             // 步骤 B: 处理 defs
             // 3. 把 uses 留在寄存器中所为此付出代价
             let limit_for_defs = k_x.saturating_sub(defs_x.len());
-            spills_x.extend(self.apply_limit(&mut w_x, &mut s_x, after_next_use, limit_for_defs));
+            let spills_for_defs_x =
+                self.apply_limit(&mut w_x, &mut s_x, after_next_use, limit_for_defs);
+
+            // 生成 Spill 操作的调试注释（defs阶段）
+            if self.debug_show && !spills_for_defs_x.is_empty() {
+                self.generate_state_change_comment(
+                    block_id,
+                    i,
+                    "Spill X (defs)",
+                    &spills_for_defs_x,
+                    &format!("为defs预留空间，限制={}", limit_for_defs),
+                );
+            }
+            spills_x.extend(spills_for_defs_x);
 
             // 4. 将defs加入w_I
             // ⚠️顺序不能颠倒: 否则defs的下次使用距离可能很远，就把defs给逐出去，导致在inst前面插入Spill def的荒唐代码
             for &reg in &defs_x {
                 w_x.insert(reg);
+            }
+
+            // 生成 Defs 加入工作集的调试注释
+            if self.debug_show && !defs_x.is_empty() {
+                self.generate_state_change_comment(
+                    block_id,
+                    i,
+                    "Add Defs X",
+                    &defs_x,
+                    "指令定义的寄存器加入工作集",
+                );
             }
 
             // FREGS 处理 ----------------------------------------------
@@ -638,21 +722,83 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 s_f.insert(reg);
                 assert!(self.env.check_has_persistent_spilled(reg));
             }
+
+            // 生成 Reload 操作的调试注释
+            if self.debug_show && !reload_f.is_empty() {
+                self.generate_state_change_comment(
+                    block_id,
+                    i,
+                    "Reload F",
+                    &reload_f,
+                    "不在W中的uses，需要从栈加载",
+                );
+            }
             // 2. 把 uses 留在寄存器中所为此付出代价
             // ⚠️此时已经强制断言每一个操作数都在寄存器中
             let mut spills_f: BTreeSet<Reg> =
                 self.apply_limit(&mut w_f, &mut s_f, before_next_use, k_f);
 
-            // 步骤 B: 处理 defs
-            // 3. 把 uses 留在寄存器中所为此付出代价
-            let limit_for_defs = k_f.saturating_sub(defs_f.len());
-            spills_f.extend(self.apply_limit(&mut w_f, &mut s_f, after_next_use, limit_for_defs));
+            // 生成 Spill 操作的调试注释（uses阶段）
+            if self.debug_show && !spills_f.is_empty() {
+                self.generate_state_change_comment(
+                    block_id,
+                    i,
+                    "Spill F (uses)",
+                    &spills_f,
+                    &format!("超出k_f={}限制，按next-use距离选择溢出", k_f),
+                );
+            }
 
+            // 步骤 B: 处理 defs
             // 4. 将defs加入 w_f
-            // ⚠️顺序不能颠倒: 否则defs的下次使用距离可能很远，就把defs给逐出去，导致在inst前面插入Spill def的荒唐代码
+            // ⚠️需要使用保护机制: 否则defs的下次使用距离可能很远，就把defs给逐出去，导致在inst前面插入Spill def的荒唐代码
             for &reg in &defs_f {
                 w_f.insert(reg);
             }
+
+            // 生成 Defs 加入工作集的调试注释
+            if self.debug_show && !defs_f.is_empty() {
+                self.generate_state_change_comment(
+                    block_id,
+                    i,
+                    "Add Defs F",
+                    &defs_f,
+                    "指令定义的寄存器加入工作集",
+                );
+            }
+
+            // 3. 把 uses 留在寄存器中所为此付出代价
+            let limit_for_defs = k_f.saturating_sub(defs_f.len());
+            let spills_for_defs_f =
+                self.apply_limit(&mut w_f, &mut s_f, after_next_use, limit_for_defs);
+
+            // 生成 Spill 操作的调试注释（defs阶段）
+            if self.debug_show && !spills_for_defs_f.is_empty() {
+                self.generate_state_change_comment(
+                    block_id,
+                    i,
+                    "Spill F (defs)",
+                    &spills_for_defs_f,
+                    &format!("为defs预留空间，限制={}", limit_for_defs),
+                );
+            }
+            spills_f.extend(spills_for_defs_f);
+
+            // 生成后状态的调试注释
+            if self.debug_show {
+                self.events.insert(AllocEvent::make_comment(
+                    format!(
+                        "└─ After: W_X={}, S_X={}, W_F={}, S_F={}",
+                        self.format_reg_set(&w_x),
+                        self.format_reg_set(&s_x),
+                        self.format_reg_set(&w_f),
+                        self.format_reg_set(&s_f)
+                    ),
+                    block_id,
+                    i,
+                ));
+            }
+
             self.generate_apply_min_spills(block_id, &spills_x, i);
             self.generate_apply_min_spills(block_id, &spills_f, i);
             self.generate_apply_min_reload(block_id, &reload_x, i);
@@ -695,187 +841,6 @@ impl<'a, 'b> Spiller<'a, 'b> {
 // 耦合代码
 // ===================================================================
 
-#[derive(Debug, Copy, Clone, Ord, PartialOrd, Eq, PartialEq, Hash)]
-enum AllocKind {
-    ApplyMin {
-        bb: VirtBlockId,
-        pos: usize,
-    },
-    CouplingLoop {
-        cur_bb: VirtBlockId,
-        insert_bb: VirtBlockId,
-    },
-    CouplingBasic {
-        cur_bb: VirtBlockId,
-        insert_bb: VirtBlockId,
-    },
-    Comment {
-        bb: VirtBlockId,
-        pos: usize,
-    },
-}
-
-impl AllocKind {
-    pub fn get_insert_block(&self) -> VirtBlockId {
-        match self {
-            AllocKind::ApplyMin { bb: block_id, .. } => *block_id,
-            AllocKind::CouplingLoop { insert_bb: to, .. } => *to,
-            AllocKind::CouplingBasic { insert_bb: to, .. } => *to,
-            AllocKind::Comment { bb: block_id, .. } => *block_id,
-        }
-    }
-
-    pub fn is_couple(&self) -> bool {
-        matches!(
-            self,
-            AllocKind::CouplingLoop { .. } | AllocKind::CouplingBasic { .. }
-        )
-    }
-
-    pub fn get_insert_pos(&self) -> Option<usize> {
-        match self {
-            AllocKind::ApplyMin { pos, .. } => Some(*pos),
-            AllocKind::Comment { pos, .. } => Some(*pos),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq, Hash)]
-enum AllocEvent {
-    SpillEvent { reg: Reg, kind: AllocKind },
-    ReloadEvent { reg: Reg, kind: AllocKind },
-    Comment { label: String, kind: AllocKind },
-}
-
-impl AllocEvent {
-    pub fn make_comment(label: String, bb: VirtBlockId, pos: usize) -> Self {
-        Self::Comment {
-            label,
-            kind: AllocKind::Comment { bb, pos },
-        }
-    }
-    pub fn is_spill(&self) -> bool {
-        matches!(self, AllocEvent::SpillEvent { .. })
-    }
-
-    #[allow(dead_code)]
-    pub fn is_reload(&self) -> bool {
-        matches!(self, AllocEvent::ReloadEvent { .. })
-    }
-
-    pub fn is_comment(&self) -> bool {
-        matches!(self, AllocEvent::Comment { .. })
-    }
-
-    pub fn is_couple(&self) -> bool {
-        self.get_kind().is_couple()
-    }
-
-    pub fn get_reg(&self) -> Option<Reg> {
-        match self {
-            AllocEvent::SpillEvent { reg, .. } => Some(*reg),
-            AllocEvent::ReloadEvent { reg, .. } => Some(*reg),
-            _ => None,
-        }
-    }
-
-    pub fn get_kind(&self) -> AllocKind {
-        match self {
-            AllocEvent::SpillEvent { kind, .. } => *kind,
-            AllocEvent::ReloadEvent { kind, .. } => *kind,
-            AllocEvent::Comment { kind, .. } => *kind,
-        }
-    }
-
-    pub fn get_insert_pos(&self) -> Option<usize> {
-        self.get_kind().get_insert_pos()
-    }
-
-    pub fn get_insert_block(&self) -> VirtBlockId {
-        self.get_kind().get_insert_block()
-    }
-
-    pub fn build_insts(&self, env: &mut RegAllocEnv) -> Vec<MInst> {
-        let mut insts = Vec::new();
-        if let Some(reg) = self.get_reg() {
-            let (slot, kind, is_spilled) = env.ensure_spill_slot_check(reg);
-            let alloc_kind = self.get_kind();
-
-            if self.is_spill() {
-                if env.debug_comments {
-                    insts.push(match alloc_kind {
-                    AllocKind::ApplyMin { bb: block_id, pos } => MInst::Comment {
-                        label: format!(
-                            "SPILL-APPLY-MIN (bb:{block_id}:{pos}) spill {reg} -> slot#{slot}-{kind}"
-                        ),
-                    },
-                    AllocKind::CouplingLoop { cur_bb, insert_bb } => MInst::Comment {
-                        label: format!(
-                            "SPILL-COUPLE-LOOP (cur_bb:{cur_bb},insert_bb:{insert_bb}) spill {reg} -> slot#{slot}-{kind}"
-                        ),
-                    },
-                    AllocKind::CouplingBasic { cur_bb, insert_bb } => MInst::Comment {
-                        label: format!(
-                            "SPILL-COUPLE-BASIC (cur_bb:{cur_bb},insert_bb:{insert_bb}) spill {reg} -> slot#{slot}-{kind}"
-                        ),
-                    },
-                    _ => panic!("不支持的Spill Kind"),
-                });
-                }
-                insts.push(MInst::Spill { reg, slot, kind });
-                assert!(
-                    !is_spilled,
-                    "HANDLE-FUNC:{}--PANIC: 严重的重复插入 spill {reg} -> slot#{slot}-{kind}  \n MInsts: \n {insts:?}",
-                    env.vfunc.func_name
-                );
-            } else {
-                if env.debug_comments {
-                    insts.push(match alloc_kind {
-                    AllocKind::ApplyMin { bb: block_id, pos } => MInst::Comment {
-                        label: format!(
-                            "RELOAD-APPLY-MIN (bb:{block_id}:{pos}) reload slot#{slot}-{kind} -> {reg}"
-                        ),
-                    },
-                    AllocKind::CouplingLoop { cur_bb, insert_bb } => MInst::Comment {
-                        label: format!(
-                            "RELOAD-COUPLE-LOOP (cur_bb:{cur_bb},insert_bb:{insert_bb}) reload slot#{slot}-{kind} -> {reg}"
-                        ),
-                    },
-                    AllocKind::CouplingBasic { cur_bb, insert_bb } => MInst::Comment {
-                        label: format!(
-                            "RELOAD-COUPLE-BASIC (cur_bb:{cur_bb},insert_bb:{insert_bb}) reload slot#{slot}-{kind} -> {reg}"
-                        ),
-                    },
-                    _ => panic!("不支持的Alloc Kind"),
-                });
-                }
-                insts.push(MInst::Reload { reg, slot, kind });
-                assert!(
-                    is_spilled,
-                    "HANDLE-FUNC:{}--PANIC: 该Reload的Reg从未 Reload {reg} <- slot#{slot}-{kind} \n MInsts: \n {insts:?}",
-                    env.vfunc.func_name
-                );
-                // if !is_spilled {
-                //     eprintln!(
-                //         "HANDLE-FUNC:{}--PANIC: 该Reload的Reg从未 Reload {reg} <- slot#{slot}-{kind} \n MInsts: \n {insts:?}",
-                //         env.vfunc.func_name
-                //     );
-                // }
-            }
-        } else {
-            match self {
-                AllocEvent::Comment { label, .. } => insts.push(MInst::Comment {
-                    label: label.clone(),
-                }),
-                _ => panic!("不支持的类型"),
-            }
-        }
-
-        insts
-    }
-}
-
 impl<'a, 'b> Spiller<'a, 'b> {
     /// Part 2： 部分插入coupling code -- 只有被访问过的才插入
     fn partial_insert_coupling(
@@ -907,7 +872,6 @@ impl<'a, 'b> Spiller<'a, 'b> {
     // 理念: 所有后继仅因为自身状态不同而去前驱插入，应该由后继负责插入
     fn after_handle_coupling(&mut self, block_id: VirtBlockId) {
         let successors: Vec<_> = self.env.vfunc.cfg.successors(block_id).collect();
-        // eprintln!("PRED:{block_id} --  successors={:?}", &successors);
         for succ_id in successors {
             let loop_analysis: &AsmLoopAnalysis = self.env.get_loop_analysis();
             if !loop_analysis.is_back_edge(block_id, succ_id) {
@@ -1073,6 +1037,173 @@ impl<'a, 'b> Spiller<'a, 'b> {
             AllocEvent::make_comment(show_btree_set("W_F".to_string(), w_f), block_id, pos),
             AllocEvent::make_comment(show_btree_set("S_F".to_string(), s_f), block_id, pos),
         ]);
+    }
+
+    /// 生成指令级的详细调试注释
+    fn generate_inst_debug_comment(
+        &mut self,
+        block_id: VirtBlockId,
+        inst_idx: usize,
+        inst: &MInst,
+        before_next_use: &BTreeMap<Reg, NextUseDistance>,
+        after_next_use: &BTreeMap<Reg, NextUseDistance>,
+        w_x: &BTreeSet<Reg>,
+        s_x: &BTreeSet<Reg>,
+        w_f: &BTreeSet<Reg>,
+        s_f: &BTreeSet<Reg>,
+    ) {
+        let mut comments = Vec::new();
+
+        // 生成分隔线
+        comments.push(AllocEvent::make_comment(
+            format!(
+                "════════════════ Inst[{}]: {} ════════════════",
+                inst_idx, inst
+            ),
+            block_id,
+            inst_idx,
+        ));
+
+        // 显示 before_next_use
+        comments.push(AllocEvent::make_comment(
+            self.format_next_use_map("Before NextUse", before_next_use),
+            block_id,
+            inst_idx,
+        ));
+
+        // 显示 after_next_use
+        comments.push(AllocEvent::make_comment(
+            self.format_next_use_map("After NextUse", after_next_use),
+            block_id,
+            inst_idx,
+        ));
+
+        // 显示活跃变量（从 before_next_use 推导）
+        let live_vars = self.extract_live_vars(before_next_use);
+        comments.push(AllocEvent::make_comment(
+            self.format_live_vars(&live_vars),
+            block_id,
+            inst_idx,
+        ));
+
+        // 显示工作集和栈集
+        comments.push(AllocEvent::make_comment(
+            format!(
+                "┌─ W_X: {} ──── S_X: {}",
+                self.format_reg_set(w_x),
+                self.format_reg_set(s_x)
+            ),
+            block_id,
+            inst_idx,
+        ));
+
+        comments.push(AllocEvent::make_comment(
+            format!(
+                "└─ W_F: {} ──── S_F: {}",
+                self.format_reg_set(w_f),
+                self.format_reg_set(s_f)
+            ),
+            block_id,
+            inst_idx,
+        ));
+
+        self.events.extend(comments);
+    }
+
+    /// 格式化 NextUse 映射
+    fn format_next_use_map(
+        &self,
+        label: &str,
+        next_use: &BTreeMap<Reg, NextUseDistance>,
+    ) -> String {
+        if next_use.is_empty() {
+            return format!("{}: ∅", label);
+        }
+
+        let mut entries: Vec<_> = next_use.iter().collect();
+        entries.sort_by_key(|(_, dist)| match dist {
+            NextUseDistance::Immediate => 0,
+            NextUseDistance::Distance(d) => *d as usize,
+            NextUseDistance::Infinite => usize::MAX,
+        });
+
+        let formatted: Vec<String> = entries
+            .iter()
+            .map(|(reg, dist)| match dist {
+                NextUseDistance::Immediate => format!("{}: 0", reg),
+                NextUseDistance::Distance(d) => format!("{}: {}", reg, d),
+                NextUseDistance::Infinite => format!("{}: ∞", reg),
+            })
+            .collect();
+
+        format!("{}: [{}]", label, formatted.join(", "))
+    }
+
+    /// 从 NextUse 信息中提取活跃变量
+    fn extract_live_vars(&self, next_use: &BTreeMap<Reg, NextUseDistance>) -> BTreeSet<Reg> {
+        next_use
+            .iter()
+            .filter(|(_, dist)| !matches!(dist, NextUseDistance::Infinite))
+            .map(|(reg, _)| *reg)
+            .collect()
+    }
+
+    /// 格式化活跃变量集合
+    fn format_live_vars(&self, live_vars: &BTreeSet<Reg>) -> String {
+        if live_vars.is_empty() {
+            return "Live Vars: ∅".to_string();
+        }
+
+        let x_regs: Vec<String> = live_vars
+            .iter()
+            .filter(|r| r.is_xreg())
+            .map(|r| r.to_string())
+            .collect();
+
+        let f_regs: Vec<String> = live_vars
+            .iter()
+            .filter(|r| r.is_freg())
+            .map(|r| r.to_string())
+            .collect();
+
+        let mut parts = Vec::new();
+        if !x_regs.is_empty() {
+            parts.push(format!("X[{}]", x_regs.join(", ")));
+        }
+        if !f_regs.is_empty() {
+            parts.push(format!("F[{}]", f_regs.join(", ")));
+        }
+
+        format!("Live Vars: {}", parts.join(" "))
+    }
+
+    /// 格式化寄存器集合（紧凑格式）
+    fn format_reg_set(&self, regs: &BTreeSet<Reg>) -> String {
+        if regs.is_empty() {
+            return "∅".to_string();
+        }
+
+        let reg_strs: Vec<String> = regs.iter().map(|r| r.to_string()).collect();
+        format!("{{{}}}", reg_strs.join(", "))
+    }
+
+    /// 生成状态变化的调试注释
+    fn generate_state_change_comment(
+        &mut self,
+        block_id: VirtBlockId,
+        inst_idx: usize,
+        action: &str,
+        regs: &BTreeSet<Reg>,
+        reason: &str,
+    ) {
+        if regs.is_empty() {
+            return;
+        }
+
+        let reg_list = self.format_reg_set(regs);
+        let comment = format!("  ➜ {}: {} ({})", action, reg_list, reason);
+        self.events
+            .insert(AllocEvent::make_comment(comment, block_id, inst_idx));
     }
 
     /// 应用所有更改
@@ -1314,4 +1445,205 @@ impl<'a, 'b> Spiller<'a, 'b> {
 pub fn show_btree_set(name: String, reg_sets: &BTreeSet<Reg>) -> String {
     let regs: Vec<String> = reg_sets.iter().map(|r| format!("{}", r)).collect();
     format!("{name}: {{{}}}", regs.join(", "))
+}
+
+#[derive(Debug, Copy, Clone, Ord, PartialOrd, Eq, PartialEq, Hash)]
+enum AllocKind {
+    ApplyMin {
+        bb: VirtBlockId,
+        pos: usize,
+    },
+    CouplingLoop {
+        cur_bb: VirtBlockId,
+        insert_bb: VirtBlockId,
+    },
+    CouplingBasic {
+        cur_bb: VirtBlockId,
+        insert_bb: VirtBlockId,
+    },
+    Comment {
+        bb: VirtBlockId,
+        pos: usize,
+    },
+}
+
+impl AllocKind {
+    pub fn get_insert_block(&self) -> VirtBlockId {
+        match self {
+            AllocKind::ApplyMin { bb: block_id, .. } => *block_id,
+            AllocKind::CouplingLoop { insert_bb: to, .. } => *to,
+            AllocKind::CouplingBasic { insert_bb: to, .. } => *to,
+            AllocKind::Comment { bb: block_id, .. } => *block_id,
+        }
+    }
+
+    pub fn is_couple(&self) -> bool {
+        matches!(
+            self,
+            AllocKind::CouplingLoop { .. } | AllocKind::CouplingBasic { .. }
+        )
+    }
+
+    pub fn get_insert_pos(&self) -> Option<usize> {
+        match self {
+            AllocKind::ApplyMin { pos, .. } => Some(*pos),
+            AllocKind::Comment { pos, .. } => Some(*pos),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq, Hash)]
+enum AllocEvent {
+    SpillEvent { reg: Reg, kind: AllocKind },
+    ReloadEvent { reg: Reg, kind: AllocKind },
+    Comment { label: String, kind: AllocKind },
+}
+
+impl AllocEvent {
+    pub fn make_comment(label: String, bb: VirtBlockId, pos: usize) -> Self {
+        Self::Comment {
+            label,
+            kind: AllocKind::Comment { bb, pos },
+        }
+    }
+    pub fn is_spill(&self) -> bool {
+        matches!(self, AllocEvent::SpillEvent { .. })
+    }
+
+    #[allow(dead_code)]
+    pub fn is_reload(&self) -> bool {
+        matches!(self, AllocEvent::ReloadEvent { .. })
+    }
+
+    pub fn is_comment(&self) -> bool {
+        matches!(self, AllocEvent::Comment { .. })
+    }
+
+    pub fn is_couple(&self) -> bool {
+        self.get_kind().is_couple()
+    }
+
+    pub fn get_reg(&self) -> Option<Reg> {
+        match self {
+            AllocEvent::SpillEvent { reg, .. } => Some(*reg),
+            AllocEvent::ReloadEvent { reg, .. } => Some(*reg),
+            _ => None,
+        }
+    }
+
+    pub fn get_kind(&self) -> AllocKind {
+        match self {
+            AllocEvent::SpillEvent { kind, .. } => *kind,
+            AllocEvent::ReloadEvent { kind, .. } => *kind,
+            AllocEvent::Comment { kind, .. } => *kind,
+        }
+    }
+
+    pub fn get_insert_pos(&self) -> Option<usize> {
+        self.get_kind().get_insert_pos()
+    }
+
+    pub fn get_insert_block(&self) -> VirtBlockId {
+        self.get_kind().get_insert_block()
+    }
+
+    pub fn build_insts(&self, env: &mut RegAllocEnv) -> Vec<MInst> {
+        let mut insts = Vec::new();
+        if let Some(reg) = self.get_reg() {
+            let (slot, kind, is_spilled) = env.ensure_spill_slot_check(reg);
+            let alloc_kind = self.get_kind();
+
+            if self.is_spill() {
+                if env.debug_comments {
+                    insts.push(match alloc_kind {
+                    AllocKind::ApplyMin { bb: block_id, pos } => MInst::Comment {
+                        label: format!(
+                            "SPILL-APPLY-MIN (bb:{block_id}:{pos}) spill {reg} -> slot#{slot}-{kind}"
+                        ),
+                    },
+                    AllocKind::CouplingLoop { cur_bb, insert_bb } => MInst::Comment {
+                        label: format!(
+                            "SPILL-COUPLE-LOOP (cur_bb:{cur_bb},insert_bb:{insert_bb}) spill {reg} -> slot#{slot}-{kind}"
+                        ),
+                    },
+                    AllocKind::CouplingBasic { cur_bb, insert_bb } => MInst::Comment {
+                        label: format!(
+                            "SPILL-COUPLE-BASIC (cur_bb:{cur_bb},insert_bb:{insert_bb}) spill {reg} -> slot#{slot}-{kind}"
+                        ),
+                    },
+                    _ => panic!("不支持的Spill Kind"),
+                });
+                }
+                if is_spilled {
+                    eprintln!(
+                        "\n⚠️ HANDLE-FUNC:{}--PANIC: 严重的重复插入 spill {reg} -> slot#{slot}-{kind}  \n MInsts: \n {insts:?}",
+                        env.vfunc.func_name
+                    );
+                    insts.push(MInst::Spill {
+                        reg,
+                        slot: SlotId::invalid(),
+                        kind,
+                    });
+                } else {
+                    insts.push(MInst::Spill { reg, slot, kind });
+                }
+
+                // assert!(
+                //     !is_spilled,
+                //     "\n⚠️ HANDLE-FUNC:{}--PANIC: 严重的重复插入 spill {reg} -> slot#{slot}-{kind}  \n MInsts: \n {insts:?}",
+                //     env.vfunc.func_name
+                // );
+            } else {
+                if env.debug_comments {
+                    insts.push(match alloc_kind {
+                    AllocKind::ApplyMin { bb: block_id, pos } => MInst::Comment {
+                        label: format!(
+                            "RELOAD-APPLY-MIN (bb:{block_id}:{pos}) reload slot#{slot}-{kind} -> {reg}"
+                        ),
+                    },
+                    AllocKind::CouplingLoop { cur_bb, insert_bb } => MInst::Comment {
+                        label: format!(
+                            "RELOAD-COUPLE-LOOP (cur_bb:{cur_bb},insert_bb:{insert_bb}) reload slot#{slot}-{kind} -> {reg}"
+                        ),
+                    },
+                    AllocKind::CouplingBasic { cur_bb, insert_bb } => MInst::Comment {
+                        label: format!(
+                            "RELOAD-COUPLE-BASIC (cur_bb:{cur_bb},insert_bb:{insert_bb}) reload slot#{slot}-{kind} -> {reg}"
+                        ),
+                    },
+                    _ => panic!("不支持的Alloc Kind"),
+                });
+                }
+
+                if !is_spilled {
+                    eprintln!(
+                        "\n⚠️ HANDLE-FUNC:{}--PANIC: 该Reload的Reg从未 Reload {reg} <- slot#{slot}-{kind} \n MInsts: \n {insts:?}",
+                        env.vfunc.func_name
+                    );
+                    insts.push(MInst::Reload {
+                        reg,
+                        slot: SlotId::invalid(),
+                        kind,
+                    });
+                } else {
+                    insts.push(MInst::Reload { reg, slot, kind });
+                }
+                // assert!(
+                //     is_spilled,
+                //     "\n⚠️ HANDLE-FUNC:{}--PANIC: 该Reload的Reg从未 Reload {reg} <- slot#{slot}-{kind} \n MInsts: \n {insts:?}",
+                //     env.vfunc.func_name
+                // );
+            }
+        } else {
+            match self {
+                AllocEvent::Comment { label, .. } => insts.push(MInst::Comment {
+                    label: label.clone(),
+                }),
+                _ => panic!("不支持的类型"),
+            }
+        }
+
+        insts
+    }
 }
