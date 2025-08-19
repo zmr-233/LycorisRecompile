@@ -36,8 +36,9 @@ impl CompilerPass for AsmPass {
             .as_ref()
             .ok_or_else(|| CErr::Internal("No SSA function contexts available".to_string()))?;
 
-        let vprog = lower_module(core_ctx, func_ctxs)?;
+        let (vprog, irc_failed) = lower_module(core_ctx, func_ctxs, &ctx.settings.reg_alloc_debug)?;
         ctx.rvprog = Some(vprog);
+        ctx.irc_failed = irc_failed;  // 设置IRC失败标志
         Ok(())
     }
 

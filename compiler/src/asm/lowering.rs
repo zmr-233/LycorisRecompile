@@ -18,20 +18,33 @@ use std::collections::{HashMap, HashSet};
 // 核心降级逻辑
 // ===================================================================
 
-pub fn lower_module(core_ctx: &CoreContext, func_ctxs: &FuncContexts) -> CEResult<RvProg> {
+pub fn lower_module(core_ctx: &CoreContext, func_ctxs: &FuncContexts, debug_opts: &crate::RegAllocDebugOptions) -> CEResult<(RvProg, bool)> {
     // 处理全局声明
     let mut vprog = VirtProg::new();
     vprog.init_globals(core_ctx);
 
     // 降级所有函数
     let mut vfuncs = Vec::new();
+    let mut irc_failed = false;
+    
     for (func_ref, func_ctx) in func_ctxs.ctxs.iter() {
-        let vfunc = lower_function(core_ctx, func_ref, func_ctx, &mut vprog)?;
+        let (vfunc, run_finalize) = lower_function(core_ctx, func_ref, func_ctx, &mut vprog, debug_opts)?;
+        
+        // 检查是否是IRC失败（run_finalize为false但函数仍然返回）
+        if !run_finalize {
+            irc_failed = true;
+            // IRC失败，只输出这个失败的函数
+            vfuncs.push(vfunc);
+            eprintln!("IRC失败，仅输出失败函数的虚拟汇编");
+            break; // 立即停止处理其他函数
+        }
+        
         vfuncs.push(vfunc);
     }
+    
     // 生成最终的 RvProg
     let rv_prog = emit_rv_prog(vprog, vfuncs);
-    Ok(rv_prog)
+    Ok((rv_prog, irc_failed))
 }
 
 /// 降级函数 + 寄存器分配
@@ -40,27 +53,23 @@ pub fn lower_function(
     func_ref: FuncRef,
     func_ctx: &FuncContext,
     vprog: &mut VirtProg,
-) -> CEResult<VirtFunc> {
+    debug_opts: &crate::RegAllocDebugOptions,
+) -> CEResult<(VirtFunc, bool)> {
     // 1. ISLE 指令选择
     let lower = Lower::new(core_ctx, func_ref, func_ctx, vprog);
     let vfunc = lower.lower_func()?;
 
     // 2. 寄存器分配
-    let (vfunc, run_finalize) = reg_alloc::allocate_registers(core_ctx, func_ctx, vprog, vfunc)?;
+    let (vfunc, run_finalize) = reg_alloc::allocate_registers(core_ctx, func_ctx, vprog, vfunc, debug_opts)?;
     if !run_finalize {
-        // let rv_func = emit_rv_func(vfunc);
-        // eprintln!("{}", rv_func);
-        // panic!(
-        //     "根据 run_finalize={run_finalize}, 猜测寄存器分配可能出现了严重错误(或者是手动关闭了)，已经提前终止"
-        // );
-        eprintln!("根据 run_finalize={run_finalize},手动关闭，跳过后处理");
-        return Ok(vfunc);
+        eprintln!("根据 run_finalize={run_finalize},跳过后处理（可能是IRC失败）");
+        return Ok((vfunc, run_finalize));
     }
 
     // 3. 伪指令展开 & 栈帧处理 & 函数序言
     let vfunc = finalize_function(vfunc);
 
-    Ok(vfunc)
+    Ok((vfunc, run_finalize))
 }
 
 // ===================================================================
@@ -86,7 +95,7 @@ pub fn emit_rv_prog(vprog: VirtProg, vfuncs: Vec<VirtFunc>) -> RvProg {
 }
 
 /// 将虚拟函数转换为RISC-V函数
-fn emit_rv_func(vfunc: VirtFunc) -> RvFunc {
+pub fn emit_rv_func(vfunc: VirtFunc) -> RvFunc {
     let mut rv_blocks = Vec::new();
 
     // 按CFG顺序处理块

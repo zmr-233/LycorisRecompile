@@ -31,6 +31,26 @@ pub struct CompilerArgs {
     /// Used to validate whether the program's output is correct
     #[arg(long)]
     pub target_stdout: Option<PathBuf>,
+    
+    /// Debug: Enable debug comments in generated assembly
+    #[arg(long = "debug-comments", default_value = "false")]
+    pub debug_comments: bool,
+    
+    /// Debug: Skip register spilling phase
+    #[arg(long = "skip-spill", default_value = "false")]
+    pub skip_spill: bool,
+    
+    /// Debug: Skip IRC graph coloring phase
+    #[arg(long = "skip-irc", default_value = "false")]
+    pub skip_irc: bool,
+    
+    /// Debug: Enable IRC debug output
+    #[arg(long = "debug-irc", default_value = "false")]
+    pub debug_irc: bool,
+    
+    /// Debug: Skip assembly finalization (prologue/epilogue)
+    #[arg(long = "skip-finalize", default_value = "false")]
+    pub skip_finalize: bool,
 }
 
 // 为了生成 <--stage <STAGE>|--assembly> 而使用的关联技巧

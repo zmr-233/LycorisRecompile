@@ -12,9 +12,10 @@ pub fn allocate_registers(
     fctx: &FuncContext,
     vprog: &mut VirtProg,
     vfunc: VirtFunc,
+    debug_opts: &crate::RegAllocDebugOptions,
 ) -> CEResult<(VirtFunc, bool)> {
     // 选择不同的寄存器分配算法:
-    let env = RegAllocEnv::new(cctx, fctx, vprog, vfunc);
+    let env = RegAllocEnv::new(cctx, fctx, vprog, vfunc, debug_opts);
     env.allocate()
 }
 
@@ -49,24 +50,18 @@ impl<'a> RegAllocEnv<'a> {
         fctx: &'a FuncContext,
         vprog: &'a mut VirtProg,
         vfunc: VirtFunc,
+        debug_opts: &crate::RegAllocDebugOptions,
     ) -> Self {
         // 计算下一个可用的spill槽ID（在现有槽之后）
         let next_spill_slot_id = vfunc.stack.slot_count();
-        //
-        let debug_comments = true;
-        // let debug_comments = false;
-        //
-        let run_spill = true;
-        // let run_spill = false;
-        //
-        let run_irc = true;
-        // let run_irc = false;
-        //
-        let debug_irc = true;
-        let debug_irc = false;
-        let run_finalize = run_spill && run_irc;
-        // let run_finalize = false;
-
+        
+        // 从CLI参数获取调试选项
+        let debug_comments = debug_opts.debug_comments;
+        let run_spill = !debug_opts.skip_spill;
+        let run_irc = !debug_opts.skip_irc;
+        let debug_irc = debug_opts.debug_irc;
+        let run_finalize = !debug_opts.skip_finalize && run_spill && run_irc;
+    
         Self {
             cctx,
             fctx,
@@ -91,7 +86,7 @@ impl<'a> RegAllocEnv<'a> {
 
     pub fn allocate(mut self) -> CEResult<(VirtFunc, bool)> {
         // 1. 计算第一遍活跃变量分析
-        let liveness = analyze_liveness(&self.vfunc, false); // <= reg_spill 前不处理ABI约束
+        let liveness = analyze_liveness(&self.vfunc, true); // <= reg_spill 前不处理ABI约束
         self.liveness = Some(liveness.clone());
         if self.debug_comments && !self.run_spill && !self.run_irc {
             self.insert_liveness_comments(); // 如果启用调试注释，插入活跃变量分析结果
@@ -114,10 +109,10 @@ impl<'a> RegAllocEnv<'a> {
             eprintln!("跳过预先解耦合溢出 ... ");
             return Ok((self.vfunc, self.run_finalize));
         }
-        crate::asm::reg_spill::run_with_comments(&mut self, false);
+        crate::asm::reg_spill::run_with_comments(&mut self, true);
 
         // 4. 计算第二遍Liveness（溢出后， 仅仅用于校验压力，因此 include_caller_saved=false）
-        let liveness = analyze_liveness(&self.vfunc, false); // <= reg_spill 的校验无需ABI约束
+        let liveness = analyze_liveness(&self.vfunc, true); // <= reg_spill 的校验无需ABI约束
         self.liveness = Some(liveness.clone());
         if self.debug_comments && self.run_spill && !self.run_irc {
             self.insert_liveness_comments(); // 如果启用调试注释，插入活跃变量分析结果
@@ -157,16 +152,24 @@ impl<'a> RegAllocEnv<'a> {
         self.liveness = Some(liveness.clone());
 
         // 6. 执行IRC图着色
-        self.run_irc()?;
-
-        // // 7. 第四遍活跃变量分析
-        // let liveness = analyze_liveness(&self.vfunc, false); // <= IRC 阶段ABI约束已经完成了
-        // self.liveness = Some(liveness.clone());
-        // if self.debug_comments {
-        //     self.insert_liveness_comments(); // 如果启用调试注释，插入活跃变量分析结果
-        // }
-
-        Ok((self.vfunc, self.run_finalize))
+        match self.run_irc() {
+            Ok(()) => {
+                // IRC成功，继续正常流程
+                Ok((self.vfunc, self.run_finalize))
+            }
+            Err(e) => {
+                // IRC失败，但仍然返回虚拟函数以便输出
+                eprintln!("\n----------------------------------------");
+                eprintln!("⚠️IRC图着色失败: {}", e);
+                eprintln!("将输出Spill后的虚拟汇编到.S文件");
+                eprintln!("----------------------------------------\n");
+                eprintln!("提示：请查看 TEMP/func_irc_*.dot 文件获取干扰图可视化");
+                
+                // 返回虚拟函数和一个特殊标志表示IRC失败
+                // 使用负值表示IRC失败（-1表示失败但仍要输出）
+                Ok((self.vfunc, false))
+            }
+        }
     }
 }
 
@@ -174,18 +177,18 @@ impl<'a> RegAllocEnv<'a> {
 // 辅助方法
 // ===================================================================
 impl RegAllocEnv<'_> {
-    pub fn make_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
-        // 检查是否已经有映射
+    /// 获取或创建虚拟寄存器的溢出槽位
+    /// 保证每个虚拟寄存器在整个生命周期中只对应一个唯一的栈槽
+    pub fn get_or_create_slot_for_vreg(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
+        // 如果已经有映射，直接返回
         if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
             let slot_kind = self.vfunc.stack.get_disc(slot_id);
-            eprintln!(
-                "make_slot_id Panic: 居然要重新溢出{}到{}持久化栈位置，这肯定有大问题",
-                reg, slot_kind
-            );
             return (slot_id, slot_kind);
         }
-        eprintln!("INFO: make_slot_id: {}", reg);
-
+        
+        // 如果没有映射，创建新槽位
+        eprintln!("INFO: Creating new slot for {}", reg);
+        
         let slot_kind = SlotKind::Spill { vreg: reg };
         let slot_data = SlotData {
             id: SlotId::new(0),
@@ -198,40 +201,23 @@ impl RegAllocEnv<'_> {
 
         let slot_id = self.vfunc.stack.add_slot(slot_data);
         self.vfunc.stack.add_spill_slot(slot_id);
-
+        
+        // 关键：立即将映射插入 pst_slot_map，确保后续调用返回同一个槽位
+        self.vfunc.pst_slot_map.insert(reg, slot_id);
+        
         (slot_id, slot_kind.into())
     }
+    
+    // 保留旧函数名作为别名，向后兼容
+    #[deprecated(note = "Use get_or_create_slot_for_vreg instead")]
+    pub fn make_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
+        self.get_or_create_slot_for_vreg(reg)
+    }
 
-    /// 为寄存器分配或获取溢出槽
+    /// 为寄存器分配或获取溢出槽（向后兼容）
+    #[deprecated(note = "Use get_or_create_slot_for_vreg instead")]
     pub fn get_slot_id(&mut self, reg: Reg) -> (SlotId, SlotKindDisc) {
-        // 检查是否已经有映射
-        if let Some(&slot_id) = self.vfunc.pst_slot_map.get(&reg) {
-            let slot_kind = self.vfunc.stack.get_disc(slot_id);
-            eprintln!("INFO: get_slot_id: {}", reg);
-            return (slot_id, slot_kind);
-        }
-
-        // 这是一个临时的修复，真正的问题在于我们没有在正确的时机生成spill
-        // TODO: 找到并修复根本原因
-        eprintln!(
-            "Panic: get_slot_id 为从未spill的寄存器 {} 分配槽位，你应该能看到一个很离谱的数字",
-            reg
-        );
-
-        let slot_kind = SlotKind::Spill { vreg: reg };
-        let slot_data = SlotData {
-            id: SlotId::new(123),
-            kind: slot_kind,
-            size: 8,
-            align: 3,
-            fp_offset: None,
-            sp_offset: None,
-        };
-
-        let slot_id = self.vfunc.stack.add_slot(slot_data);
-        self.vfunc.stack.add_spill_slot(slot_id);
-
-        (slot_id, SlotKind::FpAddress.into())
+        self.get_or_create_slot_for_vreg(reg)
     }
 }
 

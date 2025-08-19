@@ -58,6 +58,8 @@ pub struct CompilerContext {
     pub metadata: CompilerMetadata,
     // 汇编程序
     pub rvprog: Option<asm::RvProg>,
+    // IRC失败标志（用于延迟panic）
+    pub irc_failed: bool,
 }
 impl CompilerContext {
     pub fn new(settings: Settings) -> Self {
@@ -72,6 +74,7 @@ impl CompilerContext {
             cur_stage: CompilerStage::None,
             metadata: CompilerMetadata::new(),
             rvprog: None,
+            irc_failed: false,
         }
     }
 }
