@@ -207,6 +207,14 @@ impl<R: IRCNode> IRC<R> {
             self.adj_list.entry(v).or_default().insert(u);
             *self.degree.entry(v).or_insert(0) += 1;
         }
+        
+        // 调试：跟踪函数参数的干扰边
+        let u_str = format!("{:?}", u);
+        let v_str = format!("{:?}", v);
+        if u_str.contains("VXId(1)") || u_str.contains("VXId(2)") ||
+           v_str.contains("VXId(1)") || v_str.contains("VXId(2)") {
+            eprintln!("DEBUG_EDGE: {:?} -- {:?}", u, v);
+        }
     }
 
     /// 添加移动指令
@@ -555,11 +563,10 @@ impl<R: IRCNode> IRC<R> {
         }
     }
 
-    /// 选择溢出节点（在我们的设计中不应该发生）
+    /// 选择溢出节点
     fn select_spill(&mut self) {
-        // 选择一个节点溢出
-        // 在我们的两阶段设计中，这不应该发生
-        // 但为了完整性，还是实现它
+        // 采用标准算法：选择一个节点，移到简化列表，并冻结其移动
+        // 这在我们的两阶段设计中，是作为一种"乐观着色"的准备步骤
         let m = *self.spill_worklist.iter().next().unwrap();
         self.spill_worklist.remove(&m);
         self.simplify_worklist.insert(m);
@@ -579,18 +586,27 @@ impl<R: IRCNode> IRC<R> {
             // 收集所有可用颜色
             let mut ok_colors: BTreeSet<R> = self.precolored.clone();
 
-            // 移除所有邻居已使用的颜色
+            // 移除所有已着色邻居使用的颜色
+            // 注意：这里不应该使用adj_list，因为它包含了还在选择栈上的节点
+            // 只有已经被着色的邻居才会影响当前节点的颜色选择
             if let Some(adj) = self.adj_list.get(&n) {
                 for &w in adj {
                     let alias_w = self.get_alias(w);
-                    if let Some(&color) = self.color_map.get(&alias_w) {
-                        ok_colors.remove(&color);
+                    // 只考虑已经被着色的节点（在colored_nodes中或是预着色节点）
+                    if self.colored_nodes.contains(&alias_w) || alias_w.is_physical() {
+                        if let Some(&color) = self.color_map.get(&alias_w) {
+                            ok_colors.remove(&color);
+                        } else if alias_w.is_physical() {
+                            // 预着色节点的颜色就是它自己
+                            ok_colors.remove(&alias_w);
+                        }
                     }
                 }
             }
 
             if ok_colors.is_empty() {
-                // 无法着色，标记为溢出
+                // 无法着色，这是一个严重错误
+                // 在Spill已经降低压力到k以下后，IRC理论上应该总能成功
                 eprintln!("ERROR: 节点 {:?} 无法着色！", n);
                 if let Some(adj) = self.adj_list.get(&n) {
                     eprintln!("  邻居数量: {}", adj.len());
@@ -639,7 +655,14 @@ impl<R: IRCNode> IRC<R> {
                     self.generate_graphviz_for_node(n, func_name);
                 }
                 
-                self.spilled_nodes.insert(n);
+                // 收集详细信息用于错误报告
+                let neighbor_count = self.adj_list.get(&n).map(|adj| adj.len()).unwrap_or(0);
+                let degree = self.degree.get(&n).unwrap_or(&0);
+                
+                return Err(CErr::Internal(format!(
+                    "IRC着色失败：节点 {:?} 无法找到可用颜色 (度数={}, 邻居数={}, k={})",
+                    n, degree, neighbor_count, self.precolored.len()
+                )));
             } else {
                 // 选择一个颜色
                 let color = *ok_colors.iter().next().unwrap();
@@ -1096,6 +1119,46 @@ impl RegAllocEnv<'_> {
             }
         }
 
+        // [关键的新增修复] 为每个基本块入口处的活跃变量集构建clique
+        // 这确保所有在控制流边界同时活跃的变量都互相干扰
+        for &block_id in self.vfunc.cfg.block_order() {
+            if let Some(block_liveness) = liveness.liveness.get(&block_id) {
+                let live_in_vec: Vec<_> = block_liveness.live_in.iter()
+                    .filter(|r| r.is_virtual())
+                    .cloned()
+                    .collect();
+                
+                // 为live_in集合中的所有虚拟寄存器对添加干扰边
+                for i in 0..live_in_vec.len() {
+                    for j in (i + 1)..live_in_vec.len() {
+                        let r1 = live_in_vec[i];
+                        let r2 = live_in_vec[j];
+                        
+                        // 根据寄存器类型添加干扰边
+                        match (r1, r2) {
+                            (Reg::VX(_), Reg::VX(_)) => {
+                                if let (Some(x1), Some(x2)) = (
+                                    <XReg as IRCNode>::try_from_reg(r1),
+                                    <XReg as IRCNode>::try_from_reg(r2),
+                                ) {
+                                    irc_x.add_edge(x1, x2);
+                                }
+                            }
+                            (Reg::VF(_), Reg::VF(_)) => {
+                                if let (Some(f1), Some(f2)) = (
+                                    <FReg as IRCNode>::try_from_reg(r1),
+                                    <FReg as IRCNode>::try_from_reg(r2),
+                                ) {
+                                    irc_f.add_edge(f1, f2);
+                                }
+                            }
+                            _ => {} // 不同类型的寄存器不会相互干扰
+                        }
+                    }
+                }
+            }
+        }
+
         // 遍历所有基本块（按逆后序）
         for &block_id in self.vfunc.cfg.block_order().iter().rev() {
             let block_liveness = liveness
@@ -1204,12 +1267,12 @@ impl RegAllocEnv<'_> {
                         }
                     }
 
-                    // FIX: 为跨调用活跃的虚拟寄存器添加与caller-saved寄存器的干扰边
+                    // [关键修复] 为跨调用活跃的虚拟寄存器添加与caller-saved寄存器的干扰边
                     // Call指令会破坏所有caller-saved寄存器。
                     // 一个变量是"跨调用活跃"的，当且仅当它在call的live_out集合中，且不是call的返回值。
+                    // 这是ABI契约的要求：caller-saved寄存器会被调用破坏
                     let defs = inst.get_defs();
                     for &live_reg in live.iter().filter(|r| !defs.contains(r)) {
-                        // <--- 核心修改：排除call定义的返回值
                         if live_reg.is_virtual() {
                             // 处理整数寄存器
                             if let Some(live_vreg) = <XReg as IRCNode>::try_from_reg(live_reg) {
@@ -1218,9 +1281,7 @@ impl RegAllocEnv<'_> {
                                 }
                             }
                             // 处理浮点寄存器
-                            else if let Some(live_vreg) =
-                                <FReg as IRCNode>::try_from_reg(live_reg)
-                            {
+                            else if let Some(live_vreg) = <FReg as IRCNode>::try_from_reg(live_reg) {
                                 for &caller_saved in &CALLER_SAVED_FREGS {
                                     irc_f.add_edge(live_vreg, caller_saved);
                                 }
@@ -1276,11 +1337,10 @@ impl RegAllocEnv<'_> {
                         }
                     }
 
-                    // [关键修复] 尾调用同样需要添加与caller-saved寄存器的干扰边
-                    // 注意: 尾调用通常没有返回值(def)，但为了代码健壮性，我们采用和CallPseudo完全相同的逻辑。
+                    // [关键修复] 尾调用同样会破坏caller-saved寄存器
+                    // 尾调用也需要遵守ABI契约
                     let defs = inst.get_defs();
                     for &live_reg in live.iter().filter(|r| !defs.contains(r)) {
-                        // <--- 应用相同的修改
                         if live_reg.is_virtual() {
                             // 处理整数寄存器
                             if let Some(live_vreg) = <XReg as IRCNode>::try_from_reg(live_reg) {
@@ -1289,9 +1349,7 @@ impl RegAllocEnv<'_> {
                                 }
                             }
                             // 处理浮点寄存器
-                            else if let Some(live_vreg) =
-                                <FReg as IRCNode>::try_from_reg(live_reg)
-                            {
+                            else if let Some(live_vreg) = <FReg as IRCNode>::try_from_reg(live_reg) {
                                 for &caller_saved in &CALLER_SAVED_FREGS {
                                     irc_f.add_edge(live_vreg, caller_saved);
                                 }
