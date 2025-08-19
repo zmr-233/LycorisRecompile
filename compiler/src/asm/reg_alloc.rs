@@ -63,7 +63,7 @@ impl<'a> RegAllocEnv<'a> {
         // let run_irc = false;
         //
         let debug_irc = true;
-        let debug_irc = false;
+        // let debug_irc = false;
         let run_finalize = run_spill && run_irc;
         // let run_finalize = false;
     

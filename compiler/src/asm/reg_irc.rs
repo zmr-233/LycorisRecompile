@@ -567,7 +567,7 @@ impl<R: IRCNode> IRC<R> {
     }
 
     /// 分配颜色
-    pub fn assign_colors(&mut self) -> CEResult<()> {
+    pub fn assign_colors(&mut self, func_name: Option<&str>) -> CEResult<()> {
         // 处理选择栈中的所有节点
         while let Some(n) = self.select_stack.pop() {
             // 如果是预着色节点，跳过
@@ -633,6 +633,12 @@ impl<R: IRCNode> IRC<R> {
                     );
                 }
                 eprintln!("  预着色寄存器数量 k = {}", self.precolored.len());
+                
+                // 生成干扰图的graphviz可视化
+                if let Some(func_name) = func_name {
+                    self.generate_graphviz_for_node(n, func_name);
+                }
+                
                 self.spilled_nodes.insert(n);
             } else {
                 // 选择一个颜色
@@ -808,6 +814,133 @@ impl<R: IRCNode> IRC<R> {
 
         output
     }
+    
+    /// 为无法着色的节点生成graphviz可视化
+    fn generate_graphviz_for_node(&self, node: R, func_name: &str) {
+        use std::fs::{self, File};
+        use std::io::Write;
+        
+        // 确保TEMP目录存在
+        let _ = fs::create_dir_all("TEMP");
+        
+        // 生成文件名：函数名_节点ID.dot
+        let node_str = format!("{:?}", node);
+        let node_id = node_str.split("(").last().unwrap_or("").split(")").next().unwrap_or("");
+        let filename = format!("TEMP/{}_irc_{}.dot", func_name, node_id);
+        eprintln!("生成干扰图可视化: {}", filename);
+        
+        let mut dot = String::new();
+        dot.push_str("digraph InterferenceGraph {\n");
+        dot.push_str("  rankdir=LR;\n");
+        dot.push_str("  node [shape=circle];\n");
+        dot.push_str("\n");
+        
+        // 获取节点ID的简化格式
+        let get_node_label = |n: R| -> String {
+            let node_str = format!("{:?}", n);
+            // 从XReg(VX(VXId(278)))提取出278
+            if let Some(id) = node_str.split("(").last() {
+                if let Some(num) = id.split(")").next() {
+                    if n.is_physical() {
+                        // 物理寄存器，显示寄存器名
+                        return node_str.split("X(").last().unwrap_or(&node_str)
+                            .split(")").next().unwrap_or(&node_str).to_string();
+                    } else {
+                        // 虚拟寄存器，显示VX编号
+                        return format!("VX{}", num);
+                    }
+                }
+            }
+            node_str
+        };
+        
+        // 中心节点（无法着色的节点）
+        let center_label = get_node_label(node);
+        dot.push_str(&format!("  \"{}\" [style=filled, fillcolor=red, label=\"{}\"];\n", 
+            center_label, center_label));
+        
+        // 收集所有相关节点
+        let mut all_nodes = BTreeSet::new();
+        all_nodes.insert(node);
+        
+        if let Some(adj) = self.adj_list.get(&node) {
+            for &neighbor in adj {
+                all_nodes.insert(neighbor);
+                
+                // 邻居节点样式
+                let neighbor_label = get_node_label(neighbor);
+                if neighbor.is_physical() {
+                    // 物理寄存器用蓝色
+                    dot.push_str(&format!("  \"{}\" [style=filled, fillcolor=lightblue, label=\"{}\"];\n", 
+                        neighbor_label, neighbor_label));
+                } else if let Some(&color) = self.color_map.get(&neighbor) {
+                    // 已着色的虚拟寄存器用绿色
+                    let color_label = get_node_label(color);
+                    dot.push_str(&format!("  \"{}\" [style=filled, fillcolor=lightgreen, label=\"{}\\n→{}\"];\n", 
+                        neighbor_label, neighbor_label, color_label));
+                } else {
+                    // 未着色的虚拟寄存器用白色
+                    dot.push_str(&format!("  \"{}\" [label=\"{}\"];\n", 
+                        neighbor_label, neighbor_label));
+                }
+            }
+        }
+        
+        dot.push_str("\n  // 干扰边（只显示与中心节点直接相关的边）\n");
+        
+        // 只添加与中心节点直接相关的边
+        if let Some(adj) = self.adj_list.get(&node) {
+            let center_label = get_node_label(node);
+            for &neighbor in adj {
+                let neighbor_label = get_node_label(neighbor);
+                dot.push_str(&format!("  \"{}\" -> \"{}\" [dir=none];\n", 
+                    center_label, neighbor_label));
+            }
+        }
+        
+        // 可选：添加邻居之间的边（会让图更复杂）
+        // 注释掉以简化图形
+        /*
+        for &(u, v) in &self.adj_set {
+            if all_nodes.contains(&u) && all_nodes.contains(&v) && u != node && v != node {
+                if u < v {
+                    let u_label = get_node_label(u);
+                    let v_label = get_node_label(v);
+                    dot.push_str(&format!("  \"{}\" -> \"{}\" [dir=none, style=dotted, color=gray];\n", 
+                        u_label, v_label));
+                }
+            }
+        }
+        */
+        
+        // 添加图例
+        dot.push_str("\n  // 图例\n");
+        dot.push_str("  subgraph cluster_legend {\n");
+        dot.push_str("    label=\"图例\";\n");
+        dot.push_str("    style=dotted;\n");
+        dot.push_str("    legend1 [shape=box, style=filled, fillcolor=red, label=\"无法着色节点\"];\n");
+        dot.push_str("    legend2 [shape=box, style=filled, fillcolor=lightblue, label=\"物理寄存器\"];\n");
+        dot.push_str("    legend3 [shape=box, style=filled, fillcolor=lightgreen, label=\"已着色虚拟寄存器\"];\n");
+        dot.push_str("    legend4 [shape=box, label=\"未着色虚拟寄存器\"];\n");
+        dot.push_str("  }\n");
+        
+        dot.push_str("}\n");
+        
+        // 写入文件
+        if let Ok(mut file) = File::create(&filename) {
+            if let Err(e) = file.write_all(dot.as_bytes()) {
+                eprintln!("警告: 无法写入graphviz文件 {}: {}", filename, e);
+            } else {
+                eprintln!("成功生成干扰图: {}", filename);
+                eprintln!("可使用以下命令生成图片:");
+                eprintln!("  dot -Tpng {} -o {}.png", filename, filename.replace(".dot", ""));
+                eprintln!("  或使用neato布局（更适合大图）:");
+                eprintln!("  neato -Tpng {} -o {}.png", filename, filename.replace(".dot", ""));
+            }
+        } else {
+            eprintln!("警告: 无法创建graphviz文件 {}", filename);
+        }
+    }
 }
 
 // ===================================================================
@@ -852,8 +985,9 @@ impl RegAllocEnv<'_> {
         irc_f.main_loop_with_debug(self.debug_comments && self.debug_irc);
 
         // 5. 分配颜色
-        irc_x.assign_colors()?;
-        irc_f.assign_colors()?;
+        let func_name = Some(self.vfunc.func_name.as_str());
+        irc_x.assign_colors(func_name)?;
+        irc_f.assign_colors(func_name)?;
 
         if self.debug_comments && self.debug_irc {
             eprintln!("\n【图着色后状态】");
@@ -908,6 +1042,10 @@ impl RegAllocEnv<'_> {
 
         // 首先，处理函数参数的ABI约束
         // 函数参数需要从特定的物理寄存器传入，这应该被作为Move处理
+        // 同时收集所有虚拟参数寄存器，以便后续添加干扰边
+        let mut args_x = Vec::<XReg>::new();
+        let mut args_f = Vec::<FReg>::new();
+        
         for arg_pair in &self.vfunc.args {
             match arg_pair {
                 ArgPair::RegArg { vreg, preg } => {
@@ -921,6 +1059,8 @@ impl RegAllocEnv<'_> {
                             (Some(v), Some(p)) => {
                                 initial_x.insert(v);
                                 irc_x.add_move(v, p);
+                                // 收集虚拟参数寄存器
+                                args_x.push(v);
                             }
                             _ => {
                                 if let (Some(v), Some(p)) = (
@@ -929,6 +1069,8 @@ impl RegAllocEnv<'_> {
                                 ) {
                                     initial_f.insert(v);
                                     irc_f.add_move(v, p);
+                                    // 收集虚拟参数寄存器
+                                    args_f.push(v);
                                 }
                             }
                         }
@@ -938,6 +1080,19 @@ impl RegAllocEnv<'_> {
                     // 栈参数完全不被考虑
                 }
                 ArgPair::None => {}
+            }
+        }
+        
+        // [关键修复] 为所有函数参数对添加干扰边，因为它们在函数入口处同时活跃
+        // 这修复了之前遗漏的问题：函数参数之间必须互相干扰，否则会被错误分配到同一个寄存器
+        for i in 0..args_x.len() {
+            for j in (i + 1)..args_x.len() {
+                irc_x.add_edge(args_x[i], args_x[j]);
+            }
+        }
+        for i in 0..args_f.len() {
+            for j in (i + 1)..args_f.len() {
+                irc_f.add_edge(args_f[i], args_f[j]);
             }
         }
 
@@ -963,37 +1118,6 @@ impl RegAllocEnv<'_> {
                     continue;
                 }
 
-                // FIX: 为活跃集合中的所有寄存器对添加干扰边
-                // 在同一时刻活跃的寄存器必须互相干扰，形成一个clique
-                // 必须在处理任何指令之前进行，以确保活跃集合未被修改
-                let live_regs_vec: Vec<_> = live.iter().cloned().collect();
-                for i in 0..live_regs_vec.len() {
-                    for j in (i + 1)..live_regs_vec.len() {
-                        let r1 = live_regs_vec[i];
-                        let r2 = live_regs_vec[j];
-
-                        // 根据寄存器类型添加干扰边
-                        match (r1, r2) {
-                            (Reg::VX(_) | Reg::X(_), Reg::VX(_) | Reg::X(_)) => {
-                                if let (Some(r1_x), Some(r2_x)) = (
-                                    <XReg as IRCNode>::try_from_reg(r1),
-                                    <XReg as IRCNode>::try_from_reg(r2),
-                                ) {
-                                    irc_x.add_edge(r1_x, r2_x);
-                                }
-                            }
-                            (Reg::VF(_) | Reg::F(_), Reg::VF(_) | Reg::F(_)) => {
-                                if let (Some(r1_f), Some(r2_f)) = (
-                                    <FReg as IRCNode>::try_from_reg(r1),
-                                    <FReg as IRCNode>::try_from_reg(r2),
-                                ) {
-                                    irc_f.add_edge(r1_f, r2_f);
-                                }
-                            }
-                            _ => {} // 不同类型不干扰
-                        }
-                    }
-                }
 
                 // 获取指令的use和def
                 let uses = inst.get_uses();
