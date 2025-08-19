@@ -1881,7 +1881,7 @@ impl Lower<'_> {
                     let term_inst = self
                         .cfg
                         .terminator(bidx)
-                        .expect("BasicBlock绝可能会出没有last_inst的情况");
+                        .expect("BasicBlock绝不可能会出没有last_inst的情况");
                     let succ_labels: Vec<_> = self
                         .cfg
                         .successors(bidx)

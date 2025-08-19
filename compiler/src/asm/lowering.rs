@@ -1,3 +1,5 @@
+use itertools::Itertools;
+
 use crate::{
     asm::{
         ctx::Lower,
@@ -88,20 +90,29 @@ fn emit_rv_func(vfunc: VirtFunc) -> RvFunc {
     let mut rv_blocks = Vec::new();
 
     // 按CFG顺序处理块
-    for &block_id in vfunc.cfg.block_order() {
-        if let Some(block_data) = vfunc.block_datas.get(&block_id) {
-            // 生成块标签
-            let label = block_id.to_label(vfunc.func_ref);
-
-            // 转换指令
-            // TODO: 需要过滤 mv a1, a1这样的指令
-            let instructions: Vec<RvInst> = block_data.insts.to_vec();
-
-            rv_blocks.push(RvBlock {
-                label,
-                instructions,
-            });
+    let block_order = vfunc
+        .cfg
+        .block_order()
+        .iter()
+        .filter(|block_id| vfunc.block_datas.contains_key(block_id))
+        .cloned()
+        .collect_vec();
+    let labels = block_order
+        .iter()
+        .map(|block_id| block_id.to_label(vfunc.func_ref))
+        .collect_vec();
+    for (i, &block_id) in block_order.iter().enumerate() {
+        let mut instructions: Vec<RvInst> = vfunc.block_datas.get(&block_id).unwrap().insts.clone();
+        // 跳过相邻的块的 j
+        if let Some(MInst::J { label }) = instructions.last() {
+            if i + 1 < labels.len() && *label == labels[i + 1] {
+                instructions.pop();
+            }
         }
+        rv_blocks.push(RvBlock {
+            label: labels[i].clone(),
+            instructions,
+        });
     }
 
     RvFunc {
@@ -264,6 +275,11 @@ fn expand_instructions_and_generate_frame(
                         }
                     }
                 }
+                // 删去 nop
+                MInst::Mv { rd, rs } if *rd == *rs => {}
+                MInst::FmvD { fd, fs } if *fd == *fs => {}
+                MInst::FmvS { fd, fs } if *fd == *fs => {}
+                MInst::Nop => {}
                 _ => {
                     // 处理其他可展开的伪指令（如 Spill/Reload, Li, etc.）
                     if let Some(expanded) = inst

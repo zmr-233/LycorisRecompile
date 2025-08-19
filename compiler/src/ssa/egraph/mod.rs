@@ -11,10 +11,10 @@ pub mod elaborate;
 const REWRITE_ITERS: usize = 100000;
 
 pub fn egraph(func_ctx: &mut FuncContext, core_ctx: &mut CoreContext) -> CEResult<()> {
-    let mut ctx = EgraphCtx::new(func_ctx, core_ctx);
-    ctx.init_egraph()?;
-    eprintln!("{}", ctx);
-    std::process::exit(0);
+    // let mut ctx = EgraphCtx::new(func_ctx, core_ctx);
+    // ctx.init_egraph()?;
+    // eprintln!("{}", ctx);
+    // std::process::exit(0);
     // ctx.saturate()?;
     // ctx.elaborate()?;
     Ok(())
