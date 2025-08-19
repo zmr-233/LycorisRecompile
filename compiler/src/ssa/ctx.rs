@@ -208,8 +208,8 @@ impl FuncContext {
         expander.run();
 
         // 循环变量提取
-        self.intraproc_analyses(core_ctx)?;
-        super::opts2::licm(self, core_ctx)?;
+        // self.intraproc_analyses(core_ctx)?;
+        // super::opts2::licm(self, core_ctx)?;
 
         self.intraproc_analyses(core_ctx)?;
         egraph(self, core_ctx)?;
