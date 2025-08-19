@@ -59,6 +59,19 @@ pub struct Settings {
 
     /// 阶段特定设置
     pub stage_settings: StageSettings,
+    
+    /// 寄存器分配调试选项
+    pub reg_alloc_debug: RegAllocDebugOptions,
+}
+
+/// 寄存器分配调试选项
+#[derive(Debug, Clone)]
+pub struct RegAllocDebugOptions {
+    pub debug_comments: bool,
+    pub skip_spill: bool,
+    pub skip_irc: bool,
+    pub debug_irc: bool,
+    pub skip_finalize: bool,
 }
 
 fn default_rust_log() -> String {
@@ -101,6 +114,14 @@ impl TryFrom<CompilerArgs> for Settings {
             }
         };
 
+        let reg_alloc_debug = RegAllocDebugOptions {
+            debug_comments: args.debug_comments,
+            skip_spill: args.skip_spill,
+            skip_irc: args.skip_irc,
+            debug_irc: args.debug_irc,
+            skip_finalize: args.skip_finalize,
+        };
+
         Ok(Settings {
             rust_log: default_rust_log(),
             inter_result_dir: None,
@@ -110,6 +131,7 @@ impl TryFrom<CompilerArgs> for Settings {
             stage,
             optimizations,
             stage_settings,
+            reg_alloc_debug,
         })
     }
 }

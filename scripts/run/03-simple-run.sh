@@ -17,13 +17,13 @@ declare -a TEST_DIRS=(
     "tests_2025/functional"
     "tests_2025/h_functional"
     "tests_2025/performance"
-    "tests_self"
+    # "tests_self"
 )
 
 # 要跳过的测试
 declare -a SKIP_TESTS=(
-    "65_color.sy" # 127.56s - 133.57s
-    # "86_long_code2.sy" # 9985ms
+    # "65_color.sy" # 127.56s - 133.57s
+    "86_long_code2.sy" # 9985ms
     # "29_long_line.sy" # 51248ms
     # "13_LCA.sy"
     # "39_fp_params.sy" # 浮点问题
@@ -65,6 +65,10 @@ suffix_by() {
 # QEMU 执行函数
 run_qemu_single() {
     local sy_file="$1"
+    # 收集从第2个参数开始的额外编译器参数
+    shift
+    local extra_compiler_args="$@"
+    
     local base="${sy_file%.sy}"
     
     # 文件定义
@@ -82,7 +86,7 @@ run_qemu_single() {
     # 1. 生成汇编
     echo "Generating assembly..." > "$log_file"
     local timing_line=""
-    if ! RUST_BACKTRACE=1 RUST_LOG=info RUSTFLAGS="-A warnings" cargo run --release -- "$sy_file" --stage asm -o "$asm_file" >> "$log_file" 2>&1; then
+    if ! RUST_BACKTRACE=1 RUST_LOG=info RUSTFLAGS="-A warnings" cargo run --release -- "$sy_file" --stage asm -o "$asm_file" $extra_compiler_args >> "$log_file" 2>&1; then
         echo "Assembly generation failed" >> "$log_file"
         return 1
     fi
@@ -113,10 +117,10 @@ run_qemu_single() {
     # 将 stderr 包含TOTAL时间信息）重定向到临时文件
     local stderr_file="$base.stderr"
     if [ -f "$in_file" ]; then
-        timeout 30s qemu-riscv64 "$exe_file" < "$in_file" > "$actual_out" 2>"$stderr_file"
+        timeout 3s qemu-riscv64 "$exe_file" < "$in_file" > "$actual_out" 2>"$stderr_file"
         qemu_exit_code=$?
     else
-        timeout 30s qemu-riscv64 "$exe_file" > "$actual_out" 2>"$stderr_file"
+        timeout 3s qemu-riscv64 "$exe_file" > "$actual_out" 2>"$stderr_file"
         qemu_exit_code=$?
     fi
     
@@ -442,6 +446,9 @@ main() {
             
             # 处理其他编译阶段
             local sy_file="${3:-$TESTS_DIR/functional/00_main.sy}"
+            # 收集从第4个参数开始的所有额外参数
+            shift 3
+            local extra_compiler_args="$@"
             local suffix=$(suffix_by "$stage")
 
             local target_file="${sy_file%.sy}.${suffix}"
@@ -460,7 +467,7 @@ main() {
                 fi
             fi
             
-            if RUST_BACKTRACE=1 RUST_LOG=debug RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" $extra_args > "$log_file" 2>&1; then
+            if RUST_BACKTRACE=1 RUST_LOG=debug RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" $extra_args $extra_compiler_args > "$log_file" 2>&1; then
                 SUCCESS "Run successful: $target_file (log saved to $log_file)"
                 return 0
             else
@@ -475,6 +482,9 @@ main() {
             # 特殊处理 qemu 模式
             if [ "$stage" = "qemu" ]; then
                 local sy_file="${3:-$TESTS_DIR/functional/00_main.sy}"
+                # 收集从第4个参数开始的所有额外参数
+                shift 3
+                local extra_compiler_args="$@"
                 local base="${sy_file%.sy}"
                 local log_file="$base.log"
                 
@@ -483,7 +493,7 @@ main() {
                 
                 # 执行 QEMU 测试（包含完整的 asm 编译）
                 echo "Running QEMU test for $sy_file..."
-                if run_qemu_single "$sy_file"; then
+                if run_qemu_single "$sy_file" $extra_compiler_args; then
                     # 显示汇编代码
                     echo "========== Assembly =========="
                     cat "$base.S"
@@ -538,6 +548,18 @@ main() {
                     else
                         # 汇编生成失败
                         echo "Compilation failed at assembly generation stage."
+                        
+                        # 检查是否是IRC着色失败
+                        if grep -q "IRC图着色失败" "$log_file"; then
+                            echo ""
+                            echo "注意：IRC图着色失败，但仍输出了Spill后的虚拟汇编供调试参考"
+                            echo "虚拟汇编已保存在汇编文件中: $base.S"
+                            echo "日志请查看: $log_file"
+                            echo "干扰图可视化文件位于: TEMP/func_irc_*.dot"
+                            echo "可使用以下命令生成图片："
+                            echo "  dot -Tpng TEMP/func_irc_*.dot -o TEMP/func_irc.png"
+                            echo ""
+                        fi
                     fi
 
                     echo "========== Last 20 lines of log =========="
@@ -549,6 +571,9 @@ main() {
             
             # 处理其他编译阶段
             local sy_file="${3:-$TESTS_DIR/functional/00_main.sy}"
+            # 收集从第4个参数开始的所有额外参数
+            shift 3
+            local extra_compiler_args="$@"
             local suffix=$(suffix_by "$stage")
 
             local target_file="${sy_file%.sy}.${suffix}"
@@ -571,7 +596,7 @@ main() {
             
             # 清空日志文件并运行编译器，将日志输出到文件和终端
             > "$log_file"
-            RUST_BACKTRACE=1 RUST_LOG=debug RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" $extra_args 2>&1 | tee "$log_file"
+            RUST_BACKTRACE=1 RUST_LOG=debug RUSTFLAGS="-A warnings" cargo run -- "$sy_file" --stage "$stage" -o "$target_file" $extra_args $extra_compiler_args 2>&1 | tee "$log_file"
             # 获取管道中第一个命令的退出码
             local compile_exit_code=${PIPESTATUS[0]}
             

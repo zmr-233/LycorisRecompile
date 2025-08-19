@@ -31,7 +31,13 @@ fn main() {
     let mut pipeline = CompilerPipeline::new(settings);
     // println!("[PIPELINE] {pipeline:#?}");
     match pipeline.run() {
-        Ok(_ctx) => {
+        Ok(ctx) => {
+            // 检查IRC失败标志
+            if ctx.irc_failed {
+                eprintln!("⚠️⚠️⚠️编译终止：IRC图着色失败");
+                eprintln!("虚拟汇编已输出到.S文件供调试参考");
+                std::process::exit(1);
+            }
             // 成功执行
         }
         Err(e) => {

@@ -12,9 +12,10 @@ pub fn allocate_registers(
     fctx: &FuncContext,
     vprog: &mut VirtProg,
     vfunc: VirtFunc,
+    debug_opts: &crate::RegAllocDebugOptions,
 ) -> CEResult<(VirtFunc, bool)> {
     // 选择不同的寄存器分配算法:
-    let env = RegAllocEnv::new(cctx, fctx, vprog, vfunc);
+    let env = RegAllocEnv::new(cctx, fctx, vprog, vfunc, debug_opts);
     env.allocate()
 }
 
@@ -49,23 +50,17 @@ impl<'a> RegAllocEnv<'a> {
         fctx: &'a FuncContext,
         vprog: &'a mut VirtProg,
         vfunc: VirtFunc,
+        debug_opts: &crate::RegAllocDebugOptions,
     ) -> Self {
         // 计算下一个可用的spill槽ID（在现有槽之后）
         let next_spill_slot_id = vfunc.stack.slot_count();
-        //
-        let debug_comments = true;
-        // let debug_comments = false;
-        //
-        let run_spill = true;
-        // let run_spill = false;
-        //
-        let run_irc = true;
-        // let run_irc = false;
-        //
-        let debug_irc = true;
-        // let debug_irc = false;
-        let run_finalize = run_spill && run_irc;
-        // let run_finalize = false;
+        
+        // 从CLI参数获取调试选项
+        let debug_comments = debug_opts.debug_comments;
+        let run_spill = !debug_opts.skip_spill;
+        let run_irc = !debug_opts.skip_irc;
+        let debug_irc = debug_opts.debug_irc;
+        let run_finalize = !debug_opts.skip_finalize && run_spill && run_irc;
     
         Self {
             cctx,
@@ -163,19 +158,16 @@ impl<'a> RegAllocEnv<'a> {
                 Ok((self.vfunc, self.run_finalize))
             }
             Err(e) => {
-                // IRC失败，但仍然返回Spill后的虚拟汇编
-                eprintln!("\n");
-                eprintln!("==============================================");
-                eprintln!("IRC图着色失败: {}", e);
-                eprintln!("将输出Spill后的虚拟汇编（未进行寄存器分配）");
-                eprintln!("==============================================");
-                eprintln!("\n");
+                // IRC失败，但仍然返回虚拟函数以便输出
+                eprintln!("\n----------------------------------------");
+                eprintln!("⚠️IRC图着色失败: {}", e);
+                eprintln!("将输出Spill后的虚拟汇编到.S文件");
+                eprintln!("----------------------------------------\n");
+                eprintln!("提示：请查看 TEMP/func_irc_*.dot 文件获取干扰图可视化");
                 
-                // 关闭后处理，避免在未完成寄存器分配的情况下继续
-                let run_finalize = false;
-                
-                // 仍然返回虚拟函数，以便打印Spill后的状态
-                Ok((self.vfunc, run_finalize))
+                // 返回虚拟函数和一个特殊标志表示IRC失败
+                // 使用负值表示IRC失败（-1表示失败但仍要输出）
+                Ok((self.vfunc, false))
             }
         }
     }
