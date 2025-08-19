@@ -392,7 +392,7 @@ impl RegAllocEnv<'_> {
                                         if live_through_x.len() > CALLEE_SAVED_XREGS_LEN {
                                             call_violations.push(format!(
                                                 "  [Call-Aware违规] 块{:?} 指令[{}]: {:?}\n    跨周期X变量: {} > callee-saved: {}\n    跨周期变量: {:?}",
-                                                block_id, inst_idx, inst, 
+                                                block_id, inst_idx, inst,
                                                 live_through_x.len(), CALLEE_SAVED_XREGS_LEN,
                                                 live_through_x
                                             ));
@@ -539,7 +539,7 @@ impl RegAllocEnv<'_> {
                                         if live_through_f.len() > CALLEE_SAVED_FREGS_LEN {
                                             call_violations.push(format!(
                                                 "  [Call-Aware违规] 块{:?} 指令[{}]: {:?}\n    跨周期F变量: {} > callee-saved: {}\n    跨周期变量: {:?}",
-                                                block_id, inst_idx, inst, 
+                                                block_id, inst_idx, inst,
                                                 live_through_f.len(), CALLEE_SAVED_FREGS_LEN,
                                                 live_through_f
                                             ));

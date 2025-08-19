@@ -203,14 +203,13 @@ impl FuncContext {
     /// 阶段2优化
     pub fn optimize_phase2(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         // 地址计算展开为低级计算
+        self.intraproc_analyses(core_ctx)?;
         let expander = super::opts2::AddressExpander::new(&mut self.func, core_ctx, &self.domtree);
         expander.run();
-        self.intraproc_analyses(core_ctx)?;
 
         // 循环变量提取
-        // let _ = super::opts2::licm(self, core_ctx);
         self.intraproc_analyses(core_ctx)?;
-        let _ = super::opts2::licm(self, core_ctx);
+        super::opts2::licm(self, core_ctx)?;
 
         self.intraproc_analyses(core_ctx)?;
         egraph(self, core_ctx)?;

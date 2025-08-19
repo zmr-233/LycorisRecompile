@@ -29,8 +29,6 @@ log = "0.4.27"
 env_logger = "0.11.8"
 itertools = "0.14.0"
 refkey-utils = { path = "../crates/refkey-utils" }
-
-[dev-dependencies]
 indoc = "2.0.6"
 
 [[bin]]

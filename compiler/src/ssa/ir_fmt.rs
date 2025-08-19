@@ -81,7 +81,7 @@ impl<'a> FunctionFormatter<'a> {
     }
 
     /// 格式化类型
-    fn format_type(&self, ty: &Type) -> String {
+    pub fn format_type(&self, ty: &Type) -> String {
         match ty {
             Type::Unit => "unit".to_string(),
             Type::Bool => "bool".to_string(),
@@ -109,7 +109,7 @@ impl<'a> FunctionFormatter<'a> {
     }
 
     /// 格式化值
-    fn format_value(&self, value: Value) -> String {
+    pub fn format_value(&self, value: Value) -> String {
         let data = self.func.dfg.valuedata(value);
         match data {
             ValueData::Const { c, .. } => format!("{}", c),
