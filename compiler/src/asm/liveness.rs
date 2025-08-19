@@ -303,8 +303,10 @@ impl<'a> LivenessAnalyzer<'a> {
                     for &succ in &node.successors {
                         if let Some(succ_next_use) = self.analysis.next_use.get(&succ) {
                             for (reg, dist) in &succ_next_use.entry_next_use {
-                                // FIX: 控制流上直接继承后继块入口的距离，不在边界上增加
-                                let new_dist = *dist;
+                                // 正确实现：跨越块边界时距离必须增加
+                                // 这是反向数据流分析的基本原则：
+                                // 从后继块入口回溯到当前块出口，距离离使用点更远了
+                                let new_dist = dist.increment();
                                 exit_next_use
                                     .entry(*reg)
                                     .and_modify(|d: &mut NextUseDistance| *d = (*d).min(new_dist))
