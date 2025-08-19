@@ -1420,32 +1420,6 @@ impl RegAllocEnv<'_> {
                             _ => {} // 不同类型的寄存器不冲突
                         }
                     }
-
-                    // 2. [修复] 对于非move指令，Def还干扰所有Use寄存器
-                    if !is_move {
-                        for &use_reg in &uses {
-                            // 只添加同类型寄存器之间的干扰边
-                            match (def, use_reg) {
-                                (Reg::VX(_) | Reg::X(_), Reg::VX(_) | Reg::X(_)) => {
-                                    if let (Some(def_x), Some(use_x)) = (
-                                        <XReg as IRCNode>::try_from_reg(def),
-                                        <XReg as IRCNode>::try_from_reg(use_reg),
-                                    ) {
-                                        irc_x.add_edge(def_x, use_x);
-                                    }
-                                }
-                                (Reg::VF(_) | Reg::F(_), Reg::VF(_) | Reg::F(_)) => {
-                                    if let (Some(def_f), Some(use_f)) = (
-                                        <FReg as IRCNode>::try_from_reg(def),
-                                        <FReg as IRCNode>::try_from_reg(use_reg),
-                                    ) {
-                                        irc_f.add_edge(def_f, use_f);
-                                    }
-                                }
-                                _ => {} // 不同类型的寄存器不冲突
-                            }
-                        }
-                    }
                 }
 
                 // 更新活跃集合

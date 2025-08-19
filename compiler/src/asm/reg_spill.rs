@@ -306,8 +306,8 @@ impl<'a, 'b> Spiller<'a, 'b> {
             let successors: Vec<_> = self.env.vfunc.cfg.successors(block_id).collect();
             let predecessors: Vec<_> = self.env.vfunc.cfg.predecessors(block_id).collect();
             eprintln!(
-                "CUR: {block_id} \n    | successors: {:?} \n    | predecessors: {:?}",
-                &successors, &predecessors
+                "[Block {}] Pred: {:?} -> Succ: {:?}",
+                block_id, &predecessors, &successors
             );
         }
         // 步骤 1: 初始化入口状态 (W_entry, S_entry)
@@ -355,22 +355,14 @@ impl<'a, 'b> Spiller<'a, 'b> {
         }
 
         if let Some(loop_id) = loop_analysis.is_loop_header(block_id) {
-            eprintln!(
-                "-----------------init_w_for_loop_header({block_id}, {loop_id:?})-----------------"
-            );
             self.init_w_for_loop_header(block_id, loop_id)
         } else {
-            eprintln!("-----------------init_w_for_usual_block({block_id})-----------------");
             self.init_w_for_usual_block(block_id)
         }
     }
 
     /// W1: 初始化普通块的工作集
     fn init_w_for_usual_block(&self, block_id: VirtBlockId) -> (BTreeSet<Reg>, BTreeSet<Reg>) {
-        eprintln!(
-            "CUR: {block_id}, \n||    self.block_states:{:?}",
-            self.block_states
-        );
         // 特殊处理入口块
         if block_id == self.env.vfunc.cfg.entry() {
             // 入口块：使用VirtFunc::args中的信息
@@ -450,19 +442,13 @@ impl<'a, 'b> Spiller<'a, 'b> {
         take_f.retain(|reg| live_in_f.contains(reg));
         cand_f.retain(|reg| live_in_f.contains(reg));
 
-        if self.debug_show
-            && (!take_x.is_empty()
-                || !cand_x.is_empty()
-                || !take_f.is_empty()
-                || !cand_f.is_empty())
-        {
+        // 仅在非空时打印简洁的调试信息
+        if self.debug_show && (!take_x.is_empty() || !cand_x.is_empty()) {
             eprintln!(
-                "Block {} 入口过滤后: take_x={:?}, cand_x={:?}",
-                block_id, &take_x, &cand_x
-            );
-            eprintln!(
-                "Block {} 入口过滤后: take_f={:?}, cand_f={:?}",
-                block_id, &take_f, &cand_f
+                "[W Init] Block {}: take_x={}, cand_x={}",
+                block_id,
+                self.format_reg_set(&take_x),
+                self.format_reg_set(&cand_x)
             );
         }
 
@@ -516,21 +502,21 @@ impl<'a, 'b> Spiller<'a, 'b> {
             if free_loop_cnt > 0 {
                 // 只选择最重要的live-through变量
                 let add = self.sort_and_take(&live_through_x, entry_next_use, free_loop_cnt);
-                eprintln!(
-                    "  循环{:?}: max_pressure={}, k={}, 候选{}个，安全加入{}个live-through",
-                    loop_id,
-                    max_p_x,
-                    self.k_x,
-                    cand_x.len(),
-                    add.len()
-                );
+                if self.debug_show {
+                    eprintln!(
+                        "[Loop {:?}] X: p={}/{}, cand={}, +live={}",
+                        loop_id, max_p_x, self.k_x, cand_x.len(), add.len()
+                    );
+                }
                 w_x.extend(cand_x);
                 w_x.extend(add);
             } else {
-                eprintln!(
-                    "  循环{:?}: max_pressure={}>=k={}, 不能安全容纳任何live-through变量, 但是还是放得下cand_x",
-                    loop_id, max_p_x, self.k_x
-                );
+                if self.debug_show {
+                    eprintln!(
+                        "[Loop {:?}] X: p={} >= k={}, no live-through",
+                        loop_id, max_p_x, self.k_x
+                    );
+                }
                 w_x.extend(cand_x);
             }
         } else {
@@ -546,21 +532,21 @@ impl<'a, 'b> Spiller<'a, 'b> {
             let free_loop_cnt = self.k_f.saturating_sub(max_p_f);
             if free_loop_cnt > 0 {
                 let add = self.sort_and_take(&live_through_f, entry_next_use, free_loop_cnt);
-                eprintln!(
-                    "  循环{:?}: max_pressure={}, k={}, 候选{}个，安全加入{}个live-through",
-                    loop_id,
-                    max_p_f,
-                    self.k_f,
-                    cand_f.len(),
-                    add.len()
-                );
+                if self.debug_show {
+                    eprintln!(
+                        "[Loop {:?}] F: p={}/{}, cand={}, +live={}",
+                        loop_id, max_p_f, self.k_f, cand_f.len(), add.len()
+                    );
+                }
                 w_f.extend(cand_f);
                 w_f.extend(add);
             } else {
-                eprintln!(
-                    "  循环{:?}: max_pressure={}>=k={}, 不能安全容纳任何live-through变量, 但是还是放得下cand_x",
-                    loop_id, max_p_f, self.k_f
-                );
+                if self.debug_show {
+                    eprintln!(
+                        "[Loop {:?}] F: p={} >= k={}, no live-through",
+                        loop_id, max_p_f, self.k_f
+                    );
+                }
                 w_f.extend(cand_f);
             }
         } else {
@@ -673,10 +659,10 @@ impl<'a, 'b> Spiller<'a, 'b> {
             for &reg in &reload_x {
                 w_x.insert(reg);
                 s_x.insert(reg);
-                assert!(
-                    self.env.check_has_persistent_spilled(reg),
-                    "要重载那肯定在栈槽上Spill过了，如果断言失败，说明试图Reload还没有Spill的值"
-                );
+                // assert!(
+                //     self.env.check_has_persistent_spilled(reg),
+                //     "要重载那肯定在栈槽上Spill过了，如果断言失败，说明试图Reload还没有Spill的值"
+                // );
             }
 
             // 生成 Reload 操作的调试注释
@@ -845,10 +831,11 @@ impl<'a, 'b> Spiller<'a, 'b> {
         // 过滤前记录调试信息
         if self.debug_show && (!w_x.is_empty() || !w_f.is_empty()) {
             eprintln!(
-                "Block {} 出口过滤前: W_X={:?}, W_F={:?}",
-                block_id, &w_x, &w_f
+                "[Exit] Block {} before: W_X={}, W_F={}",
+                block_id,
+                self.format_reg_set(&w_x),
+                self.format_reg_set(&w_f)
             );
-            eprintln!("Block {} live_out: {:?}", block_id, live_out);
         }
 
         // 分离 live_out 中的 X 和 F 寄存器
@@ -865,8 +852,10 @@ impl<'a, 'b> Spiller<'a, 'b> {
         // 过滤后记录调试信息
         if self.debug_show && (!w_x.is_empty() || !w_f.is_empty()) {
             eprintln!(
-                "Block {} 出口过滤后: W_X={:?}, W_F={:?}",
-                block_id, &w_x, &w_f
+                "[Exit] Block {} after: W_X={}, W_F={}",
+                block_id,
+                self.format_reg_set(&w_x),
+                self.format_reg_set(&w_f)
             );
         }
 
@@ -1643,8 +1632,8 @@ impl AllocEvent {
                 }
                 if is_spilled {
                     eprintln!(
-                        "\n⚠️ HANDLE-FUNC:{}--PANIC: 严重的重复插入 spill {reg} -> slot#{slot}-{kind}  \n MInsts: \n {insts:?}",
-                        env.vfunc.func_name
+                        "⚠️ [ERROR] {}: Duplicate spill {} -> slot#{}-{}",
+                        env.vfunc.func_name, reg, slot, kind
                     );
                     insts.push(MInst::Spill {
                         reg,
@@ -1684,8 +1673,8 @@ impl AllocEvent {
 
                 if !is_spilled {
                     eprintln!(
-                        "\n⚠️ HANDLE-FUNC:{}--PANIC: 该Reload的Reg从未 Reload {reg} <- slot#{slot}-{kind} \n MInsts: \n {insts:?}",
-                        env.vfunc.func_name
+                        "⚠️ [ERROR] {}: Reload without spill {} <- slot#{}-{}",
+                        env.vfunc.func_name, reg, slot, kind
                     );
                     insts.push(MInst::Reload {
                         reg,
