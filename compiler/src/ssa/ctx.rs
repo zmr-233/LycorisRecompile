@@ -223,6 +223,8 @@ impl FuncContext {
         // 常量块参数移除 -- 可能真正的位置应该放在Opts2
         self.intraproc_analyses(core_ctx)?;
         super::opts1::remove_const_phi(&mut self.func, core_ctx, &self.cfg, &self.domtree)?;
+
+        Ok(())
     }
 
     /// 阶段2优化

@@ -326,7 +326,7 @@ pub fn remove_const_phi(
 
         // 2) 重建新的形参列表（renumber）
         let mut new_params: Vec<Value> = Vec::new();
-        let mut old_to_new: HashMap<Value, Value> = HashMap::new();
+        let mut old_to_new: BTreeMap<Value, Value> = BTreeMap::new();
 
         for (idx, &(formal, ty)) in summary.formals.iter().enumerate() {
             if keep[idx] {
