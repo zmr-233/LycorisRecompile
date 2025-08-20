@@ -171,6 +171,31 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                             }
                         }
                     }
+                    // 块参数可能包含全局符号
+                    InstructionData::Jump { target } => {
+                        for &arg in &self.func.dfg.value_vecs[target.args] {
+                            if let ValueData::GlobalSymbol { sym, .. } =
+                                self.func.dfg.valuedata(arg)
+                            {
+                                record_global_use(*sym);
+                            }
+                        }
+                    }
+                    InstructionData::Brif { cond, targets } => {
+                        if let ValueData::GlobalSymbol { sym, .. } = self.func.dfg.valuedata(*cond)
+                        {
+                            record_global_use(*sym);
+                        }
+                        for target in targets {
+                            for &arg in &self.func.dfg.value_vecs[target.args] {
+                                if let ValueData::GlobalSymbol { sym, .. } =
+                                    self.func.dfg.valuedata(arg)
+                                {
+                                    record_global_use(*sym);
+                                }
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -363,7 +388,9 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                     | InstructionData::GlobalScalarGet { .. }
                     | InstructionData::GlobalScalarSet { .. }
                     | InstructionData::Call { .. }
-                    | InstructionData::ReturnCall { .. } => {
+                    | InstructionData::ReturnCall { .. }
+                    | InstructionData::Jump { .. }
+                    | InstructionData::Brif { .. } => {
                         instructions_to_process.push((block, inst, *inst_data));
                     }
                     _ => {}
@@ -415,6 +442,12 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                 }
                 InstructionData::ReturnCall { func, args } => {
                     Self::expand_return_call(&mut cursor, inst, func, args, state);
+                }
+                InstructionData::Jump { target } => {
+                    Self::expand_jump(&mut cursor, inst, target, state)
+                }
+                InstructionData::Brif { cond, targets } => {
+                    Self::expand_brif(&mut cursor, inst, cond, targets, state)
                 }
                 _ => {}
             }
@@ -1111,6 +1144,205 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
                 args: new_args_vec,
             };
         }
+    }
+
+    fn expand_jump(
+        cursor: &mut FuncCursor,
+        inst: Inst,
+        target: BlockCall,
+        state: &mut ExpanderState,
+    ) {
+        let original_args = cursor.func.dfg.value_vecs[target.args].clone();
+        let mut new_args = Vec::new();
+        let mut needs_update = false;
+
+        // 处理每个参数，需要成对处理指针和令牌
+        let mut i = 0;
+        while i < original_args.len() {
+            let arg = original_args[i];
+            let resolved_arg = Self::resolve_value(arg, state);
+
+            // 检查是否是全局符号
+            let value_data = *cursor.func.dfg.valuedata(resolved_arg);
+            if let ValueData::GlobalSymbol { sym, ty } = value_data {
+                if matches!(ty, Type::ArrayPtr { .. }) {
+                    needs_update = true;
+
+                    // 检查下一个参数是否是对应的内存令牌
+                    if i + 1 < original_args.len() {
+                        let next_arg = original_args[i + 1];
+                        let resolved_next = Self::resolve_value(next_arg, state);
+                        let next_data = *cursor.func.dfg.valuedata(resolved_next);
+
+                        if let ValueData::GlobalSymbol {
+                            sym: next_sym,
+                            ty: next_ty,
+                        } = next_data
+                        {
+                            if next_sym == sym && matches!(next_ty, Type::MemToken) {
+                                // 找到配对的令牌，使用get_base_address获取实际的地址和令牌
+                                let (addr, token) = Self::get_base_address(
+                                    cursor,
+                                    resolved_arg,
+                                    resolved_next,
+                                    state,
+                                );
+                                new_args.push(addr);
+                                new_args.push(token);
+                                i += 2; // 跳过下一个参数
+                                continue;
+                            }
+                        }
+                    }
+
+                    // 如果没有找到配对的令牌，尝试从缓存获取
+                    if let Some(&(cached_addr, _)) = state.global_addr_cache.get(&sym) {
+                        new_args.push(cached_addr);
+                    } else {
+                        // 没有配对令牌，创建一个虚拟令牌来调用get_base_address
+                        let dummy_token = resolved_arg; // 使用自身作为虚拟令牌
+                        let (addr, _) =
+                            Self::get_base_address(cursor, resolved_arg, dummy_token, state);
+                        new_args.push(addr);
+                    }
+                } else if matches!(ty, Type::MemToken) {
+                    needs_update = true;
+
+                    // 对于单独的内存令牌，从缓存获取
+                    if let Some(&(_, cached_token)) = state.global_addr_cache.get(&sym) {
+                        new_args.push(cached_token);
+                    } else {
+                        // 如果缓存中没有，创建地址和令牌
+                        // 这种情况比较特殊，通常不应该发生
+                        let dummy_ptr = resolved_arg; // 使用自身作为虚拟指针
+                        let (_, token) =
+                            Self::get_base_address(cursor, dummy_ptr, resolved_arg, state);
+                        new_args.push(token);
+                    }
+                } else {
+                    // 其他类型的全局符号保持不变
+                    new_args.push(resolved_arg);
+                }
+            } else {
+                // 非全局符号，直接使用解析后的值
+                new_args.push(resolved_arg);
+            }
+
+            i += 1;
+        }
+
+        if needs_update {
+            let new_args_vec = cursor.func.dfg.value_vecs.insert(new_args);
+            cursor.func.dfg.insts[inst] = InstructionData::Jump {
+                target: BlockCall {
+                    block: target.block,
+                    args: new_args_vec,
+                },
+            };
+        }
+    }
+
+    fn expand_brif(
+        cursor: &mut FuncCursor,
+        inst: Inst,
+        cond: Value,
+        targets: [BlockCall; 2],
+        state: &mut ExpanderState,
+    ) {
+        let new_targets = targets.map(|target| {
+            let original_args = cursor.func.dfg.value_vecs[target.args].clone();
+            let mut new_args = Vec::new();
+            let mut needs_update = false;
+
+            // 处理每个参数，需要成对处理指针和令牌
+            let mut i = 0;
+            while i < original_args.len() {
+                let arg = original_args[i];
+                let resolved_arg = Self::resolve_value(arg, state);
+
+                // 检查是否是全局符号
+                let value_data = *cursor.func.dfg.valuedata(resolved_arg);
+                if let ValueData::GlobalSymbol { sym, ty } = value_data {
+                    if matches!(ty, Type::ArrayPtr { .. }) {
+                        needs_update = true;
+
+                        // 检查下一个参数是否是对应的内存令牌
+                        if i + 1 < original_args.len() {
+                            let next_arg = original_args[i + 1];
+                            let resolved_next = Self::resolve_value(next_arg, state);
+                            let next_data = *cursor.func.dfg.valuedata(resolved_next);
+
+                            if let ValueData::GlobalSymbol {
+                                sym: next_sym,
+                                ty: next_ty,
+                            } = next_data
+                            {
+                                if next_sym == sym && matches!(next_ty, Type::MemToken) {
+                                    // 找到配对的令牌，使用get_base_address获取实际的地址和令牌
+                                    let (addr, token) = Self::get_base_address(
+                                        cursor,
+                                        resolved_arg,
+                                        resolved_next,
+                                        state,
+                                    );
+                                    new_args.push(addr);
+                                    new_args.push(token);
+                                    i += 2; // 跳过下一个参数
+                                    continue;
+                                }
+                            }
+                        }
+
+                        // 如果没有找到配对的令牌，尝试从缓存获取
+                        if let Some(&(cached_addr, _)) = state.global_addr_cache.get(&sym) {
+                            new_args.push(cached_addr);
+                        } else {
+                            // 没有配对令牌，创建一个虚拟令牌来调用get_base_address
+                            let dummy_token = resolved_arg; // 使用自身作为虚拟令牌
+                            let (addr, _) =
+                                Self::get_base_address(cursor, resolved_arg, dummy_token, state);
+                            new_args.push(addr);
+                        }
+                    } else if matches!(ty, Type::MemToken) {
+                        needs_update = true;
+
+                        // 对于单独的内存令牌，从缓存获取
+                        if let Some(&(_, cached_token)) = state.global_addr_cache.get(&sym) {
+                            new_args.push(cached_token);
+                        } else {
+                            // 如果缓存中没有，创建地址和令牌
+                            // 这种情况比较特殊，通常不应该发生
+                            let dummy_ptr = resolved_arg; // 使用自身作为虚拟指针
+                            let (_, token) =
+                                Self::get_base_address(cursor, dummy_ptr, resolved_arg, state);
+                            new_args.push(token);
+                        }
+                    } else {
+                        // 其他类型的全局符号保持不变
+                        new_args.push(resolved_arg);
+                    }
+                } else {
+                    // 非全局符号，直接使用解析后的值
+                    new_args.push(resolved_arg);
+                }
+
+                i += 1;
+            }
+
+            if needs_update {
+                let new_args_vec = cursor.func.dfg.value_vecs.insert(new_args);
+                BlockCall {
+                    block: target.block,
+                    args: new_args_vec,
+                }
+            } else {
+                target
+            }
+        });
+        cursor.func.dfg.insts[inst] = InstructionData::Brif {
+            cond,
+            targets: new_targets,
+        };
     }
 
     /// 应用所有值的别名映射
