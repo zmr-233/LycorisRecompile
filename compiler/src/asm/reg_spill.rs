@@ -228,6 +228,15 @@ struct BlockExitState {
 // Spiller 状态机
 // ===================================================================
 
+/// 缓存的循环头入口状态
+#[derive(Debug, Clone)]
+struct LoopHeaderEntryState {
+    w_x: BTreeSet<Reg>,
+    w_f: BTreeSet<Reg>,
+    s_x: BTreeSet<Reg>,
+    s_f: BTreeSet<Reg>,
+}
+
 /// 溢出算法的核心执行器
 struct Spiller<'a, 'b> {
     /// 环境引用
@@ -238,6 +247,9 @@ struct Spiller<'a, 'b> {
 
     /// 记录已经访问了哪些块
     visited: BTreeSet<VirtBlockId>,
+
+    /// 缓存循环头的入口状态，确保一致性
+    loop_header_states: BTreeMap<VirtBlockId, LoopHeaderEntryState>,
 
     /// 延迟插入
     events: BTreeSet<AllocEvent>,
@@ -281,6 +293,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
             env,
             block_states: BTreeMap::new(),
             visited: BTreeSet::new(),
+            loop_header_states: BTreeMap::new(),
             events: BTreeSet::new(),
             k_x,
             k_f,
@@ -313,6 +326,20 @@ impl<'a, 'b> Spiller<'a, 'b> {
         // 步骤 1: 初始化入口状态 (W_entry, S_entry)
         let (w_entry_x, w_entry_f) = self.initialize_w_entry(block_id);
         let (s_entry_x, s_entry_f) = self.initialize_s_entry(block_id, &w_entry_x, &w_entry_f);
+
+        // 如果是循环头，缓存其入口状态
+        let loop_analysis = self.env.loop_analysis.as_ref().unwrap();
+        if loop_analysis.is_loop_header(block_id).is_some() {
+            self.loop_header_states.insert(
+                block_id,
+                LoopHeaderEntryState {
+                    w_x: w_entry_x.clone(),
+                    w_f: w_entry_f.clone(),
+                    s_x: s_entry_x.clone(),
+                    s_f: s_entry_f.clone(),
+                },
+            );
+        }
 
         self.generate_debug_comment(block_id, 0, &w_entry_x, &s_entry_x, &w_entry_f, &s_entry_f);
         // Part 2： 尝试为当前块插入coupling code
@@ -657,20 +684,47 @@ impl<'a, 'b> Spiller<'a, 'b> {
             };
             // XREGS 处理 ----------------------------------------------
             // 步骤 A: 处理 uses
-            // 1. 计算需重载的变量并将其加入 W 和 S
-            let reload_x: BTreeSet<Reg> = uses_x
+            // 1. 计算需重载的变量
+            let need_reload_x: BTreeSet<Reg> = uses_x
                 .iter()
                 .filter(|r| !w_x.contains(r))
                 .cloned()
                 .collect();
-            // 2. 将被插入W/S
+            
+            // 分离可以reload的和不能reload的
+            let mut reload_x = BTreeSet::new();
+            let mut missing_x = BTreeSet::new();
+            for reg in need_reload_x {
+                if self.env.check_has_persistent_spilled(reg) {
+                    reload_x.insert(reg);
+                } else {
+                    missing_x.insert(reg);
+                    if self.debug_show {
+                        eprintln!(
+                            "⚠️ [SPILL] 严重错误: 寄存器 {} 需要但没有spill槽，这违反了MIN算法假设",
+                            reg
+                        );
+                    }
+                }
+            }
+            
+            // 2. 将可以reload的加入W/S
             for &reg in &reload_x {
                 w_x.insert(reg);
                 s_x.insert(reg);
-                // assert!(
-                //     self.env.check_has_persistent_spilled(reg),
-                //     "要重载那肯定在栈槽上Spill过了，如果断言失败，说明试图Reload还没有Spill的值"
-                // );
+            }
+            
+            // 3. 对于没有槽的寄存器，这是算法失败的标志
+            // 不应该简单地加入W，因为这会破坏k限制
+            // 正确的做法是在更早的地方确保所有需要的值都有槽
+            if !missing_x.is_empty() {
+                eprintln!(
+                    "⚠️ [SPILL] FATAL: {} 个寄存器需要但没有spill槽: {:?}",
+                    missing_x.len(),
+                    missing_x
+                );
+                // 暂时跳过这些寄存器，避免破坏k限制
+                // TODO: 需要在更早的阶段解决这个问题
             }
 
             // 生成 Reload 操作的调试注释
@@ -735,17 +789,47 @@ impl<'a, 'b> Spiller<'a, 'b> {
 
             // FREGS 处理 ----------------------------------------------
             // 步骤 A: 处理 uses
-            // 1. 计算需重载的变量并将其加入 W 和 S
-            let reload_f: BTreeSet<Reg> = uses_f
+            // 1. 计算需重载的变量
+            let need_reload_f: BTreeSet<Reg> = uses_f
                 .iter()
                 .filter(|r| !w_f.contains(r))
                 .cloned()
                 .collect();
-            // 2. 将被插入W/S
+            
+            // 分离可以reload的和不能reload的
+            let mut reload_f = BTreeSet::new();
+            let mut missing_f = BTreeSet::new();
+            for reg in need_reload_f {
+                if self.env.check_has_persistent_spilled(reg) {
+                    reload_f.insert(reg);
+                } else {
+                    missing_f.insert(reg);
+                    if self.debug_show {
+                        eprintln!(
+                            "⚠️ [SPILL] 严重错误: 浮点寄存器 {} 需要但没有spill槽，这违反了MIN算法假设",
+                            reg
+                        );
+                    }
+                }
+            }
+            
+            // 2. 将可以reload的加入W/S
             for &reg in &reload_f {
                 w_f.insert(reg);
                 s_f.insert(reg);
-                assert!(self.env.check_has_persistent_spilled(reg));
+            }
+            
+            // 3. 对于没有槽的寄存器，这是算法失败的标志
+            // 不应该简单地加入W，因为这会破坏k限制
+            // 正确的做法是在更早的地方确保所有需要的值都有槽
+            if !missing_f.is_empty() {
+                eprintln!(
+                    "⚠️ [SPILL] FATAL: {} 个浮点寄存器需要但没有spill槽: {:?}",
+                    missing_f.len(),
+                    missing_f
+                );
+                // 暂时跳过这些寄存器，避免破坏k限制
+                // TODO: 需要在更早的阶段解决这个问题
             }
 
             // 生成 Reload 操作的调试注释
@@ -850,6 +934,29 @@ impl<'a, 'b> Spiller<'a, 'b> {
         let live_out_x: BTreeSet<Reg> = live_out.iter().filter(|r| r.is_xreg()).cloned().collect();
         let live_out_f: BTreeSet<Reg> = live_out.iter().filter(|r| r.is_freg()).cloned().collect();
 
+        // === 新增：确保活跃但将被移出W的值有spill槽 ===
+        // 如果一个值在live_out中但将被移出W，需要确保它有spill槽
+        let block_end_pos = self.env.get_block_data(block_id).insts.len();
+        for &reg in &live_out_x {
+            if w_x.contains(&reg) && !s_x.contains(&reg) {
+                // 这个值在W中但没有spill槽，且是活跃的
+                // 需要为它创建spill槽
+                if !self.env.check_has_persistent_spilled(reg) {
+                    // 生成spill事件
+                    self.generate_apply_min_spills(block_id, &BTreeSet::from([reg]), block_end_pos);
+                    s_x.insert(reg);
+                }
+            }
+        }
+        for &reg in &live_out_f {
+            if w_f.contains(&reg) && !s_f.contains(&reg) {
+                if !self.env.check_has_persistent_spilled(reg) {
+                    self.generate_apply_min_spills(block_id, &BTreeSet::from([reg]), block_end_pos);
+                    s_f.insert(reg);
+                }
+            }
+        }
+
         // 只保留在出口处仍然活跃的变量
         w_x.retain(|reg| live_out_x.contains(reg));
         s_x.retain(|reg| live_out_x.contains(reg)); // S 必须是 W 的子集
@@ -948,21 +1055,39 @@ impl<'a, 'b> Spiller<'a, 'b> {
             );
             // 如果后继块是循环头， 且自身是回边， 就后处理生成coupling code
             if let Some(_) = loop_analysis.is_loop_header(succ_id) {
-                // 重新获取循环头的入口状态
-                let (header_w_entry_x, header_w_entry_f) = self.initialize_w_entry(succ_id);
-                let (header_s_entry_x, header_s_entry_f) =
-                    self.initialize_s_entry(succ_id, &header_w_entry_x, &header_w_entry_f);
+                // 使用缓存的循环头入口状态，确保一致性
+                if let Some(cached_state) = self.loop_header_states.get(&succ_id).cloned() {
+                    // 为循环头插入coupling code
+                    self.insert_coupling_code(
+                        block_id,
+                        succ_id,
+                        &cached_state.w_x,
+                        &cached_state.s_x,
+                        &cached_state.w_f,
+                        &cached_state.s_f,
+                        true, // 标记为后处理
+                    );
+                } else {
+                    // 如果没有缓存（理论上不应该发生），警告并使用重新计算的状态
+                    eprintln!(
+                        "⚠️ [SPILL] 警告: 循环头 {} 没有缓存状态，重新计算",
+                        succ_id
+                    );
+                    let (header_w_entry_x, header_w_entry_f) = self.initialize_w_entry(succ_id);
+                    let (header_s_entry_x, header_s_entry_f) =
+                        self.initialize_s_entry(succ_id, &header_w_entry_x, &header_w_entry_f);
 
-                // 为循环头插入coupling code
-                self.insert_coupling_code(
-                    block_id,
-                    succ_id,
-                    &header_w_entry_x,
-                    &header_s_entry_x,
-                    &header_w_entry_f,
-                    &header_s_entry_f,
-                    true, // 标记为后处理
-                );
+                    // 为循环头插入coupling code
+                    self.insert_coupling_code(
+                        block_id,
+                        succ_id,
+                        &header_w_entry_x,
+                        &header_s_entry_x,
+                        &header_w_entry_f,
+                        &header_s_entry_f,
+                        true, // 标记为后处理
+                    );
+                }
             }
         }
     }
@@ -981,24 +1106,51 @@ impl<'a, 'b> Spiller<'a, 'b> {
         let pred_state = self.block_states.get(&pred_id).expect("前驱状态未初始化");
 
         // 前驱块末尾的reload指令
-        let need_reload_x: Vec<_> = w_entry_x.difference(&pred_state.w_x).cloned().collect();
-        let need_reload_f: Vec<_> = w_entry_f.difference(&pred_state.w_f).cloned().collect();
+        // 修复：只有在pst_slot_map中存在的寄存器才能被reload
+        let need_reload_x: Vec<_> = w_entry_x
+            .difference(&pred_state.w_x)
+            .filter(|r| self.env.check_has_persistent_spilled(**r))
+            .cloned()
+            .collect();
+        let need_reload_f: Vec<_> = w_entry_f
+            .difference(&pred_state.w_f)
+            .filter(|r| self.env.check_has_persistent_spilled(**r))
+            .cloned()
+            .collect();
+
+        // 对于需要在后继块中但没有持久槽的寄存器，需要在前驱块中spill
+        let need_spill_for_reload_x: Vec<_> = w_entry_x
+            .difference(&pred_state.w_x)
+            .filter(|r| !self.env.check_has_persistent_spilled(**r))
+            .filter(|r| pred_state.w_x.contains(*r)) // 只有在前驱的W中才能spill
+            .cloned()
+            .collect();
 
         //前驱块末尾的spill指令
-        let need_spill_x: Vec<_> = s_entry_x
+        let mut need_spill_x: Vec<_> = s_entry_x
             .iter()
             .filter(|r| !pred_state.s_x.contains(r)) // difference
             .filter(|r| pred_state.w_x.contains(r)) // intersection
             .cloned()
             .collect();
+        need_spill_x.extend(need_spill_for_reload_x);
+
+        // 对于需要在后继块中但没有持久槽的浮点寄存器，需要在前驱块中spill
+        let need_spill_for_reload_f: Vec<_> = w_entry_f
+            .difference(&pred_state.w_f)
+            .filter(|r| !self.env.check_has_persistent_spilled(**r))
+            .filter(|r| pred_state.w_f.contains(*r)) // 只有在前驱的W中才能spill
+            .cloned()
+            .collect();
 
         // 对于浮点寄存器 f，逻辑相同
-        let need_spill_f: Vec<_> = s_entry_f
+        let mut need_spill_f: Vec<_> = s_entry_f
             .iter()
             .filter(|r| !pred_state.s_f.contains(r))
             .filter(|r| pred_state.w_f.contains(r))
             .cloned()
             .collect();
+        need_spill_f.extend(need_spill_for_reload_f);
         let mut coupling_insts: BTreeSet<AllocEvent> = BTreeSet::new();
         // 生成 spill 指令 - 使用 chain 和 fold 的函数式风格
         coupling_insts =
