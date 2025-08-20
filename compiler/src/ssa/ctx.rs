@@ -269,9 +269,9 @@ impl FuncContexts {
         }
 
         // 过程间：执行函数内联
-        // self.interproc_analyses(core_ctx)?;
-        // let mut inliner = super::opts1::Inliner::new(core_ctx, self);
-        // inliner.run()?;
+        self.interproc_analyses(core_ctx)?;
+        let mut inliner = super::opts1::Inliner::new(core_ctx, self);
+        inliner.run()?;
         self.recompute_all_analyses(core_ctx)?;
 
         // ==================== OPTIMIZATIONS 2 ========================

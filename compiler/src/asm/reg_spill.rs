@@ -1620,43 +1620,32 @@ impl AllocEvent {
             if self.is_spill() {
                 if env.debug_comments {
                     insts.push(match alloc_kind {
-                    AllocKind::ApplyMin { bb: block_id, pos } => MInst::Comment {
-                        label: format!(
-                            "SPILL-APPLY-MIN (bb:{block_id}:{pos}) spill {reg} -> slot#{slot}-{kind}"
-                        ),
-                    },
-                    AllocKind::CouplingLoop { cur_bb, insert_bb } => MInst::Comment {
-                        label: format!(
-                            "SPILL-COUPLE-LOOP (cur_bb:{cur_bb},insert_bb:{insert_bb}) spill {reg} -> slot#{slot}-{kind}"
-                        ),
-                    },
-                    AllocKind::CouplingBasic { cur_bb, insert_bb } => MInst::Comment {
-                        label: format!(
-                            "SPILL-COUPLE-BASIC (cur_bb:{cur_bb},insert_bb:{insert_bb}) spill {reg} -> slot#{slot}-{kind}"
-                        ),
-                    },
-                    _ => panic!("不支持的Spill Kind"),
-                });
+                        AllocKind::ApplyMin { bb: block_id, pos } => MInst::Comment {
+                            label: format!(
+                                "SPILL-APPLY-MIN (bb:{block_id}:{pos}) spill {reg} -> slot#{slot}-{kind}"
+                            ),
+                        },
+                        AllocKind::CouplingLoop { cur_bb, insert_bb } => MInst::Comment {
+                            label: format!(
+                                "SPILL-COUPLE-LOOP (cur_bb:{cur_bb},insert_bb:{insert_bb}) spill {reg} -> slot#{slot}-{kind}"
+                            ),
+                        },
+                        AllocKind::CouplingBasic { cur_bb, insert_bb } => MInst::Comment {
+                            label: format!(
+                                "SPILL-COUPLE-BASIC (cur_bb:{cur_bb},insert_bb:{insert_bb}) spill {reg} -> slot#{slot}-{kind}"
+                            ),
+                        },
+                        _ => panic!("不支持的Spill Kind"),
+                    });
                 }
                 if is_spilled {
                     eprintln!(
-                        "⚠️ [ERROR] {}: Duplicate spill {} -> slot#{}-{}",
+                        "[INFO] {}: Duplicate spill {} -> slot#{}-{}",
                         env.vfunc.func_name, reg, slot, kind
                     );
-                    insts.push(MInst::Spill {
-                        reg,
-                        slot: SlotId::invalid(),
-                        kind,
-                    });
                 } else {
                     insts.push(MInst::Spill { reg, slot, kind });
                 }
-
-                // assert!(
-                //     !is_spilled,
-                //     "\n⚠️ HANDLE-FUNC:{}--PANIC: 严重的重复插入 spill {reg} -> slot#{slot}-{kind}  \n MInsts: \n {insts:?}",
-                //     env.vfunc.func_name
-                // );
             } else {
                 if env.debug_comments {
                     insts.push(match alloc_kind {
@@ -1692,11 +1681,6 @@ impl AllocEvent {
                 } else {
                     insts.push(MInst::Reload { reg, slot, kind });
                 }
-                // assert!(
-                //     is_spilled,
-                //     "\n⚠️ HANDLE-FUNC:{}--PANIC: 该Reload的Reg从未 Reload {reg} <- slot#{slot}-{kind} \n MInsts: \n {insts:?}",
-                //     env.vfunc.func_name
-                // );
             }
         } else {
             match self {

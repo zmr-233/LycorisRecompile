@@ -826,7 +826,7 @@ TODO
 ;;;; Rules for comparison operations ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; eq - 相等比较
-(rule 2 (lower (has_type (ty_fit_xreg) (eq x y)))
+(rule 2 (lower (arg1_has_type (ty_fit_xreg) (eq x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -837,7 +837,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; 浮点相等比较
-(rule 1 (lower (has_type (ty_f32 ty) (eq x y)))
+(rule 1 (lower (arg1_has_type (ty_f32 ty) (eq x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -845,7 +845,7 @@ TODO
         (_ Unit (emit (MInst.FeqS dst x_reg y_reg))))
     (InstOutput.OutputReg dst)))
 
-(rule 0 (lower (has_type (ty_f64 ty) (eq x y)))
+(rule 0 (lower (arg1_has_type (ty_f64 ty) (eq x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -854,7 +854,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; ne - 不等比较
-(rule 2 (lower (has_type (ty_fit_xreg) (ne x y)))
+(rule 2 (lower (arg1_has_type (ty_fit_xreg) (ne x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -865,7 +865,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; 浮点不等比较
-(rule 1 (lower (has_type (ty_f32 ty) (ne x y)))
+(rule 1 (lower (arg1_has_type (ty_f32 ty) (ne x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -875,7 +875,7 @@ TODO
         (_ Unit (emit (MInst.Seqz dst tmp))))
     (InstOutput.OutputReg dst)))
 
-(rule 0 (lower (has_type (ty_f64 ty) (ne x y)))
+(rule 0 (lower (arg1_has_type (ty_f64 ty) (ne x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -886,7 +886,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; lt - 小于比较
-(rule 3 (lower (has_type (and (ty_fit_xreg) (ty_fit_signed)) (lt x y)))
+(rule 3 (lower (arg1_has_type (and (ty_fit_xreg) (ty_fit_signed)) (lt x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -894,7 +894,7 @@ TODO
         (_ Unit (emit (MInst.Slt dst x_reg y_reg))))
     (InstOutput.OutputReg dst)))
 
-(rule 2 (lower (has_type (and (ty_fit_xreg) (ty_fit_unsigned)) (lt x y)))
+(rule 2 (lower (arg1_has_type (and (ty_fit_xreg) (ty_fit_unsigned)) (lt x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -903,7 +903,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; 浮点小于比较
-(rule 1 (lower (has_type (ty_f32 ty) (lt x y)))
+(rule 1 (lower (arg1_has_type (ty_f32 ty) (lt x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -911,7 +911,7 @@ TODO
         (_ Unit (emit (MInst.FltS dst x_reg y_reg))))
     (InstOutput.OutputReg dst)))
 
-(rule 0 (lower (has_type (ty_f64 ty) (lt x y)))
+(rule 0 (lower (arg1_has_type (ty_f64 ty) (lt x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -920,7 +920,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; le - 小于等于比较
-(rule 3 (lower (has_type (and (ty_fit_xreg) (ty_fit_signed)) (le x y)))
+(rule 3 (lower (arg1_has_type (and (ty_fit_xreg) (ty_fit_signed)) (le x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -930,7 +930,7 @@ TODO
         (_ Unit (emit (MInst.Seqz dst tmp))))
     (InstOutput.OutputReg dst)))
 
-(rule 2 (lower (has_type (and (ty_fit_xreg) (ty_fit_unsigned)) (le x y)))
+(rule 2 (lower (arg1_has_type (and (ty_fit_xreg) (ty_fit_unsigned)) (le x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -941,7 +941,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; 浮点小于等于比较
-(rule 1 (lower (has_type (ty_f32 ty) (le x y)))
+(rule 1 (lower (arg1_has_type (ty_f32 ty) (le x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -949,7 +949,7 @@ TODO
         (_ Unit (emit (MInst.FleS dst x_reg y_reg))))
     (InstOutput.OutputReg dst)))
 
-(rule 0 (lower (has_type (ty_f64 ty) (le x y)))
+(rule 0 (lower (arg1_has_type (ty_f64 ty) (le x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -958,7 +958,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; gt - 大于比较 (x > y) == (y < x)
-(rule 3 (lower (has_type (and (ty_fit_xreg) (ty_fit_signed)) (gt x y)))
+(rule 3 (lower (arg1_has_type (and (ty_fit_xreg) (ty_fit_signed)) (gt x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -966,7 +966,7 @@ TODO
         (_ Unit (emit (MInst.Slt dst y_reg x_reg))))
     (InstOutput.OutputReg dst)))
 
-(rule 2 (lower (has_type (and (ty_fit_xreg) (ty_fit_unsigned)) (gt x y)))
+(rule 2 (lower (arg1_has_type (and (ty_fit_xreg) (ty_fit_unsigned)) (gt x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -975,7 +975,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; 浮点大于比较
-(rule 1 (lower (has_type (ty_f32 ty) (gt x y)))
+(rule 1 (lower (arg1_has_type (ty_f32 ty) (gt x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -983,7 +983,7 @@ TODO
         (_ Unit (emit (MInst.FltS dst y_reg x_reg))))
     (InstOutput.OutputReg dst)))
 
-(rule 0 (lower (has_type (ty_f64 ty) (gt x y)))
+(rule 0 (lower (arg1_has_type (ty_f64 ty) (gt x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -992,7 +992,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; ge - 大于等于比较 (x >= y) == !(x < y)
-(rule 3 (lower (has_type (and (ty_fit_xreg) (ty_fit_signed)) (ge x y)))
+(rule 3 (lower (arg1_has_type (and (ty_fit_xreg) (ty_fit_signed)) (ge x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -1002,7 +1002,7 @@ TODO
         (_ Unit (emit (MInst.Seqz dst tmp))))
     (InstOutput.OutputReg dst)))
 
-(rule 2 (lower (has_type (and (ty_fit_xreg) (ty_fit_unsigned)) (ge x y)))
+(rule 2 (lower (arg1_has_type (and (ty_fit_xreg) (ty_fit_unsigned)) (ge x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg XReg (x_operand x))
@@ -1013,7 +1013,7 @@ TODO
     (InstOutput.OutputReg dst)))
 
 ;; 浮点大于等于比较
-(rule 1 (lower (has_type (ty_f32 ty) (ge x y)))
+(rule 1 (lower (arg1_has_type (ty_f32 ty) (ge x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -1021,7 +1021,7 @@ TODO
         (_ Unit (emit (MInst.FleS dst y_reg x_reg))))
     (InstOutput.OutputReg dst)))
 
-(rule 0 (lower (has_type (ty_f64 ty) (ge x y)))
+(rule 0 (lower (arg1_has_type (ty_f64 ty) (ge x y)))
     (let (
         (dst XReg (xreg_new))
         (x_reg FReg (f_operand x))
@@ -1195,72 +1195,6 @@ TODO
         (src XReg (x_operand val))
         (_ Unit (emit (MInst.Snez dst src))))  ;; snez: set if not equal to zero
     (InstOutput.OutputReg dst)))
-
-;;;; Rules for comparison operations ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; 独立的比较指令，返回bool类型
-
-;; Eq - 相等比较
-(rule 14 (lower (has_type (ty_bool ty) (eq x y)))
-    (let (
-        (dst XReg (xreg_new))
-        (lhs XReg (x_operand x))
-        (rhs XReg (x_operand y))
-        (tmp XReg (xreg_new))
-        (_ Unit (emit (MInst.Xor tmp lhs rhs)))  ;; xor产生差异
-        (_ Unit (emit (MInst.Seqz dst tmp))))     ;; seqz检查是否为0
-    (InstOutput.OutputReg dst)))
-
-;; Ne - 不相等比较  
-(rule 15 (lower (has_type (ty_bool ty) (ne x y)))
-    (let (
-        (dst XReg (xreg_new))
-        (lhs XReg (x_operand x))
-        (rhs XReg (x_operand y))
-        (tmp XReg (xreg_new))
-        (_ Unit (emit (MInst.Xor tmp lhs rhs)))  ;; xor产生差异
-        (_ Unit (emit (MInst.Snez dst tmp))))    ;; snez检查是否非0
-    (InstOutput.OutputReg dst)))
-
-;; Lt - 小于比较（有符号）
-(rule 16 (lower (has_type (ty_bool ty) (lt x y)))
-    (let (
-        (dst XReg (xreg_new))
-        (lhs XReg (x_operand x))
-        (rhs XReg (x_operand y))
-        (_ Unit (emit (MInst.Slt dst lhs rhs))))  ;; slt: set if less than (signed)
-    (InstOutput.OutputReg dst)))
-
-;; Le - 小于等于（有符号）
-(rule 17 (lower (has_type (ty_bool ty) (le x y)))
-    (let (
-        (dst XReg (xreg_new))
-        (lhs XReg (x_operand x))
-        (rhs XReg (x_operand y))
-        (tmp XReg (xreg_new))
-        (_ Unit (emit (MInst.Slt tmp rhs lhs)))   ;; slt反向比较: y < x
-        (_ Unit (emit (MInst.Xori dst tmp 1))))   ;; 取反得到 x <= y
-    (InstOutput.OutputReg dst)))
-
-;; Gt - 大于（有符号）
-(rule 18 (lower (has_type (ty_bool ty) (gt x y)))
-    (let (
-        (dst XReg (xreg_new))
-        (lhs XReg (x_operand x))
-        (rhs XReg (x_operand y))
-        (_ Unit (emit (MInst.Slt dst rhs lhs))))  ;; slt反向: y < x 等价于 x > y
-    (InstOutput.OutputReg dst)))
-
-;; Ge - 大于等于（有符号）
-(rule 19 (lower (has_type (ty_bool ty) (ge x y)))
-    (let (
-        (dst XReg (xreg_new))
-        (lhs XReg (x_operand x))
-        (rhs XReg (x_operand y))
-        (tmp XReg (xreg_new))
-        (_ Unit (emit (MInst.Slt tmp lhs rhs)))   ;; slt: x < y
-        (_ Unit (emit (MInst.Xori dst tmp 1))))   ;; 取反得到 x >= y
-    (InstOutput.OutputReg dst)))
-
 
 ;;;; Rules for memory operations ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 

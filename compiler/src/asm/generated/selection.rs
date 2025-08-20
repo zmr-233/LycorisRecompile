@@ -1040,31 +1040,11 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                     }
                 }
                 &BinOp::Eq => {
-                    let v39 = C::first_result(ctx, arg0);
-                    if let Some(v40) = v39 {
-                        let v41 = &C::value_type(ctx, v40);
-                        let v308 = &C::ty_bool(ctx, v41);
-                        if let Some(v309) = v308 {
-                            let v68 = C::xreg_new(ctx);
-                            let v69 = constructor_x_operand(ctx, v66);
-                            let v70 = constructor_x_operand(ctx, v67);
-                            let v194 = C::xreg_new(ctx);
-                            let v195 = MInst::Xor {
-                                rd: v194,
-                                rs1: v69,
-                                rs2: v70,
-                            };
-                            let v196 = C::emit(ctx, &v195);
-                            let v197 = MInst::Seqz { rd: v68, rs: v194 };
-                            let v198 = C::emit(ctx, &v197);
-                            let v199 = C::xreg_to_reg(ctx, v68);
-                            let v200 = InstOutput::OutputReg { reg: v199 };
-                            let v201 = Some(v200);
-                            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1202.
-                            return v201;
-                        }
-                        let v55 = C::ty_fit_xreg(ctx, v41);
-                        if let Some(v56) = v55 {
+                    let v7 = C::first_argument(ctx, arg0);
+                    if let Some(v8) = v7 {
+                        let v9 = &C::value_type(ctx, v8);
+                        let v17 = C::ty_fit_xreg(ctx, v9);
+                        if let Some(v18) = v17 {
                             let v68 = C::xreg_new(ctx);
                             let v69 = constructor_x_operand(ctx, v66);
                             let v70 = constructor_x_operand(ctx, v67);
@@ -1083,34 +1063,34 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 828.
                             return v201;
                         }
-                        let v168 = &C::ty_f32(ctx, v41);
-                        if let Some(v169) = v168 {
+                        let v202 = &C::ty_f32(ctx, v9);
+                        if let Some(v203) = v202 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v202 = MInst::FeqS {
+                            let v204 = MInst::FeqS {
                                 rd: v68,
                                 fs1: v171,
                                 fs2: v172,
                             };
-                            let v203 = C::emit(ctx, &v202);
+                            let v205 = C::emit(ctx, &v204);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 839.
                             return v75;
                         }
-                        let v178 = &C::ty_f64(ctx, v41);
-                        if let Some(v179) = v178 {
+                        let v206 = &C::ty_f64(ctx, v9);
+                        if let Some(v207) = v206 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v204 = MInst::FeqD {
+                            let v208 = MInst::FeqD {
                                 rd: v68,
                                 fs1: v171,
                                 fs2: v172,
                             };
-                            let v205 = C::emit(ctx, &v204);
+                            let v209 = C::emit(ctx, &v208);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
@@ -1120,11 +1100,11 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                     }
                 }
                 &BinOp::Ne => {
-                    let v39 = C::first_result(ctx, arg0);
-                    if let Some(v40) = v39 {
-                        let v41 = &C::value_type(ctx, v40);
-                        let v308 = &C::ty_bool(ctx, v41);
-                        if let Some(v309) = v308 {
+                    let v7 = C::first_argument(ctx, arg0);
+                    if let Some(v8) = v7 {
+                        let v9 = &C::value_type(ctx, v8);
+                        let v17 = C::ty_fit_xreg(ctx, v9);
+                        if let Some(v18) = v17 {
                             let v68 = C::xreg_new(ctx);
                             let v69 = constructor_x_operand(ctx, v66);
                             let v70 = constructor_x_operand(ctx, v67);
@@ -1135,46 +1115,26 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                                 rs2: v70,
                             };
                             let v196 = C::emit(ctx, &v195);
-                            let v206 = MInst::Snez { rd: v68, rs: v194 };
-                            let v207 = C::emit(ctx, &v206);
-                            let v199 = C::xreg_to_reg(ctx, v68);
-                            let v200 = InstOutput::OutputReg { reg: v199 };
-                            let v201 = Some(v200);
-                            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1213.
-                            return v201;
-                        }
-                        let v55 = C::ty_fit_xreg(ctx, v41);
-                        if let Some(v56) = v55 {
-                            let v68 = C::xreg_new(ctx);
-                            let v69 = constructor_x_operand(ctx, v66);
-                            let v70 = constructor_x_operand(ctx, v67);
-                            let v194 = C::xreg_new(ctx);
-                            let v195 = MInst::Xor {
-                                rd: v194,
-                                rs1: v69,
-                                rs2: v70,
-                            };
-                            let v196 = C::emit(ctx, &v195);
-                            let v206 = MInst::Snez { rd: v68, rs: v194 };
-                            let v207 = C::emit(ctx, &v206);
+                            let v210 = MInst::Snez { rd: v68, rs: v194 };
+                            let v211 = C::emit(ctx, &v210);
                             let v199 = C::xreg_to_reg(ctx, v68);
                             let v200 = InstOutput::OutputReg { reg: v199 };
                             let v201 = Some(v200);
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 856.
                             return v201;
                         }
-                        let v168 = &C::ty_f32(ctx, v41);
-                        if let Some(v169) = v168 {
+                        let v202 = &C::ty_f32(ctx, v9);
+                        if let Some(v203) = v202 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
                             let v194 = C::xreg_new(ctx);
-                            let v208 = MInst::FeqS {
+                            let v212 = MInst::FeqS {
                                 rd: v194,
                                 fs1: v171,
                                 fs2: v172,
                             };
-                            let v209 = C::emit(ctx, &v208);
+                            let v213 = C::emit(ctx, &v212);
                             let v197 = MInst::Seqz { rd: v68, rs: v194 };
                             let v198 = C::emit(ctx, &v197);
                             let v199 = C::xreg_to_reg(ctx, v68);
@@ -1183,18 +1143,18 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 867.
                             return v201;
                         }
-                        let v178 = &C::ty_f64(ctx, v41);
-                        if let Some(v179) = v178 {
+                        let v206 = &C::ty_f64(ctx, v9);
+                        if let Some(v207) = v206 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
                             let v194 = C::xreg_new(ctx);
-                            let v210 = MInst::FeqD {
+                            let v214 = MInst::FeqD {
                                 rd: v194,
                                 fs1: v171,
                                 fs2: v172,
                             };
-                            let v211 = C::emit(ctx, &v210);
+                            let v215 = C::emit(ctx, &v214);
                             let v197 = MInst::Seqz { rd: v68, rs: v194 };
                             let v198 = C::emit(ctx, &v197);
                             let v199 = C::xreg_to_reg(ctx, v68);
@@ -1206,56 +1166,39 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                     }
                 }
                 &BinOp::Lt => {
-                    let v39 = C::first_result(ctx, arg0);
-                    if let Some(v40) = v39 {
-                        let v41 = &C::value_type(ctx, v40);
-                        let v308 = &C::ty_bool(ctx, v41);
-                        if let Some(v309) = v308 {
-                            let v68 = C::xreg_new(ctx);
-                            let v69 = constructor_x_operand(ctx, v66);
-                            let v70 = constructor_x_operand(ctx, v67);
-                            let v212 = MInst::Slt {
-                                rd: v68,
-                                rs1: v69,
-                                rs2: v70,
-                            };
-                            let v213 = C::emit(ctx, &v212);
-                            let v73 = C::xreg_to_reg(ctx, v68);
-                            let v74 = InstOutput::OutputReg { reg: v73 };
-                            let v75 = Some(v74);
-                            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1224.
-                            return v75;
-                        }
-                        let v55 = C::ty_fit_xreg(ctx, v41);
-                        if let Some(v56) = v55 {
-                            let v118 = C::ty_fit_signed(ctx, v41);
-                            if let Some(v119) = v118 {
+                    let v7 = C::first_argument(ctx, arg0);
+                    if let Some(v8) = v7 {
+                        let v9 = &C::value_type(ctx, v8);
+                        let v17 = C::ty_fit_xreg(ctx, v9);
+                        if let Some(v18) = v17 {
+                            let v216 = C::ty_fit_signed(ctx, v9);
+                            if let Some(v217) = v216 {
                                 let v68 = C::xreg_new(ctx);
                                 let v69 = constructor_x_operand(ctx, v66);
                                 let v70 = constructor_x_operand(ctx, v67);
-                                let v212 = MInst::Slt {
+                                let v218 = MInst::Slt {
                                     rd: v68,
                                     rs1: v69,
                                     rs2: v70,
                                 };
-                                let v213 = C::emit(ctx, &v212);
+                                let v219 = C::emit(ctx, &v218);
                                 let v73 = C::xreg_to_reg(ctx, v68);
                                 let v74 = InstOutput::OutputReg { reg: v73 };
                                 let v75 = Some(v74);
                                 // Rule at compiler/src/asm/generated/c-lower-core.isle line 888.
                                 return v75;
                             }
-                            let v122 = C::ty_fit_unsigned(ctx, v41);
-                            if let Some(v123) = v122 {
+                            let v220 = C::ty_fit_unsigned(ctx, v9);
+                            if let Some(v221) = v220 {
                                 let v68 = C::xreg_new(ctx);
                                 let v69 = constructor_x_operand(ctx, v66);
                                 let v70 = constructor_x_operand(ctx, v67);
-                                let v214 = MInst::Sltu {
+                                let v222 = MInst::Sltu {
                                     rd: v68,
                                     rs1: v69,
                                     rs2: v70,
                                 };
-                                let v215 = C::emit(ctx, &v214);
+                                let v223 = C::emit(ctx, &v222);
                                 let v73 = C::xreg_to_reg(ctx, v68);
                                 let v74 = InstOutput::OutputReg { reg: v73 };
                                 let v75 = Some(v74);
@@ -1263,34 +1206,34 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                                 return v75;
                             }
                         }
-                        let v168 = &C::ty_f32(ctx, v41);
-                        if let Some(v169) = v168 {
+                        let v202 = &C::ty_f32(ctx, v9);
+                        if let Some(v203) = v202 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v216 = MInst::FltS {
+                            let v224 = MInst::FltS {
                                 rd: v68,
                                 fs1: v171,
                                 fs2: v172,
                             };
-                            let v217 = C::emit(ctx, &v216);
+                            let v225 = C::emit(ctx, &v224);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 905.
                             return v75;
                         }
-                        let v178 = &C::ty_f64(ctx, v41);
-                        if let Some(v179) = v178 {
+                        let v206 = &C::ty_f64(ctx, v9);
+                        if let Some(v207) = v206 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v218 = MInst::FltD {
+                            let v226 = MInst::FltD {
                                 rd: v68,
                                 fs1: v171,
                                 fs2: v172,
                             };
-                            let v219 = C::emit(ctx, &v218);
+                            let v227 = C::emit(ctx, &v226);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
@@ -1300,47 +1243,23 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                     }
                 }
                 &BinOp::Le => {
-                    let v39 = C::first_result(ctx, arg0);
-                    if let Some(v40) = v39 {
-                        let v41 = &C::value_type(ctx, v40);
-                        let v308 = &C::ty_bool(ctx, v41);
-                        if let Some(v309) = v308 {
-                            let v68 = C::xreg_new(ctx);
-                            let v69 = constructor_x_operand(ctx, v66);
-                            let v70 = constructor_x_operand(ctx, v67);
-                            let v194 = C::xreg_new(ctx);
-                            let v220 = MInst::Slt {
-                                rd: v194,
-                                rs1: v70,
-                                rs2: v69,
-                            };
-                            let v221 = C::emit(ctx, &v220);
-                            let v313 = MInst::Xori {
-                                rd: v68,
-                                rs: v194,
-                                imm: 0x1,
-                            };
-                            let v314 = C::emit(ctx, &v313);
-                            let v199 = C::xreg_to_reg(ctx, v68);
-                            let v200 = InstOutput::OutputReg { reg: v199 };
-                            let v201 = Some(v200);
-                            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1233.
-                            return v201;
-                        }
-                        let v55 = C::ty_fit_xreg(ctx, v41);
-                        if let Some(v56) = v55 {
-                            let v118 = C::ty_fit_signed(ctx, v41);
-                            if let Some(v119) = v118 {
+                    let v7 = C::first_argument(ctx, arg0);
+                    if let Some(v8) = v7 {
+                        let v9 = &C::value_type(ctx, v8);
+                        let v17 = C::ty_fit_xreg(ctx, v9);
+                        if let Some(v18) = v17 {
+                            let v216 = C::ty_fit_signed(ctx, v9);
+                            if let Some(v217) = v216 {
                                 let v68 = C::xreg_new(ctx);
                                 let v69 = constructor_x_operand(ctx, v66);
                                 let v70 = constructor_x_operand(ctx, v67);
                                 let v194 = C::xreg_new(ctx);
-                                let v220 = MInst::Slt {
+                                let v228 = MInst::Slt {
                                     rd: v194,
                                     rs1: v70,
                                     rs2: v69,
                                 };
-                                let v221 = C::emit(ctx, &v220);
+                                let v229 = C::emit(ctx, &v228);
                                 let v197 = MInst::Seqz { rd: v68, rs: v194 };
                                 let v198 = C::emit(ctx, &v197);
                                 let v199 = C::xreg_to_reg(ctx, v68);
@@ -1349,18 +1268,18 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                                 // Rule at compiler/src/asm/generated/c-lower-core.isle line 922.
                                 return v201;
                             }
-                            let v122 = C::ty_fit_unsigned(ctx, v41);
-                            if let Some(v123) = v122 {
+                            let v220 = C::ty_fit_unsigned(ctx, v9);
+                            if let Some(v221) = v220 {
                                 let v68 = C::xreg_new(ctx);
                                 let v69 = constructor_x_operand(ctx, v66);
                                 let v70 = constructor_x_operand(ctx, v67);
                                 let v194 = C::xreg_new(ctx);
-                                let v222 = MInst::Sltu {
+                                let v230 = MInst::Sltu {
                                     rd: v194,
                                     rs1: v70,
                                     rs2: v69,
                                 };
-                                let v223 = C::emit(ctx, &v222);
+                                let v231 = C::emit(ctx, &v230);
                                 let v197 = MInst::Seqz { rd: v68, rs: v194 };
                                 let v198 = C::emit(ctx, &v197);
                                 let v199 = C::xreg_to_reg(ctx, v68);
@@ -1370,34 +1289,34 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                                 return v201;
                             }
                         }
-                        let v168 = &C::ty_f32(ctx, v41);
-                        if let Some(v169) = v168 {
+                        let v202 = &C::ty_f32(ctx, v9);
+                        if let Some(v203) = v202 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v224 = MInst::FleS {
+                            let v232 = MInst::FleS {
                                 rd: v68,
                                 fs1: v171,
                                 fs2: v172,
                             };
-                            let v225 = C::emit(ctx, &v224);
+                            let v233 = C::emit(ctx, &v232);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 943.
                             return v75;
                         }
-                        let v178 = &C::ty_f64(ctx, v41);
-                        if let Some(v179) = v178 {
+                        let v206 = &C::ty_f64(ctx, v9);
+                        if let Some(v207) = v206 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v226 = MInst::FleD {
+                            let v234 = MInst::FleD {
                                 rd: v68,
                                 fs1: v171,
                                 fs2: v172,
                             };
-                            let v227 = C::emit(ctx, &v226);
+                            let v235 = C::emit(ctx, &v234);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
@@ -1407,56 +1326,39 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                     }
                 }
                 &BinOp::Gt => {
-                    let v39 = C::first_result(ctx, arg0);
-                    if let Some(v40) = v39 {
-                        let v41 = &C::value_type(ctx, v40);
-                        let v308 = &C::ty_bool(ctx, v41);
-                        if let Some(v309) = v308 {
-                            let v68 = C::xreg_new(ctx);
-                            let v69 = constructor_x_operand(ctx, v66);
-                            let v70 = constructor_x_operand(ctx, v67);
-                            let v228 = MInst::Slt {
-                                rd: v68,
-                                rs1: v70,
-                                rs2: v69,
-                            };
-                            let v229 = C::emit(ctx, &v228);
-                            let v73 = C::xreg_to_reg(ctx, v68);
-                            let v74 = InstOutput::OutputReg { reg: v73 };
-                            let v75 = Some(v74);
-                            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1244.
-                            return v75;
-                        }
-                        let v55 = C::ty_fit_xreg(ctx, v41);
-                        if let Some(v56) = v55 {
-                            let v118 = C::ty_fit_signed(ctx, v41);
-                            if let Some(v119) = v118 {
+                    let v7 = C::first_argument(ctx, arg0);
+                    if let Some(v8) = v7 {
+                        let v9 = &C::value_type(ctx, v8);
+                        let v17 = C::ty_fit_xreg(ctx, v9);
+                        if let Some(v18) = v17 {
+                            let v216 = C::ty_fit_signed(ctx, v9);
+                            if let Some(v217) = v216 {
                                 let v68 = C::xreg_new(ctx);
                                 let v69 = constructor_x_operand(ctx, v66);
                                 let v70 = constructor_x_operand(ctx, v67);
-                                let v228 = MInst::Slt {
+                                let v236 = MInst::Slt {
                                     rd: v68,
                                     rs1: v70,
                                     rs2: v69,
                                 };
-                                let v229 = C::emit(ctx, &v228);
+                                let v237 = C::emit(ctx, &v236);
                                 let v73 = C::xreg_to_reg(ctx, v68);
                                 let v74 = InstOutput::OutputReg { reg: v73 };
                                 let v75 = Some(v74);
                                 // Rule at compiler/src/asm/generated/c-lower-core.isle line 960.
                                 return v75;
                             }
-                            let v122 = C::ty_fit_unsigned(ctx, v41);
-                            if let Some(v123) = v122 {
+                            let v220 = C::ty_fit_unsigned(ctx, v9);
+                            if let Some(v221) = v220 {
                                 let v68 = C::xreg_new(ctx);
                                 let v69 = constructor_x_operand(ctx, v66);
                                 let v70 = constructor_x_operand(ctx, v67);
-                                let v230 = MInst::Sltu {
+                                let v238 = MInst::Sltu {
                                     rd: v68,
                                     rs1: v70,
                                     rs2: v69,
                                 };
-                                let v231 = C::emit(ctx, &v230);
+                                let v239 = C::emit(ctx, &v238);
                                 let v73 = C::xreg_to_reg(ctx, v68);
                                 let v74 = InstOutput::OutputReg { reg: v73 };
                                 let v75 = Some(v74);
@@ -1464,34 +1366,34 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                                 return v75;
                             }
                         }
-                        let v168 = &C::ty_f32(ctx, v41);
-                        if let Some(v169) = v168 {
+                        let v202 = &C::ty_f32(ctx, v9);
+                        if let Some(v203) = v202 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v232 = MInst::FltS {
+                            let v240 = MInst::FltS {
                                 rd: v68,
                                 fs1: v172,
                                 fs2: v171,
                             };
-                            let v233 = C::emit(ctx, &v232);
+                            let v241 = C::emit(ctx, &v240);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 977.
                             return v75;
                         }
-                        let v178 = &C::ty_f64(ctx, v41);
-                        if let Some(v179) = v178 {
+                        let v206 = &C::ty_f64(ctx, v9);
+                        if let Some(v207) = v206 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v234 = MInst::FltD {
+                            let v242 = MInst::FltD {
                                 rd: v68,
                                 fs1: v172,
                                 fs2: v171,
                             };
-                            let v235 = C::emit(ctx, &v234);
+                            let v243 = C::emit(ctx, &v242);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
@@ -1501,47 +1403,23 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                     }
                 }
                 &BinOp::Ge => {
-                    let v39 = C::first_result(ctx, arg0);
-                    if let Some(v40) = v39 {
-                        let v41 = &C::value_type(ctx, v40);
-                        let v308 = &C::ty_bool(ctx, v41);
-                        if let Some(v309) = v308 {
-                            let v68 = C::xreg_new(ctx);
-                            let v69 = constructor_x_operand(ctx, v66);
-                            let v70 = constructor_x_operand(ctx, v67);
-                            let v194 = C::xreg_new(ctx);
-                            let v236 = MInst::Slt {
-                                rd: v194,
-                                rs1: v69,
-                                rs2: v70,
-                            };
-                            let v237 = C::emit(ctx, &v236);
-                            let v313 = MInst::Xori {
-                                rd: v68,
-                                rs: v194,
-                                imm: 0x1,
-                            };
-                            let v314 = C::emit(ctx, &v313);
-                            let v199 = C::xreg_to_reg(ctx, v68);
-                            let v200 = InstOutput::OutputReg { reg: v199 };
-                            let v201 = Some(v200);
-                            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1253.
-                            return v201;
-                        }
-                        let v55 = C::ty_fit_xreg(ctx, v41);
-                        if let Some(v56) = v55 {
-                            let v118 = C::ty_fit_signed(ctx, v41);
-                            if let Some(v119) = v118 {
+                    let v7 = C::first_argument(ctx, arg0);
+                    if let Some(v8) = v7 {
+                        let v9 = &C::value_type(ctx, v8);
+                        let v17 = C::ty_fit_xreg(ctx, v9);
+                        if let Some(v18) = v17 {
+                            let v216 = C::ty_fit_signed(ctx, v9);
+                            if let Some(v217) = v216 {
                                 let v68 = C::xreg_new(ctx);
                                 let v69 = constructor_x_operand(ctx, v66);
                                 let v70 = constructor_x_operand(ctx, v67);
                                 let v194 = C::xreg_new(ctx);
-                                let v236 = MInst::Slt {
+                                let v244 = MInst::Slt {
                                     rd: v194,
                                     rs1: v69,
                                     rs2: v70,
                                 };
-                                let v237 = C::emit(ctx, &v236);
+                                let v245 = C::emit(ctx, &v244);
                                 let v197 = MInst::Seqz { rd: v68, rs: v194 };
                                 let v198 = C::emit(ctx, &v197);
                                 let v199 = C::xreg_to_reg(ctx, v68);
@@ -1550,18 +1428,18 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                                 // Rule at compiler/src/asm/generated/c-lower-core.isle line 994.
                                 return v201;
                             }
-                            let v122 = C::ty_fit_unsigned(ctx, v41);
-                            if let Some(v123) = v122 {
+                            let v220 = C::ty_fit_unsigned(ctx, v9);
+                            if let Some(v221) = v220 {
                                 let v68 = C::xreg_new(ctx);
                                 let v69 = constructor_x_operand(ctx, v66);
                                 let v70 = constructor_x_operand(ctx, v67);
                                 let v194 = C::xreg_new(ctx);
-                                let v238 = MInst::Sltu {
+                                let v246 = MInst::Sltu {
                                     rd: v194,
                                     rs1: v69,
                                     rs2: v70,
                                 };
-                                let v239 = C::emit(ctx, &v238);
+                                let v247 = C::emit(ctx, &v246);
                                 let v197 = MInst::Seqz { rd: v68, rs: v194 };
                                 let v198 = C::emit(ctx, &v197);
                                 let v199 = C::xreg_to_reg(ctx, v68);
@@ -1571,34 +1449,34 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                                 return v201;
                             }
                         }
-                        let v168 = &C::ty_f32(ctx, v41);
-                        if let Some(v169) = v168 {
+                        let v202 = &C::ty_f32(ctx, v9);
+                        if let Some(v203) = v202 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v240 = MInst::FleS {
+                            let v248 = MInst::FleS {
                                 rd: v68,
                                 fs1: v172,
                                 fs2: v171,
                             };
-                            let v241 = C::emit(ctx, &v240);
+                            let v249 = C::emit(ctx, &v248);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 1015.
                             return v75;
                         }
-                        let v178 = &C::ty_f64(ctx, v41);
-                        if let Some(v179) = v178 {
+                        let v206 = &C::ty_f64(ctx, v9);
+                        if let Some(v207) = v206 {
                             let v68 = C::xreg_new(ctx);
                             let v171 = constructor_f_operand(ctx, v66);
                             let v172 = constructor_f_operand(ctx, v67);
-                            let v242 = MInst::FleD {
+                            let v250 = MInst::FleD {
                                 rd: v68,
                                 fs1: v172,
                                 fs2: v171,
                             };
-                            let v243 = C::emit(ctx, &v242);
+                            let v251 = C::emit(ctx, &v250);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
@@ -1611,10 +1489,10 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
             }
         }
         &InstructionData::Unary {
-            op: ref v244,
-            val: v245,
+            op: ref v252,
+            val: v253,
         } => {
-            match v244 {
+            match v252 {
                 &UnaryOp::INeg => {
                     let v39 = C::first_result(ctx, arg0);
                     if let Some(v40) = v39 {
@@ -1622,14 +1500,14 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                         let v102 = &C::ty_i32(ctx, v41);
                         if let Some(v103) = v102 {
                             let v68 = C::xreg_new(ctx);
-                            let v246 = constructor_x_operand(ctx, v245);
-                            let v247 = C::zero_reg(ctx);
-                            let v250 = MInst::Subw {
+                            let v254 = constructor_x_operand(ctx, v253);
+                            let v255 = C::zero_reg(ctx);
+                            let v258 = MInst::Subw {
                                 rd: v68,
-                                rs1: v247,
-                                rs2: v246,
+                                rs1: v255,
+                                rs2: v254,
                             };
-                            let v251 = C::emit(ctx, &v250);
+                            let v259 = C::emit(ctx, &v258);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
@@ -1639,14 +1517,14 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                         let v63 = &C::ty_i64(ctx, v41);
                         if let Some(v64) = v63 {
                             let v68 = C::xreg_new(ctx);
-                            let v246 = constructor_x_operand(ctx, v245);
-                            let v247 = C::zero_reg(ctx);
-                            let v248 = MInst::Sub {
+                            let v254 = constructor_x_operand(ctx, v253);
+                            let v255 = C::zero_reg(ctx);
+                            let v256 = MInst::Sub {
                                 rd: v68,
-                                rs1: v247,
-                                rs2: v246,
+                                rs1: v255,
+                                rs2: v254,
                             };
-                            let v249 = C::emit(ctx, &v248);
+                            let v257 = C::emit(ctx, &v256);
                             let v73 = C::xreg_to_reg(ctx, v68);
                             let v74 = InstOutput::OutputReg { reg: v73 };
                             let v75 = Some(v74);
@@ -1662,13 +1540,13 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                         let v55 = C::ty_fit_xreg(ctx, v41);
                         if let Some(v56) = v55 {
                             let v68 = C::xreg_new(ctx);
-                            let v246 = constructor_x_operand(ctx, v245);
-                            let v253 = MInst::Xori {
+                            let v254 = constructor_x_operand(ctx, v253);
+                            let v261 = MInst::Xori {
                                 rd: v68,
-                                rs: v246,
+                                rs: v254,
                                 imm: Imm12_MinusOne,
                             };
-                            let v254 = C::emit(ctx, &v253);
+                            let v262 = C::emit(ctx, &v261);
                             let v83 = C::xreg_to_reg(ctx, v68);
                             let v84 = InstOutput::OutputReg { reg: v83 };
                             let v85 = Some(v84);
@@ -1684,26 +1562,26 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                         let v178 = &C::ty_f64(ctx, v41);
                         if let Some(v179) = v178 {
                             let v170 = C::freg_new(ctx);
-                            let v255 = constructor_f_operand(ctx, v245);
-                            let v261 = MInst::FnegD { fd: v170, fs: v255 };
-                            let v262 = C::emit(ctx, &v261);
-                            let v258 = C::freg_to_reg(ctx, v170);
-                            let v259 = InstOutput::OutputReg { reg: v258 };
-                            let v260 = Some(v259);
+                            let v263 = constructor_f_operand(ctx, v253);
+                            let v269 = MInst::FnegD { fd: v170, fs: v263 };
+                            let v270 = C::emit(ctx, &v269);
+                            let v266 = C::freg_to_reg(ctx, v170);
+                            let v267 = InstOutput::OutputReg { reg: v266 };
+                            let v268 = Some(v267);
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 1066.
-                            return v260;
+                            return v268;
                         }
                         let v168 = &C::ty_f32(ctx, v41);
                         if let Some(v169) = v168 {
                             let v170 = C::freg_new(ctx);
-                            let v255 = constructor_f_operand(ctx, v245);
-                            let v256 = MInst::FnegS { fd: v170, fs: v255 };
-                            let v257 = C::emit(ctx, &v256);
-                            let v258 = C::freg_to_reg(ctx, v170);
-                            let v259 = InstOutput::OutputReg { reg: v258 };
-                            let v260 = Some(v259);
+                            let v263 = constructor_f_operand(ctx, v253);
+                            let v264 = MInst::FnegS { fd: v170, fs: v263 };
+                            let v265 = C::emit(ctx, &v264);
+                            let v266 = C::freg_to_reg(ctx, v170);
+                            let v267 = InstOutput::OutputReg { reg: v266 };
+                            let v268 = Some(v267);
                             // Rule at compiler/src/asm/generated/c-lower-core.isle line 1059.
-                            return v260;
+                            return v268;
                         }
                     }
                 }
@@ -1714,9 +1592,9 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                         let v55 = C::ty_fit_xreg(ctx, v41);
                         if let Some(v56) = v55 {
                             let v68 = C::xreg_new(ctx);
-                            let v246 = constructor_x_operand(ctx, v245);
-                            let v263 = MInst::Seqz { rd: v68, rs: v246 };
-                            let v264 = C::emit(ctx, &v263);
+                            let v254 = constructor_x_operand(ctx, v253);
+                            let v271 = MInst::Seqz { rd: v68, rs: v254 };
+                            let v272 = C::emit(ctx, &v271);
                             let v83 = C::xreg_to_reg(ctx, v68);
                             let v84 = InstOutput::OutputReg { reg: v83 };
                             let v85 = Some(v84);
@@ -1768,21 +1646,21 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
             }
         }
         &InstructionData::Cast {
-            val: v265,
-            to: ref v266,
+            val: v273,
+            to: ref v274,
         } => {
             let v39 = C::first_result(ctx, arg0);
             if let Some(v40) = v39 {
-                let v274 = &C::value_type(ctx, v265);
-                let v275 = &C::ty_i32(ctx, v274);
-                if let Some(v276) = v275 {
+                let v282 = &C::value_type(ctx, v273);
+                let v283 = &C::ty_i32(ctx, v282);
+                if let Some(v284) = v283 {
                     let v41 = &C::value_type(ctx, v40);
-                    let v308 = &C::ty_bool(ctx, v41);
-                    if let Some(v309) = v308 {
+                    let v316 = &C::ty_bool(ctx, v41);
+                    if let Some(v317) = v316 {
                         let v68 = C::xreg_new(ctx);
-                        let v271 = constructor_x_operand(ctx, v265);
-                        let v310 = MInst::Snez { rd: v68, rs: v271 };
-                        let v311 = C::emit(ctx, &v310);
+                        let v279 = constructor_x_operand(ctx, v273);
+                        let v318 = MInst::Snez { rd: v68, rs: v279 };
+                        let v319 = C::emit(ctx, &v318);
                         let v83 = C::xreg_to_reg(ctx, v68);
                         let v84 = InstOutput::OutputReg { reg: v83 };
                         let v85 = Some(v84);
@@ -1793,12 +1671,12 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                 let v41 = &C::value_type(ctx, v40);
                 let v102 = &C::ty_i32(ctx, v41);
                 if let Some(v103) = v102 {
-                    let v304 = &C::ty_bool(ctx, v274);
-                    if let Some(v305) = v304 {
+                    let v312 = &C::ty_bool(ctx, v282);
+                    if let Some(v313) = v312 {
                         let v68 = C::xreg_new(ctx);
-                        let v271 = constructor_x_operand(ctx, v265);
-                        let v306 = MInst::Mv { rd: v68, rs: v271 };
-                        let v307 = C::emit(ctx, &v306);
+                        let v279 = constructor_x_operand(ctx, v273);
+                        let v314 = MInst::Mv { rd: v68, rs: v279 };
+                        let v315 = C::emit(ctx, &v314);
                         let v83 = C::xreg_to_reg(ctx, v68);
                         let v84 = InstOutput::OutputReg { reg: v83 };
                         let v85 = Some(v84);
@@ -1808,24 +1686,24 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                 }
                 let v63 = &C::ty_i64(ctx, v41);
                 if let Some(v64) = v63 {
-                    let v283 = &C::ty_f64(ctx, v274);
-                    if let Some(v284) = v283 {
+                    let v291 = &C::ty_f64(ctx, v282);
+                    if let Some(v292) = v291 {
                         let v68 = C::xreg_new(ctx);
-                        let v285 = constructor_f_operand(ctx, v265);
-                        let v302 = MInst::FcvtLD { rd: v68, fs: v285 };
-                        let v303 = C::emit(ctx, &v302);
+                        let v293 = constructor_f_operand(ctx, v273);
+                        let v310 = MInst::FcvtLD { rd: v68, fs: v293 };
+                        let v311 = C::emit(ctx, &v310);
                         let v83 = C::xreg_to_reg(ctx, v68);
                         let v84 = InstOutput::OutputReg { reg: v83 };
                         let v85 = Some(v84);
                         // Rule at compiler/src/asm/generated/c-lower-core.isle line 1173.
                         return v85;
                     }
-                    let v292 = &C::ty_f32(ctx, v274);
-                    if let Some(v293) = v292 {
+                    let v300 = &C::ty_f32(ctx, v282);
+                    if let Some(v301) = v300 {
                         let v68 = C::xreg_new(ctx);
-                        let v285 = constructor_f_operand(ctx, v265);
-                        let v300 = MInst::FcvtLS { rd: v68, fs: v285 };
-                        let v301 = C::emit(ctx, &v300);
+                        let v293 = constructor_f_operand(ctx, v273);
+                        let v308 = MInst::FcvtLS { rd: v68, fs: v293 };
+                        let v309 = C::emit(ctx, &v308);
                         let v83 = C::xreg_to_reg(ctx, v68);
                         let v84 = InstOutput::OutputReg { reg: v83 };
                         let v85 = Some(v84);
@@ -1834,24 +1712,24 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                     }
                 }
                 if let Some(v103) = v102 {
-                    let v283 = &C::ty_f64(ctx, v274);
-                    if let Some(v284) = v283 {
+                    let v291 = &C::ty_f64(ctx, v282);
+                    if let Some(v292) = v291 {
                         let v68 = C::xreg_new(ctx);
-                        let v285 = constructor_f_operand(ctx, v265);
-                        let v298 = MInst::FcvtWD { rd: v68, fs: v285 };
-                        let v299 = C::emit(ctx, &v298);
+                        let v293 = constructor_f_operand(ctx, v273);
+                        let v306 = MInst::FcvtWD { rd: v68, fs: v293 };
+                        let v307 = C::emit(ctx, &v306);
                         let v83 = C::xreg_to_reg(ctx, v68);
                         let v84 = InstOutput::OutputReg { reg: v83 };
                         let v85 = Some(v84);
                         // Rule at compiler/src/asm/generated/c-lower-core.isle line 1157.
                         return v85;
                     }
-                    let v292 = &C::ty_f32(ctx, v274);
-                    if let Some(v293) = v292 {
+                    let v300 = &C::ty_f32(ctx, v282);
+                    if let Some(v301) = v300 {
                         let v68 = C::xreg_new(ctx);
-                        let v285 = constructor_f_operand(ctx, v265);
-                        let v296 = MInst::FcvtWS { rd: v68, fs: v285 };
-                        let v297 = C::emit(ctx, &v296);
+                        let v293 = constructor_f_operand(ctx, v273);
+                        let v304 = MInst::FcvtWS { rd: v68, fs: v293 };
+                        let v305 = C::emit(ctx, &v304);
                         let v83 = C::xreg_to_reg(ctx, v68);
                         let v84 = InstOutput::OutputReg { reg: v83 };
                         let v85 = Some(v84);
@@ -1861,85 +1739,85 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                 }
                 let v178 = &C::ty_f64(ctx, v41);
                 if let Some(v179) = v178 {
-                    let v292 = &C::ty_f32(ctx, v274);
-                    if let Some(v293) = v292 {
+                    let v300 = &C::ty_f32(ctx, v282);
+                    if let Some(v301) = v300 {
                         let v170 = C::freg_new(ctx);
-                        let v285 = constructor_f_operand(ctx, v265);
-                        let v294 = MInst::FcvtDS { fd: v170, fs: v285 };
-                        let v295 = C::emit(ctx, &v294);
-                        let v258 = C::freg_to_reg(ctx, v170);
-                        let v259 = InstOutput::OutputReg { reg: v258 };
-                        let v260 = Some(v259);
+                        let v293 = constructor_f_operand(ctx, v273);
+                        let v302 = MInst::FcvtDS { fd: v170, fs: v293 };
+                        let v303 = C::emit(ctx, &v302);
+                        let v266 = C::freg_to_reg(ctx, v170);
+                        let v267 = InstOutput::OutputReg { reg: v266 };
+                        let v268 = Some(v267);
                         // Rule at compiler/src/asm/generated/c-lower-core.isle line 1141.
-                        return v260;
+                        return v268;
                     }
-                    let v279 = &C::ty_i64(ctx, v274);
-                    if let Some(v280) = v279 {
+                    let v287 = &C::ty_i64(ctx, v282);
+                    if let Some(v288) = v287 {
                         let v170 = C::freg_new(ctx);
-                        let v271 = constructor_x_operand(ctx, v265);
-                        let v290 = MInst::FcvtDL { fd: v170, rs: v271 };
-                        let v291 = C::emit(ctx, &v290);
-                        let v258 = C::freg_to_reg(ctx, v170);
-                        let v259 = InstOutput::OutputReg { reg: v258 };
-                        let v260 = Some(v259);
+                        let v279 = constructor_x_operand(ctx, v273);
+                        let v298 = MInst::FcvtDL { fd: v170, rs: v279 };
+                        let v299 = C::emit(ctx, &v298);
+                        let v266 = C::freg_to_reg(ctx, v170);
+                        let v267 = InstOutput::OutputReg { reg: v266 };
+                        let v268 = Some(v267);
                         // Rule at compiler/src/asm/generated/c-lower-core.isle line 1134.
-                        return v260;
+                        return v268;
                     }
-                    if let Some(v276) = v275 {
+                    if let Some(v284) = v283 {
                         let v170 = C::freg_new(ctx);
-                        let v271 = constructor_x_operand(ctx, v265);
-                        let v288 = MInst::FcvtDW { fd: v170, rs: v271 };
-                        let v289 = C::emit(ctx, &v288);
-                        let v258 = C::freg_to_reg(ctx, v170);
-                        let v259 = InstOutput::OutputReg { reg: v258 };
-                        let v260 = Some(v259);
+                        let v279 = constructor_x_operand(ctx, v273);
+                        let v296 = MInst::FcvtDW { fd: v170, rs: v279 };
+                        let v297 = C::emit(ctx, &v296);
+                        let v266 = C::freg_to_reg(ctx, v170);
+                        let v267 = InstOutput::OutputReg { reg: v266 };
+                        let v268 = Some(v267);
                         // Rule at compiler/src/asm/generated/c-lower-core.isle line 1127.
-                        return v260;
+                        return v268;
                     }
                 }
                 let v168 = &C::ty_f32(ctx, v41);
                 if let Some(v169) = v168 {
-                    let v283 = &C::ty_f64(ctx, v274);
+                    let v291 = &C::ty_f64(ctx, v282);
+                    if let Some(v292) = v291 {
+                        let v170 = C::freg_new(ctx);
+                        let v293 = constructor_f_operand(ctx, v273);
+                        let v294 = MInst::FcvtSD { fd: v170, fs: v293 };
+                        let v295 = C::emit(ctx, &v294);
+                        let v266 = C::freg_to_reg(ctx, v170);
+                        let v267 = InstOutput::OutputReg { reg: v266 };
+                        let v268 = Some(v267);
+                        // Rule at compiler/src/asm/generated/c-lower-core.isle line 1119.
+                        return v268;
+                    }
+                    let v287 = &C::ty_i64(ctx, v282);
+                    if let Some(v288) = v287 {
+                        let v170 = C::freg_new(ctx);
+                        let v279 = constructor_x_operand(ctx, v273);
+                        let v289 = MInst::FcvtSL { fd: v170, rs: v279 };
+                        let v290 = C::emit(ctx, &v289);
+                        let v266 = C::freg_to_reg(ctx, v170);
+                        let v267 = InstOutput::OutputReg { reg: v266 };
+                        let v268 = Some(v267);
+                        // Rule at compiler/src/asm/generated/c-lower-core.isle line 1112.
+                        return v268;
+                    }
                     if let Some(v284) = v283 {
                         let v170 = C::freg_new(ctx);
-                        let v285 = constructor_f_operand(ctx, v265);
-                        let v286 = MInst::FcvtSD { fd: v170, fs: v285 };
-                        let v287 = C::emit(ctx, &v286);
-                        let v258 = C::freg_to_reg(ctx, v170);
-                        let v259 = InstOutput::OutputReg { reg: v258 };
-                        let v260 = Some(v259);
-                        // Rule at compiler/src/asm/generated/c-lower-core.isle line 1119.
-                        return v260;
-                    }
-                    let v279 = &C::ty_i64(ctx, v274);
-                    if let Some(v280) = v279 {
-                        let v170 = C::freg_new(ctx);
-                        let v271 = constructor_x_operand(ctx, v265);
-                        let v281 = MInst::FcvtSL { fd: v170, rs: v271 };
-                        let v282 = C::emit(ctx, &v281);
-                        let v258 = C::freg_to_reg(ctx, v170);
-                        let v259 = InstOutput::OutputReg { reg: v258 };
-                        let v260 = Some(v259);
-                        // Rule at compiler/src/asm/generated/c-lower-core.isle line 1112.
-                        return v260;
-                    }
-                    if let Some(v276) = v275 {
-                        let v170 = C::freg_new(ctx);
-                        let v271 = constructor_x_operand(ctx, v265);
-                        let v277 = MInst::FcvtSW { fd: v170, rs: v271 };
-                        let v278 = C::emit(ctx, &v277);
-                        let v258 = C::freg_to_reg(ctx, v170);
-                        let v259 = InstOutput::OutputReg { reg: v258 };
-                        let v260 = Some(v259);
+                        let v279 = constructor_x_operand(ctx, v273);
+                        let v285 = MInst::FcvtSW { fd: v170, rs: v279 };
+                        let v286 = C::emit(ctx, &v285);
+                        let v266 = C::freg_to_reg(ctx, v170);
+                        let v267 = InstOutput::OutputReg { reg: v266 };
+                        let v268 = Some(v267);
                         // Rule at compiler/src/asm/generated/c-lower-core.isle line 1105.
-                        return v260;
+                        return v268;
                     }
                 }
                 if let Some(v64) = v63 {
                     let v68 = C::xreg_new(ctx);
-                    let v271 = constructor_x_operand(ctx, v265);
-                    let v272 = MInst::Sextw { rd: v68, rs: v271 };
-                    let v273 = C::emit(ctx, &v272);
+                    let v279 = constructor_x_operand(ctx, v273);
+                    let v280 = MInst::Sextw { rd: v68, rs: v279 };
+                    let v281 = C::emit(ctx, &v280);
                     let v83 = C::xreg_to_reg(ctx, v68);
                     let v84 = InstOutput::OutputReg { reg: v83 };
                     let v85 = Some(v84);
@@ -1947,50 +1825,50 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                     return v85;
                 }
                 if let Some(v103) = v102 {
-                    let v267 = constructor_x_operand(ctx, v265);
-                    let v268 = C::xreg_to_reg(ctx, v267);
-                    let v269 = InstOutput::OutputReg { reg: v268 };
-                    let v270 = Some(v269);
+                    let v275 = constructor_x_operand(ctx, v273);
+                    let v276 = C::xreg_to_reg(ctx, v275);
+                    let v277 = InstOutput::OutputReg { reg: v276 };
+                    let v278 = Some(v277);
                     // Rule at compiler/src/asm/generated/c-lower-core.isle line 1091.
-                    return v270;
+                    return v278;
                 }
             }
         }
-        &InstructionData::StackAddr { slot: v315 } => {
+        &InstructionData::StackAddr { slot: v320 } => {
             let v68 = C::xreg_new(ctx);
-            let v316 = C::stackslot_to_slotid(ctx, v315);
-            let v317 = C::stackslot_to_kind(ctx, v315);
-            let v318 = MInst::AddrSlot {
+            let v321 = C::stackslot_to_slotid(ctx, v320);
+            let v322 = C::stackslot_to_kind(ctx, v320);
+            let v323 = MInst::AddrSlot {
                 dst: v68,
-                slot: v316,
-                kind: v317,
+                slot: v321,
+                kind: v322,
             };
-            let v319 = C::emit(ctx, &v318);
+            let v324 = C::emit(ctx, &v323);
             let v73 = C::xreg_to_reg(ctx, v68);
             let v74 = InstOutput::OutputReg { reg: v73 };
             let v75 = Some(v74);
-            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1267.
+            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1201.
             return v75;
         }
-        &InstructionData::GlobalAddr { global: v320 } => {
+        &InstructionData::GlobalAddr { global: v325 } => {
             let v68 = C::xreg_new(ctx);
-            let v321 = &C::global_to_label(ctx, v320);
-            let v322 = MInst::La {
+            let v326 = &C::global_to_label(ctx, v325);
+            let v327 = MInst::La {
                 rd: v68,
-                label: v321.clone(),
+                label: v326.clone(),
             };
-            let v323 = C::emit(ctx, &v322);
+            let v328 = C::emit(ctx, &v327);
             let v83 = C::xreg_to_reg(ctx, v68);
             let v84 = InstOutput::OutputReg { reg: v83 };
             let v85 = Some(v84);
-            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1276.
+            // Rule at compiler/src/asm/generated/c-lower-core.isle line 1210.
             return v85;
         }
         &InstructionData::Load {
-            addr: v324,
-            offset: v325,
-            ty: ref v326,
-            token: v327,
+            addr: v329,
+            offset: v330,
+            ty: ref v331,
+            token: v332,
         } => {
             let v39 = C::first_result(ctx, arg0);
             if let Some(v40) = v39 {
@@ -1998,138 +1876,138 @@ pub fn constructor_lower<C: Context>(ctx: &mut C, arg0: Inst) -> Option<InstOutp
                 let v178 = &C::ty_f64(ctx, v41);
                 if let Some(v179) = v178 {
                     let v170 = C::freg_new(ctx);
-                    let v328 = constructor_x_operand(ctx, v324);
-                    let v329 = C::imm12_from_offset(ctx, v325);
-                    let v336 = MInst::Fld {
+                    let v333 = constructor_x_operand(ctx, v329);
+                    let v334 = C::imm12_from_offset(ctx, v330);
+                    let v341 = MInst::Fld {
                         fd: v170,
-                        rs: v328,
-                        offset: v329,
+                        rs: v333,
+                        offset: v334,
                     };
-                    let v337 = C::emit(ctx, &v336);
-                    let v258 = C::freg_to_reg(ctx, v170);
-                    let v259 = InstOutput::OutputReg { reg: v258 };
-                    let v260 = Some(v259);
-                    // Rule at compiler/src/asm/generated/c-lower-core.isle line 1308.
-                    return v260;
+                    let v342 = C::emit(ctx, &v341);
+                    let v266 = C::freg_to_reg(ctx, v170);
+                    let v267 = InstOutput::OutputReg { reg: v266 };
+                    let v268 = Some(v267);
+                    // Rule at compiler/src/asm/generated/c-lower-core.isle line 1242.
+                    return v268;
                 }
                 let v168 = &C::ty_f32(ctx, v41);
                 if let Some(v169) = v168 {
                     let v170 = C::freg_new(ctx);
-                    let v328 = constructor_x_operand(ctx, v324);
-                    let v329 = C::imm12_from_offset(ctx, v325);
-                    let v334 = MInst::Flw {
+                    let v333 = constructor_x_operand(ctx, v329);
+                    let v334 = C::imm12_from_offset(ctx, v330);
+                    let v339 = MInst::Flw {
                         fd: v170,
-                        rs: v328,
-                        offset: v329,
+                        rs: v333,
+                        offset: v334,
                     };
-                    let v335 = C::emit(ctx, &v334);
-                    let v258 = C::freg_to_reg(ctx, v170);
-                    let v259 = InstOutput::OutputReg { reg: v258 };
-                    let v260 = Some(v259);
-                    // Rule at compiler/src/asm/generated/c-lower-core.isle line 1300.
-                    return v260;
+                    let v340 = C::emit(ctx, &v339);
+                    let v266 = C::freg_to_reg(ctx, v170);
+                    let v267 = InstOutput::OutputReg { reg: v266 };
+                    let v268 = Some(v267);
+                    // Rule at compiler/src/asm/generated/c-lower-core.isle line 1234.
+                    return v268;
                 }
                 let v63 = &C::ty_i64(ctx, v41);
                 if let Some(v64) = v63 {
                     let v68 = C::xreg_new(ctx);
-                    let v328 = constructor_x_operand(ctx, v324);
-                    let v329 = C::imm12_from_offset(ctx, v325);
-                    let v332 = MInst::Ld {
+                    let v333 = constructor_x_operand(ctx, v329);
+                    let v334 = C::imm12_from_offset(ctx, v330);
+                    let v337 = MInst::Ld {
                         rd: v68,
-                        rs: v328,
-                        offset: v329,
+                        rs: v333,
+                        offset: v334,
                     };
-                    let v333 = C::emit(ctx, &v332);
+                    let v338 = C::emit(ctx, &v337);
                     let v83 = C::xreg_to_reg(ctx, v68);
                     let v84 = InstOutput::OutputReg { reg: v83 };
                     let v85 = Some(v84);
-                    // Rule at compiler/src/asm/generated/c-lower-core.isle line 1292.
+                    // Rule at compiler/src/asm/generated/c-lower-core.isle line 1226.
                     return v85;
                 }
                 let v102 = &C::ty_i32(ctx, v41);
                 if let Some(v103) = v102 {
                     let v68 = C::xreg_new(ctx);
-                    let v328 = constructor_x_operand(ctx, v324);
-                    let v329 = C::imm12_from_offset(ctx, v325);
-                    let v330 = MInst::Lw {
+                    let v333 = constructor_x_operand(ctx, v329);
+                    let v334 = C::imm12_from_offset(ctx, v330);
+                    let v335 = MInst::Lw {
                         rd: v68,
-                        rs: v328,
-                        offset: v329,
+                        rs: v333,
+                        offset: v334,
                     };
-                    let v331 = C::emit(ctx, &v330);
+                    let v336 = C::emit(ctx, &v335);
                     let v83 = C::xreg_to_reg(ctx, v68);
                     let v84 = InstOutput::OutputReg { reg: v83 };
                     let v85 = Some(v84);
-                    // Rule at compiler/src/asm/generated/c-lower-core.isle line 1284.
+                    // Rule at compiler/src/asm/generated/c-lower-core.isle line 1218.
                     return v85;
                 }
             }
         }
         &InstructionData::Store {
-            addr: v338,
-            offset: v339,
-            value: v340,
-            ty: ref v341,
-            token: v342,
+            addr: v343,
+            offset: v344,
+            value: v345,
+            ty: ref v346,
+            token: v347,
         } => {
-            let v359 = &C::ty_f64(ctx, v341);
-            if let Some(v360) = v359 {
-                let v345 = constructor_x_operand(ctx, v338);
-                let v356 = constructor_f_operand(ctx, v340);
-                let v347 = C::imm12_from_offset(ctx, v339);
-                let v361 = MInst::Fsd {
-                    fs: v356,
-                    rs: v345,
-                    offset: v347,
+            let v364 = &C::ty_f64(ctx, v346);
+            if let Some(v365) = v364 {
+                let v350 = constructor_x_operand(ctx, v343);
+                let v361 = constructor_f_operand(ctx, v345);
+                let v352 = C::imm12_from_offset(ctx, v344);
+                let v366 = MInst::Fsd {
+                    fs: v361,
+                    rs: v350,
+                    offset: v352,
                 };
-                let v362 = C::emit(ctx, &v361);
+                let v367 = C::emit(ctx, &v366);
                 let v6 = Some(InstOutput::OutputNone);
-                // Rule at compiler/src/asm/generated/c-lower-core.isle line 1341.
+                // Rule at compiler/src/asm/generated/c-lower-core.isle line 1275.
                 return v6;
             }
-            let v354 = &C::ty_f32(ctx, v341);
-            if let Some(v355) = v354 {
-                let v345 = constructor_x_operand(ctx, v338);
-                let v356 = constructor_f_operand(ctx, v340);
-                let v347 = C::imm12_from_offset(ctx, v339);
-                let v357 = MInst::Fsw {
-                    fs: v356,
-                    rs: v345,
-                    offset: v347,
+            let v359 = &C::ty_f32(ctx, v346);
+            if let Some(v360) = v359 {
+                let v350 = constructor_x_operand(ctx, v343);
+                let v361 = constructor_f_operand(ctx, v345);
+                let v352 = C::imm12_from_offset(ctx, v344);
+                let v362 = MInst::Fsw {
+                    fs: v361,
+                    rs: v350,
+                    offset: v352,
+                };
+                let v363 = C::emit(ctx, &v362);
+                let v6 = Some(InstOutput::OutputNone);
+                // Rule at compiler/src/asm/generated/c-lower-core.isle line 1267.
+                return v6;
+            }
+            let v355 = &C::ty_i64(ctx, v346);
+            if let Some(v356) = v355 {
+                let v350 = constructor_x_operand(ctx, v343);
+                let v351 = constructor_x_operand(ctx, v345);
+                let v352 = C::imm12_from_offset(ctx, v344);
+                let v357 = MInst::Sd {
+                    rs2: v351,
+                    rs1: v350,
+                    offset: v352,
                 };
                 let v358 = C::emit(ctx, &v357);
                 let v6 = Some(InstOutput::OutputNone);
-                // Rule at compiler/src/asm/generated/c-lower-core.isle line 1333.
+                // Rule at compiler/src/asm/generated/c-lower-core.isle line 1259.
                 return v6;
             }
-            let v350 = &C::ty_i64(ctx, v341);
-            if let Some(v351) = v350 {
-                let v345 = constructor_x_operand(ctx, v338);
-                let v346 = constructor_x_operand(ctx, v340);
-                let v347 = C::imm12_from_offset(ctx, v339);
-                let v352 = MInst::Sd {
-                    rs2: v346,
-                    rs1: v345,
-                    offset: v347,
+            let v348 = &C::ty_i32(ctx, v346);
+            if let Some(v349) = v348 {
+                let v350 = constructor_x_operand(ctx, v343);
+                let v351 = constructor_x_operand(ctx, v345);
+                let v352 = C::imm12_from_offset(ctx, v344);
+                let v353 = MInst::Sw {
+                    rs2: v351,
+                    rs1: v350,
+                    offset: v352,
                 };
-                let v353 = C::emit(ctx, &v352);
+                let v354 = C::emit(ctx, &v353);
                 let v6 = Some(InstOutput::OutputNone);
-                // Rule at compiler/src/asm/generated/c-lower-core.isle line 1325.
-                return v6;
-            }
-            let v343 = &C::ty_i32(ctx, v341);
-            if let Some(v344) = v343 {
-                let v345 = constructor_x_operand(ctx, v338);
-                let v346 = constructor_x_operand(ctx, v340);
-                let v347 = C::imm12_from_offset(ctx, v339);
-                let v348 = MInst::Sw {
-                    rs2: v346,
-                    rs1: v345,
-                    offset: v347,
-                };
-                let v349 = C::emit(ctx, &v348);
-                let v6 = Some(InstOutput::OutputNone);
-                // Rule at compiler/src/asm/generated/c-lower-core.isle line 1317.
+                // Rule at compiler/src/asm/generated/c-lower-core.isle line 1251.
                 return v6;
             }
         }
