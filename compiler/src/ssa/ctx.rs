@@ -7,10 +7,14 @@
 
 use super::cfg::*;
 use super::domtree::*;
+use super::du_chain::*;
 use super::function::*;
 use super::globals::*;
 use super::ir::*;
 use super::loop_analysis::*;
+use crate::ssa::ir_fmt::BuilderContextFormatter;
+use crate::ssa::ir_fmt::FunctionFormatter;
+use std::io::Write;
 // use super::mem_analysis::*;
 use super::call_graph::*;
 use super::scc::*;
@@ -134,6 +138,7 @@ impl CoreContext {
 pub struct FuncContext {
     pub func: Function,
     pub cfg: ControlFlowGraph,
+    pub du_chain: DUChains,
     pub domtree: DominatorTree,
     pub domtree_preorder: DominatorTreePreorder,
     pub loop_analysis: LoopAnalysis,
@@ -143,6 +148,24 @@ impl Default for FuncContext {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// print ir
+#[allow(dead_code)]
+fn dump_func_ir(func_ctx: &FuncContext, core_ctx: &CoreContext) -> CEResult<()> {
+    use std::io::{BufWriter, stdout};
+
+    let stdout = stdout();
+    let mut writer = BufWriter::new(stdout.lock());
+    let ctx_formatter = BuilderContextFormatter::new(core_ctx);
+    write!(writer, "{}", ctx_formatter)
+        .map_err(|e| CErr::ssa_err(format!("Write error: {}", e)))?;
+
+    let func_formatter = FunctionFormatter::new(&func_ctx.func, core_ctx);
+    writeln!(writer, "{}", func_formatter)
+        .map_err(|e| CErr::ssa_err(format!("Write error: {}", e)))?;
+
+    Ok(())
 }
 
 impl FuncContext {
@@ -155,6 +178,7 @@ impl FuncContext {
             func: function,
             cfg: ControlFlowGraph::new(),
             domtree: DominatorTree::new(),
+            du_chain: DUChains::new(),
             domtree_preorder: DominatorTreePreorder::new(),
             loop_analysis: LoopAnalysis::new(),
         }
@@ -184,6 +208,11 @@ impl FuncContext {
         Ok(())
     }
 
+    pub fn compute_du_chain(&mut self) -> CEResult<()> {
+        self.du_chain.compute(&self.func);
+        Ok(())
+    }
+
     /// 阶段1优化
     pub fn optimize_phase1(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         // 不可达代码消除
@@ -191,8 +220,8 @@ impl FuncContext {
         super::opts1::remove_unreach(&mut self.func, core_ctx, &mut self.cfg, &self.domtree)?;
 
         // 常量块参数移除 -- 可能真正的位置应该放在Opts2
-        // self.intraproc_analyses(core_ctx)?;
-        // super::opts1::remove_const_phi(&mut self.func, core_ctx, &self.cfg, &self.domtree)?;
+        self.intraproc_analyses(core_ctx)?;
+        super::opts1::remove_const_phi(&mut self.func, core_ctx, &self.cfg, &self.domtree)?;
 
         Ok(())
     }
@@ -203,8 +232,13 @@ impl FuncContext {
         let expander = super::opts2::AddressExpander::new(&mut self.func, core_ctx, &self.domtree);
         expander.run();
 
+        // self.compute_du_chain()?;
+        // self.du_chain.dump();
+
         // 循环变量提取
-        // let _ = super::opts2::licm(self, core_ctx);
+        dump_func_ir(self, &core_ctx)?;
+        let _ = super::opts2::licm(self, core_ctx);
+        dump_func_ir(self, &core_ctx)?;
         Ok(())
     }
 
@@ -261,9 +295,9 @@ impl FuncContexts {
         }
 
         // 过程间：执行函数内联
-        // self.interproc_analyses(core_ctx)?;
-        // let mut inliner = super::opts1::Inliner::new(core_ctx, self);
-        // inliner.run()?;
+        self.interproc_analyses(core_ctx)?;
+        let mut inliner = super::opts1::Inliner::new(core_ctx, self);
+        inliner.run()?;
         self.recompute_all_analyses(core_ctx)?;
 
         // ==================== OPTIMIZATIONS 2 ========================

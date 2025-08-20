@@ -712,7 +712,6 @@ fn convert_return(
             return_vals.push(expr_val);
         }
     }
-
     // 处理returns[i>0] - 内存令牌返回
     let token_vals = collect_token_returns(builder, return_vals.len())?;
     return_vals.extend(token_vals);
