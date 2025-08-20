@@ -44,7 +44,7 @@ define_index!(SlotId, SlotStorage, SlotData);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::EnumDiscriminants)]
 #[strum_discriminants(vis(pub))]
 #[strum_discriminants(name(SlotKindDisc))]
-#[strum_discriminants(derive(strum::Display))]
+#[strum_discriminants(derive(strum::Display, Ord, PartialOrd, Hash))]
 pub enum SlotKind {
     /// 来自SSA IR的固定栈对象
     FixedObject { ir_slot: StackSlot },

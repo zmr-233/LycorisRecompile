@@ -652,6 +652,7 @@ impl<R: IRCNode> IRC<R> {
                     );
                 }
                 eprintln!("  预着色寄存器数量 k = {}", self.precolored.len());
+                eprintln!("ERROR: 节点 {:?} 无法着色！", n);
 
                 // 生成干扰图的graphviz可视化
                 if let Some(func_name) = func_name {
@@ -1083,7 +1084,7 @@ impl RegAllocEnv<'_> {
         irc_f: &mut IRC<FReg>,
     ) -> CEResult<()> {
         let liveness = self
-            .liveness
+            .liveness_analysis
             .as_ref()
             .ok_or_else(|| CErr::Internal("活跃变量分析结果不存在".to_string()))?;
 
@@ -1417,32 +1418,6 @@ impl RegAllocEnv<'_> {
                                 }
                             }
                             _ => {} // 不同类型的寄存器不冲突
-                        }
-                    }
-
-                    // 2. [修复] 对于非move指令，Def还干扰所有Use寄存器
-                    if !is_move {
-                        for &use_reg in &uses {
-                            // 只添加同类型寄存器之间的干扰边
-                            match (def, use_reg) {
-                                (Reg::VX(_) | Reg::X(_), Reg::VX(_) | Reg::X(_)) => {
-                                    if let (Some(def_x), Some(use_x)) = (
-                                        <XReg as IRCNode>::try_from_reg(def),
-                                        <XReg as IRCNode>::try_from_reg(use_reg),
-                                    ) {
-                                        irc_x.add_edge(def_x, use_x);
-                                    }
-                                }
-                                (Reg::VF(_) | Reg::F(_), Reg::VF(_) | Reg::F(_)) => {
-                                    if let (Some(def_f), Some(use_f)) = (
-                                        <FReg as IRCNode>::try_from_reg(def),
-                                        <FReg as IRCNode>::try_from_reg(use_reg),
-                                    ) {
-                                        irc_f.add_edge(def_f, use_f);
-                                    }
-                                }
-                                _ => {} // 不同类型的寄存器不冲突
-                            }
                         }
                     }
                 }

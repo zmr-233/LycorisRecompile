@@ -303,7 +303,10 @@ impl<'a> LivenessAnalyzer<'a> {
                     for &succ in &node.successors {
                         if let Some(succ_next_use) = self.analysis.next_use.get(&succ) {
                             for (reg, dist) in &succ_next_use.entry_next_use {
-                                let new_dist = dist.increment(); // 跨块边界增加1
+                                // 正确实现：跨越块边界时距离必须增加
+                                // 这是反向数据流分析的基本原则：
+                                // 从后继块入口回溯到当前块出口，距离离使用点更远了
+                                let new_dist = dist.increment();
                                 exit_next_use
                                     .entry(*reg)
                                     .and_modify(|d: &mut NextUseDistance| *d = (*d).min(new_dist))
@@ -320,8 +323,8 @@ impl<'a> LivenessAnalyzer<'a> {
                     // 处理所有指令（逆序）
                     for inst in block.insts.iter().rev() {
                         // 只有在处理使用/定义之前增加距离
-                        // 但跳过纯控制流指令（无条件跳转）和伪指令的距离增加
-                        if !matches!(inst, MInst::J { .. } | MInst::Comment { .. }) {
+                        // 但跳过纯控制流指令--无条件跳转和伪指令的距离增加
+                        if !inst.is_comment() && !inst.is_unconditional_jump() {
                             // 真实指令，所有距离增加1
                             for dist in entry_next_use.values_mut() {
                                 *dist = dist.increment();

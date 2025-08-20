@@ -34,7 +34,6 @@ fn main() {
         Ok(ctx) => {
             // 检查IRC失败标志
             if ctx.irc_failed {
-                eprintln!("⚠️⚠️⚠️编译终止：IRC图着色失败");
                 eprintln!("虚拟汇编已输出到.S文件供调试参考");
                 std::process::exit(1);
             }

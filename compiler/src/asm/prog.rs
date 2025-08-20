@@ -235,8 +235,14 @@ impl VirtBlockData {
         self.insts.len()
     }
 
-    /// 在前面插入
-    pub fn extend_pred_insts(&mut self, insts: impl IntoIterator<Item = VirtInst>) {
+    /// 在第一个终结指令之前添加指令
+    pub fn extend_insts_before_first_term(&mut self, insts: impl IntoIterator<Item = MInst>) {
+        let insert_pos = self.find_terminator_pos();
+        self.insts.splice(insert_pos..insert_pos, insts);
+    }
+
+    /// 在块前面插入
+    pub fn extend_insts_before_head(&mut self, insts: impl IntoIterator<Item = VirtInst>) {
         self.insts.splice(0..0, insts);
     }
 }
@@ -266,7 +272,17 @@ impl VirtFunc {
     pub fn new() -> Self {
         Self::default()
     }
-    // 实现更多方法
+    pub fn get_block_data(&self, block_id: VirtBlockId) -> &VirtBlockData {
+        self.block_datas
+            .get(&block_id)
+            .expect("尝试在未初始化的块上获取块数据")
+    }
+    pub fn get_block_data_mut(&mut self, block_id: VirtBlockId) -> &mut VirtBlockData {
+        self.block_datas
+            .get_mut(&block_id)
+            .expect("尝试在未初始化的块上获取块数据")
+    }
+    // ensure_block_data 在ctx.rs中自己进行
 }
 
 // ===================================================================
