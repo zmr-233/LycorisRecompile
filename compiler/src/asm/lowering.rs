@@ -161,32 +161,40 @@ pub fn finalize_function(mut vfunc: VirtFunc) -> VirtFunc {
 fn collect_and_create_callee_save_slots(vfunc: &mut VirtFunc) -> Vec<(Reg, SlotId)> {
     let mut used_regs = BTreeSet::new();
     let mut has_call = false;
+    let mut has_stack_slot = false;
 
     for block_data in vfunc.block_datas.values() {
         for inst in &block_data.insts {
-            if inst.is_call() {
-                has_call = true;
-            }
             for reg in inst.get_defs().iter().chain(inst.get_uses().iter()) {
                 if reg.is_physical() {
                     used_regs.insert(*reg);
                 }
             }
+            if inst.is_non_ret_call() {
+                has_call = true;
+            }
+            match inst {
+                MInst::Spill { .. } | MInst::Reload { .. } | MInst::AddrSlot { .. } => {
+                    has_stack_slot = true;
+                }
+                _ => {}
+            }
         }
     }
 
     let mut callee_saved_to_save = Vec::new();
-    // 如果有函数调用，必须保存 ra
+    // 如果有非尾调用，必须保存 ra
     if has_call {
         callee_saved_to_save.push(Reg::X(RvXReg::Ra));
     }
-    // 我们总是使用 FP
-    callee_saved_to_save.push(Reg::X(RvXReg::S0));
+    // 如果有栈槽访问，必须保存 fp
+    if has_stack_slot {
+        callee_saved_to_save.push(Reg::X(RvXReg::S0));
+    }
 
     for &xreg in &CALLEE_SAVED_XREGS {
         let reg = xreg.to_reg();
-        // S0 已经被添加，跳过
-        if used_regs.contains(&reg) && reg != Reg::X(RvXReg::S0) {
+        if used_regs.contains(&reg) {
             callee_saved_to_save.push(reg);
         }
     }
