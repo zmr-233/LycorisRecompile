@@ -354,7 +354,9 @@ fn generate_prologue(
         emit_store(*reg, XReg::Sp, offset, insts);
     }
     // 3. 设置新的 FP
-    emit_add_imm(XReg::S0, XReg::Sp, frame_size as i64, insts);
+    if stack.old_fp().is_some() {
+        emit_add_imm(XReg::S0, XReg::Sp, frame_size as i64, insts);
+    }
     insts.push(MInst::Comment {
         label: "-------- prologue end --------".into(),
     });
