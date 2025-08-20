@@ -147,7 +147,7 @@ impl<'a> RegAllocEnv<'a> {
 
     pub fn allocate(mut self) -> CEResult<(VirtFunc, bool)> {
         // 1. 计算第一遍活跃变量分析
-        let liveness = analyze_liveness(&self.vfunc, true); // <= reg_spill 前不处理ABI约束
+        let liveness = analyze_liveness(&self.vfunc, false); // <= reg_spill 前不处理ABI约束
         self.liveness_analysis = Some(liveness.clone());
         if self.debug_comments && !self.run_spill && !self.run_irc {
             self.insert_liveness_comments(); // 如果启用调试注释，插入活跃变量分析结果
@@ -173,7 +173,7 @@ impl<'a> RegAllocEnv<'a> {
         crate::asm::reg_spill::run(&mut self, true);
 
         // 4. 计算第二遍Liveness（溢出后， 仅仅用于校验压力，因此 include_caller_saved=false）
-        let liveness = analyze_liveness(&self.vfunc, true); // <= reg_spill 的校验无需ABI约束
+        let liveness = analyze_liveness(&self.vfunc, false); // <= reg_spill 的校验无需ABI约束
         self.liveness_analysis = Some(liveness.clone());
         if self.debug_comments && self.run_spill && !self.run_irc {
             self.insert_liveness_comments(); // 如果启用调试注释，插入活跃变量分析结果

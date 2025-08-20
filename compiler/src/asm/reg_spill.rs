@@ -271,8 +271,8 @@ pub fn run(env: &mut RegAllocEnv, insert_comments: bool) {
 
 impl<'a, 'b> Spiller<'a, 'b> {
     fn new(env: &'a mut RegAllocEnv<'b>, insert_comments: bool) -> Self {
-        let k_x = XREGS_MAX_PRESSURE - 8;
-        let k_f = FREGS_MAX_PRESSURE - 8;
+        let k_x = XREGS_MAX_PRESSURE; //- 8;
+        let k_f = FREGS_MAX_PRESSURE; //- 8;
         // Call-Aware Spilling处理
         let k_call_x = CALLEE_SAVED_XREGS_LEN.min(k_x);
         let k_call_f = CALLEE_SAVED_FREGS_LEN.min(k_f);
