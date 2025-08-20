@@ -520,12 +520,34 @@ impl<'a, 'b> Spiller<'a, 'b> {
             .unwrap_or((0, 0));
         let entry_next_use = &nextuse_info.entry_next_use;
 
+        // 检查循环内是否有Call指令
+        let loop_has_call = self.loop_contains_call(loop_id, loop_analysis);
+        
+        // 只在循环内有Call时使用保守限制
+        let effective_k_x = if loop_has_call {
+            self.k_call_x  // 使用k_call=11
+        } else {
+            self.k_x  // 使用正常的k=25
+        };
+        let effective_k_f = if loop_has_call {
+            self.k_call_f  // 使用k_call=12
+        } else {
+            self.k_f  // 使用正常的k=20
+        };
+        
+        if self.debug_show && loop_has_call {
+            eprintln!(
+                "[Loop {:?}] 检测到Call指令，使用Call-Aware限制: k_x={}, k_f={}",
+                loop_id, effective_k_x, effective_k_f
+            );
+        }
+
         // 整数情况 ---------------------------------
         let mut w_x = BTreeSet::new();
-        if cand_x.len() < self.k_x {
-            // 情况A：仅“循环内使用”的变量，数量小于寄存器总数 k
+        if cand_x.len() < effective_k_x {
+            // 情况A：仅"循环内使用"的变量，数量小于寄存器总数 k
             // 可以安全容纳的live-through数量 = k - max_pressure
-            let free_loop_cnt = self.k_x.saturating_sub(max_p_x);
+            let free_loop_cnt = effective_k_x.saturating_sub(max_p_x);
             if free_loop_cnt > 0 {
                 // 只选择最重要的live-through变量
                 let add = self.sort_and_take(&live_through_x, entry_next_use, free_loop_cnt);
@@ -534,7 +556,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                         "[Loop {:?}] X: p={}/{}, cand={}, +live={}",
                         loop_id,
                         max_p_x,
-                        self.k_x,
+                        effective_k_x,
                         cand_x.len(),
                         add.len()
                     );
@@ -545,22 +567,22 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 if self.debug_show {
                     eprintln!(
                         "[Loop {:?}] X: p={} >= k={}, no live-through",
-                        loop_id, max_p_x, self.k_x
+                        loop_id, max_p_x, effective_k_x
                     );
                 }
                 w_x.extend(cand_x);
             }
         } else {
-            // 情况B：“循环内使用”的变量太多，连循环内都放不下
+            // 情况B："循环内使用"的变量太多，连循环内都放不下
             // 只能从 cand 中选择最重要的 k 个, liveThrough 变量完全不考虑
-            let cand_filter = self.sort_and_take(&cand_x, entry_next_use, self.k_x);
+            let cand_filter = self.sort_and_take(&cand_x, entry_next_use, effective_k_x);
             w_x.extend(cand_filter);
         }
 
         // 浮点情况 ---------------------------------
         let mut w_f = BTreeSet::new();
-        if cand_f.len() < self.k_f {
-            let free_loop_cnt = self.k_f.saturating_sub(max_p_f);
+        if cand_f.len() < effective_k_f {
+            let free_loop_cnt = effective_k_f.saturating_sub(max_p_f);
             if free_loop_cnt > 0 {
                 let add = self.sort_and_take(&live_through_f, entry_next_use, free_loop_cnt);
                 if self.debug_show {
@@ -568,7 +590,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                         "[Loop {:?}] F: p={}/{}, cand={}, +live={}",
                         loop_id,
                         max_p_f,
-                        self.k_f,
+                        effective_k_f,
                         cand_f.len(),
                         add.len()
                     );
@@ -579,19 +601,35 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 if self.debug_show {
                     eprintln!(
                         "[Loop {:?}] F: p={} >= k={}, no live-through",
-                        loop_id, max_p_f, self.k_f
+                        loop_id, max_p_f, effective_k_f
                     );
                 }
                 w_f.extend(cand_f);
             }
         } else {
-            // 情况B：“循环内使用”的变量太多，连循环内都放不下
+            // 情况B："循环内使用"的变量太多，连循环内都放不下
             // 只能从 cand 中选择最重要的 k 个, liveThrough 变量完全不考虑
-            let cand_filter = self.sort_and_take(&cand_f, entry_next_use, self.k_f);
+            let cand_filter = self.sort_and_take(&cand_f, entry_next_use, effective_k_f);
             w_f.extend(cand_filter);
         }
 
         (w_x, w_f)
+    }
+
+    /// 检查循环内是否包含Call指令
+    fn loop_contains_call(&self, loop_id: AsmLoopId, loop_analysis: &AsmLoopAnalysis) -> bool {
+        // 获取循环包含的所有块
+        if let Some(loop_info) = loop_analysis.get_loop_info(loop_id) {
+            for &block_id in &loop_info.blocks {
+                let block_data = self.env.get_block_data(block_id);
+                for inst in &block_data.insts {
+                    if inst.is_pseudo_call_like() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// S: 初始化块的入口溢出集 S
@@ -677,6 +715,100 @@ impl<'a, 'b> Spiller<'a, 'b> {
             // 1. ABI绑定压力：Call的参数和返回值必须使用特定的caller-saved寄存器（A0-A7, Fa0-Fa7）
             // 2. 跨周期压力：普通活跃变量需要在Call前后保持值不变
             // 因此必须要限制跨周期变量到callee-saved数量 (哪怕这个跨周期变量是call的uses)
+            
+            // 关键修复：对于Call指令，需要在处理之前就确保工作集不超过callee-saved数量
+            if inst.is_pseudo_call_like() {
+                // 计算当前需要跨越call的活跃变量
+                // 注意：uses_x 包含了Call的参数，这些会被放在caller-saved寄存器
+                // 但工作集中的其他变量需要跨越Call，必须使用callee-saved寄存器
+                
+                // 跨越call的变量 = 当前工作集中活跃但不是call参数的变量
+                // 更准确的计算：活跃穿透Call的变量
+                let live_through_x: BTreeSet<Reg> = w_x.clone();
+                let live_through_f: BTreeSet<Reg> = w_f.clone();
+                
+                if self.debug_show {
+                    eprintln!(
+                        "[Call@{:?}:{}] 工作集大小: X={}, F={}, uses: X={}, F={}, k_call_x={}, k_call_f={}",
+                        block_id, i, w_x.len(), w_f.len(), uses_x.len(), uses_f.len(), self.k_call_x, self.k_call_f
+                    );
+                    eprintln!(
+                        "  live_through_x.len()={} > k_call_x={} = {}",
+                        live_through_x.len(), self.k_call_x, live_through_x.len() > self.k_call_x
+                    );
+                }
+                
+                // 如果跨越call的变量超过callee-saved数量，必须提前spill
+                if live_through_x.len() > self.k_call_x {
+                    let need_spill_count = live_through_x.len() - self.k_call_x;
+                    
+                    if self.debug_show {
+                        eprintln!("  需要spill {} 个变量", need_spill_count);
+                    }
+                    
+                    // 按next-use距离选择要spill的变量
+                    let mut candidates: Vec<_> = live_through_x.iter().cloned().collect();
+                    candidates.sort_by_key(|r| std::cmp::Reverse(before_next_use.get(r).cloned().unwrap_or(NextUseDistance::Infinite)));
+                    
+                    let to_spill_x: BTreeSet<Reg> = candidates.into_iter().take(need_spill_count).collect();
+                    
+                    if self.debug_show {
+                        eprintln!("  选择spill: {:?}", to_spill_x);
+                    }
+                    
+                    if self.debug_show {
+                        self.generate_state_change_comment(
+                            block_id,
+                            i,
+                            "Call-Aware Spill X",
+                            &to_spill_x,
+                            &format!("Call前主动溢出，跨周期变量{}个 > callee-saved {}个", 
+                                    live_through_x.len(), self.k_call_x),
+                        );
+                    }
+                    
+                    // 执行spill
+                    for reg in &to_spill_x {
+                        if self.debug_show {
+                            eprintln!("  Spilling {} at Call", reg);
+                        }
+                        w_x.remove(reg);
+                        s_x.insert(*reg);
+                        self.generate_apply_min_spills(block_id, &BTreeSet::from([*reg]), i);
+                        if self.debug_show {
+                            eprintln!("  {} spilled, has slot: {}", reg, self.env.check_has_persistent_spilled(*reg));
+                        }
+                    }
+                }
+                
+                // 同样处理浮点寄存器
+                if live_through_f.len() > self.k_call_f {
+                    let need_spill_count = live_through_f.len() - self.k_call_f;
+                    
+                    let mut candidates: Vec<_> = live_through_f.iter().cloned().collect();
+                    candidates.sort_by_key(|r| std::cmp::Reverse(before_next_use.get(r).cloned().unwrap_or(NextUseDistance::Infinite)));
+                    
+                    let to_spill_f: BTreeSet<Reg> = candidates.into_iter().take(need_spill_count).collect();
+                    
+                    if self.debug_show {
+                        self.generate_state_change_comment(
+                            block_id,
+                            i,
+                            "Call-Aware Spill F",
+                            &to_spill_f,
+                            &format!("Call前主动溢出，跨周期变量{}个 > callee-saved {}个", 
+                                    live_through_f.len(), self.k_call_f),
+                        );
+                    }
+                    
+                    for reg in &to_spill_f {
+                        w_f.remove(reg);
+                        s_f.insert(*reg);
+                        self.generate_apply_min_spills(block_id, &BTreeSet::from([*reg]), i);
+                    }
+                }
+            }
+            
             let (k_x, k_f) = if inst.is_pseudo_call_like() {
                 (self.k_call_x, self.k_call_f)
             } else {
