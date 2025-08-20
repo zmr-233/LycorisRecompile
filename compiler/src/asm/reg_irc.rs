@@ -207,17 +207,6 @@ impl<R: IRCNode> IRC<R> {
             self.adj_list.entry(v).or_default().insert(u);
             *self.degree.entry(v).or_insert(0) += 1;
         }
-
-        // 调试：跟踪函数参数的干扰边
-        let u_str = format!("{:?}", u);
-        let v_str = format!("{:?}", v);
-        if u_str.contains("VXId(1)")
-            || u_str.contains("VXId(2)")
-            || v_str.contains("VXId(1)")
-            || v_str.contains("VXId(2)")
-        {
-            eprintln!("DEBUG_EDGE: {:?} -- {:?}", u, v);
-        }
     }
 
     /// 添加移动指令
@@ -950,21 +939,6 @@ impl<R: IRCNode> IRC<R> {
             }
         }
 
-        // 可选：添加邻居之间的边（会让图更复杂）
-        // 注释掉以简化图形
-        /*
-        for &(u, v) in &self.adj_set {
-            if all_nodes.contains(&u) && all_nodes.contains(&v) && u != node && v != node {
-                if u < v {
-                    let u_label = get_node_label(u);
-                    let v_label = get_node_label(v);
-                    dot.push_str(&format!("  \"{}\" -> \"{}\" [dir=none, style=dotted, color=gray];\n",
-                        u_label, v_label));
-                }
-            }
-        }
-        */
-
         // 添加图例
         dot.push_str("\n  // 图例\n");
         dot.push_str("  subgraph cluster_legend {\n");
@@ -1093,50 +1067,26 @@ impl RegAllocEnv<'_> {
         let mut initial_f = BTreeSet::<FReg>::new();
 
         // 首先，处理函数参数的ABI约束
-        // 函数参数需要从特定的物理寄存器传入，这应该被作为Move处理
-        // 同时收集所有虚拟参数寄存器，以便后续添加干扰边
         let mut args_x = Vec::<XReg>::new();
         let mut args_f = Vec::<FReg>::new();
 
         for arg_pair in &self.vfunc.args {
-            match arg_pair {
-                ArgPair::RegArg { vreg, preg } => {
-                    if vreg.is_virtual() {
-                        // 将函数参数的ABI约束作为Move处理
-                        // 这表示从物理寄存器preg到虚拟寄存器vreg的传递
-                        match (
-                            <XReg as IRCNode>::try_from_reg(*vreg),
-                            <XReg as IRCNode>::try_from_reg(*preg),
-                        ) {
-                            (Some(v), Some(p)) => {
-                                initial_x.insert(v);
-                                irc_x.add_move(v, p);
-                                // 收集虚拟参数寄存器
-                                args_x.push(v);
-                            }
-                            _ => {
-                                if let (Some(v), Some(p)) = (
-                                    <FReg as IRCNode>::try_from_reg(*vreg),
-                                    <FReg as IRCNode>::try_from_reg(*preg),
-                                ) {
-                                    initial_f.insert(v);
-                                    irc_f.add_move(v, p);
-                                    // 收集虚拟参数寄存器
-                                    args_f.push(v);
-                                }
-                            }
-                        }
+            if let ArgPair::RegArg { vreg, preg } = arg_pair {
+                if vreg.is_virtual() {
+                    if let (Ok(v), Ok(p)) = (XReg::try_from(*vreg), XReg::try_from(*preg)) {
+                        initial_x.insert(v);
+                        irc_x.add_move(v, p);
+                        args_x.push(v);
+                    } else if let (Ok(v), Ok(p)) = (FReg::try_from(*vreg), FReg::try_from(*preg)) {
+                        initial_f.insert(v);
+                        irc_f.add_move(v, p);
+                        args_f.push(v);
                     }
                 }
-                ArgPair::StackArg { .. } => {
-                    // 栈参数完全不被考虑
-                }
-                ArgPair::None => {}
             }
         }
 
-        // [关键修复] 为所有函数参数对添加干扰边，因为它们在函数入口处同时活跃
-        // 这修复了之前遗漏的问题：函数参数之间必须互相干扰，否则会被错误分配到同一个寄存器
+        // 为所有函数参数对添加干扰边，因为它们在函数入口处同时活跃
         for i in 0..args_x.len() {
             for j in (i + 1)..args_x.len() {
                 irc_x.add_edge(args_x[i], args_x[j]);
@@ -1148,8 +1098,7 @@ impl RegAllocEnv<'_> {
             }
         }
 
-        // [关键的新增修复] 为每个基本块入口处的活跃变量集构建clique
-        // 这确保所有在控制流边界同时活跃的变量都互相干扰
+        // 为每个基本块入口处的活跃变量集构建clique
         for &block_id in self.vfunc.cfg.block_order() {
             if let Some(block_liveness) = liveness.liveness.get(&block_id) {
                 let live_in_vec: Vec<_> = block_liveness
@@ -1159,55 +1108,46 @@ impl RegAllocEnv<'_> {
                     .cloned()
                     .collect();
 
-                // 为live_in集合中的所有虚拟寄存器对添加干扰边
                 for i in 0..live_in_vec.len() {
                     for j in (i + 1)..live_in_vec.len() {
                         let r1 = live_in_vec[i];
                         let r2 = live_in_vec[j];
 
-                        // 根据寄存器类型添加干扰边
-                        match (r1, r2) {
-                            (Reg::VX(_), Reg::VX(_)) => {
-                                if let (Some(x1), Some(x2)) = (
-                                    <XReg as IRCNode>::try_from_reg(r1),
-                                    <XReg as IRCNode>::try_from_reg(r2),
-                                ) {
-                                    irc_x.add_edge(x1, x2);
-                                }
+                        if r1.is_xreg() && r2.is_xreg() {
+                            if let (Ok(x1), Ok(x2)) = (XReg::try_from(r1), XReg::try_from(r2)) {
+                                irc_x.add_edge(x1, x2);
                             }
-                            (Reg::VF(_), Reg::VF(_)) => {
-                                if let (Some(f1), Some(f2)) = (
-                                    <FReg as IRCNode>::try_from_reg(r1),
-                                    <FReg as IRCNode>::try_from_reg(r2),
-                                ) {
-                                    irc_f.add_edge(f1, f2);
-                                }
+                        } else if r1.is_freg() && r2.is_freg() {
+                            if let (Ok(f1), Ok(f2)) = (FReg::try_from(r1), FReg::try_from(r2)) {
+                                irc_f.add_edge(f1, f2);
                             }
-                            _ => {} // 不同类型的寄存器不会相互干扰
                         }
                     }
                 }
             }
         }
 
+        // 辅助函数，用于向正确的IRC实例添加边
+        let add_edge = |r1: Reg, r2: Reg, irc_x: &mut IRC<XReg>, irc_f: &mut IRC<FReg>| {
+            if r1.is_xreg() && r2.is_xreg() {
+                if let (Ok(x1), Ok(x2)) = (XReg::try_from(r1), XReg::try_from(r2)) {
+                    irc_x.add_edge(x1, x2);
+                }
+            } else if r1.is_freg() && r2.is_freg() {
+                if let (Ok(f1), Ok(f2)) = (FReg::try_from(r1), FReg::try_from(r2)) {
+                    irc_f.add_edge(f1, f2);
+                }
+            }
+        };
+
         // 遍历所有基本块（按逆后序）
         for &block_id in self.vfunc.cfg.block_order().iter().rev() {
-            let block_liveness = liveness
-                .liveness
-                .get(&block_id)
-                .ok_or_else(|| CErr::Internal(format!("块 {:?} 缺少活跃变量信息", block_id)))?;
-            let block_data = self
-                .vfunc
-                .block_datas
-                .get(&block_id)
-                .ok_or_else(|| CErr::Internal(format!("块 {:?} 不存在", block_id)))?;
-
-            // 从块出口的活跃集合开始
+            let block_liveness = liveness.liveness.get(&block_id).unwrap();
+            let block_data = self.vfunc.block_datas.get(&block_id).unwrap();
             let mut live = block_liveness.live_out.clone();
 
             // 逆序遍历指令
             for inst in block_data.insts.iter().rev() {
-                // 跳过注释
                 if matches!(inst, MInst::Comment { .. }) {
                     continue;
                 }
@@ -1215,154 +1155,101 @@ impl RegAllocEnv<'_> {
                 // 预先收集所有虚拟寄存器
                 for &reg in inst.get_uses().iter().chain(inst.get_defs().iter()) {
                     if reg.is_virtual() {
-                        if let Some(xreg) = <XReg as IRCNode>::try_from_reg(reg) {
+                        if let Ok(xreg) = XReg::try_from(reg) {
                             initial_x.insert(xreg);
-                        } else if let Some(freg) = <FReg as IRCNode>::try_from_reg(reg) {
+                        } else if let Ok(freg) = FReg::try_from(reg) {
                             initial_f.insert(freg);
                         }
                     }
                 }
 
-                // 辅助函数，用于向正确的IRC实例添加边
-                let mut add_edge =
-                    |r1: Reg, r2: Reg, irc_x: &mut IRC<XReg>, irc_f: &mut IRC<FReg>| {
-                        match (r1, r2) {
-                            (Reg::VX(_) | Reg::X(_), Reg::VX(_) | Reg::X(_)) => {
-                                if let (Some(x1), Some(x2)) = (
-                                    <XReg as IRCNode>::try_from_reg(r1),
-                                    <XReg as IRCNode>::try_from_reg(r2),
-                                ) {
-                                    irc_x.add_edge(x1, x2);
-                                }
-                            }
-                            (Reg::VF(_) | Reg::F(_), Reg::VF(_) | Reg::F(_)) => {
-                                if let (Some(f1), Some(f2)) = (
-                                    <FReg as IRCNode>::try_from_reg(r1),
-                                    <FReg as IRCNode>::try_from_reg(r2),
-                                ) {
-                                    irc_f.add_edge(f1, f2);
-                                }
-                            }
-                            _ => {} // 不同类型的寄存器不冲突
-                        }
-                    };
-
-                // [核心修复] 对并行移动伪指令进行特殊处理，模拟串行化分析
+                // 对并行移动伪指令进行特殊处理，模拟串行化分析
                 let handled = match inst {
                     MInst::CallPseudo { ret, args, .. } => {
-                        // 1. 模拟返回值的移动: `mv v_ret, p_ret`
+                        let mut current_live = live.clone();
+
+                        // --- 步骤 1 (逆向): 分析 `mv v_ret, p_ret` ---
                         if let ArgPair::RegArg { vreg, preg } = ret {
-                            live.remove(vreg); // Move特殊处理
-                            if vreg.is_xreg() {
-                                if let (Some(v), Some(p)) = (
-                                    <XReg as IRCNode>::try_from_reg(*vreg),
-                                    <XReg as IRCNode>::try_from_reg(*preg),
-                                ) {
-                                    irc_x.add_move(v, p);
-                                }
-                            } else {
-                                if let (Some(v), Some(p)) = (
-                                    <FReg as IRCNode>::try_from_reg(*vreg),
-                                    <FReg as IRCNode>::try_from_reg(*preg),
-                                ) {
-                                    irc_f.add_move(v, p);
-                                }
-                            }
-                        }
-                        // `vreg` (def) 与当前live集合中的所有寄存器冲突
-                        if let ArgPair::RegArg { vreg, .. } = ret {
-                            for &live_reg in &live {
+                            for &live_reg in &current_live {
                                 add_edge(*vreg, live_reg, irc_x, irc_f);
                             }
-                        }
-                        // 更新活跃集: live = (live - {v_ret}) U {p_ret}
-                        if let ArgPair::RegArg { vreg, preg } = ret {
-                            live.remove(vreg);
-                            live.insert(*preg);
+                            if vreg.is_xreg() {
+                                irc_x.add_move(
+                                    XReg::try_from(*vreg).unwrap(),
+                                    XReg::try_from(*preg).unwrap(),
+                                );
+                            } else {
+                                irc_f.add_move(
+                                    FReg::try_from(*vreg).unwrap(),
+                                    FReg::try_from(*preg).unwrap(),
+                                );
+                            }
+                            current_live.remove(vreg);
+                            current_live.insert(*preg);
                         }
 
-                        // 2. 模拟 `call` 指令本身
-                        // Defs: caller-saved 寄存器 + 物理返回寄存器
-                        // Uses: 物理参数寄存器
-                        let mut call_defs: BTreeSet<Reg> =
-                            CALLER_SAVED_XREGS.iter().map(|r| r.to_reg()).collect();
-                        call_defs.extend(CALLER_SAVED_FREGS.iter().map(|r| r.to_reg()));
-                        if let ArgPair::RegArg { preg, .. } = ret {
-                            call_defs.insert(*preg);
-                        }
-                        let call_uses: BTreeSet<Reg> = args
+                        // --- 步骤 2 (逆向): 分析实际的 `call` ---
+                        let caller_saved_defs: BTreeSet<Reg> = CALLER_SAVED_XREGS
                             .iter()
-                            .filter_map(|a| match a {
-                                ArgPair::RegArg { preg, .. } => Some(*preg),
-                                _ => None,
-                            })
+                            .map(|r| r.to_reg())
+                            .chain(CALLER_SAVED_FREGS.iter().map(|r| r.to_reg()))
                             .collect();
 
-                        // Defs 与 live 集合冲突
-                        for &def in &call_defs {
-                            for &live_reg in &live {
+                        for &def in &caller_saved_defs {
+                            for &live_reg in &current_live {
                                 add_edge(def, live_reg, irc_x, irc_f);
                             }
                         }
-                        // 更新活跃集: live = (live - defs) U uses
-                        for &def in &call_defs {
-                            live.remove(&def);
-                        }
-                        for &use_reg in &call_uses {
-                            live.insert(use_reg);
-                        }
 
-                        // 3. 模拟参数传递的移动: `mv p_arg, v_arg` (逆序)
-                        for arg in args.iter().rev() {
-                            if let ArgPair::RegArg { vreg, preg } = arg {
-                                live.remove(vreg); // Move特殊处理
-                                if vreg.is_xreg() {
-                                    if let (Some(v), Some(p)) = (
-                                        <XReg as IRCNode>::try_from_reg(*vreg),
-                                        <XReg as IRCNode>::try_from_reg(*preg),
-                                    ) {
-                                        irc_x.add_move(p, v);
-                                    }
-                                } else {
-                                    if let (Some(v), Some(p)) = (
-                                        <FReg as IRCNode>::try_from_reg(*vreg),
-                                        <FReg as IRCNode>::try_from_reg(*preg),
-                                    ) {
-                                        irc_f.add_move(p, v);
-                                    }
-                                }
-                                // `preg` (def) 与当前live集合冲突
-                                for &live_reg in &live {
-                                    add_edge(*preg, live_reg, irc_x, irc_f);
-                                }
-                                // 更新活跃集: live = (live - {preg}) U {vreg}
-                                live.remove(preg);
-                                live.insert(*vreg);
+                        for &def in &caller_saved_defs {
+                            current_live.remove(&def);
+                        }
+                        for arg in args {
+                            if let ArgPair::RegArg { preg, .. } = arg {
+                                current_live.insert(*preg);
                             }
                         }
+
+                        // --- 步骤 3 (逆向): 分析 `mv p_arg, v_arg` ---
+                        for arg in args {
+                            if let ArgPair::RegArg { vreg, preg } = arg {
+                                for &live_reg in &current_live {
+                                    add_edge(*preg, live_reg, irc_x, irc_f);
+                                }
+                                if vreg.is_xreg() {
+                                    irc_x.add_move(
+                                        XReg::try_from(*preg).unwrap(),
+                                        XReg::try_from(*vreg).unwrap(),
+                                    );
+                                } else {
+                                    irc_f.add_move(
+                                        FReg::try_from(*preg).unwrap(),
+                                        FReg::try_from(*vreg).unwrap(),
+                                    );
+                                }
+                                current_live.remove(preg);
+                                current_live.insert(*vreg);
+                            }
+                        }
+
+                        live = current_live;
                         true
                     }
                     MInst::RetPseudo { ret } => {
-                        // 模拟 `mv p_ret, v_ret`
                         if let ArgPair::RegArg { vreg, preg } = ret {
-                            live.remove(vreg);
-                            if vreg.is_xreg() {
-                                if let (Some(v), Some(p)) = (
-                                    <XReg as IRCNode>::try_from_reg(*vreg),
-                                    <XReg as IRCNode>::try_from_reg(*preg),
-                                ) {
-                                    irc_x.add_move(p, v);
-                                }
-                            } else {
-                                if let (Some(v), Some(p)) = (
-                                    <FReg as IRCNode>::try_from_reg(*vreg),
-                                    <FReg as IRCNode>::try_from_reg(*preg),
-                                ) {
-                                    irc_f.add_move(p, v);
-                                }
-                            }
                             for &live_reg in &live {
                                 add_edge(*preg, live_reg, irc_x, irc_f);
+                            }
+                            if vreg.is_xreg() {
+                                irc_x.add_move(
+                                    XReg::try_from(*preg).unwrap(),
+                                    XReg::try_from(*vreg).unwrap(),
+                                );
+                            } else {
+                                irc_f.add_move(
+                                    FReg::try_from(*preg).unwrap(),
+                                    FReg::try_from(*vreg).unwrap(),
+                                );
                             }
                             live.remove(preg);
                             live.insert(*vreg);
@@ -1370,112 +1257,85 @@ impl RegAllocEnv<'_> {
                         true
                     }
                     MInst::RetCallPseudo { args, .. } => {
-                        // 模拟参数传递的移动: `mv p_arg, v_arg` (逆序)
-                        for arg in args.iter().rev() {
-                            if let ArgPair::RegArg { vreg, preg } = arg {
-                                live.remove(vreg);
-                                if vreg.is_xreg() {
-                                    if let (Some(v), Some(p)) = (
-                                        <XReg as IRCNode>::try_from_reg(*vreg),
-                                        <XReg as IRCNode>::try_from_reg(*preg),
-                                    ) {
-                                        irc_x.add_move(p, v);
-                                    }
-                                } else {
-                                    if let (Some(v), Some(p)) = (
-                                        <FReg as IRCNode>::try_from_reg(*vreg),
-                                        <FReg as IRCNode>::try_from_reg(*preg),
-                                    ) {
-                                        irc_f.add_move(p, v);
-                                    }
-                                }
-                                for &live_reg in &live {
-                                    add_edge(*preg, live_reg, irc_x, irc_f);
-                                }
-                                live.remove(preg);
-                                live.insert(*vreg);
-                            }
-                        }
-                        // 模拟 `j` 指令，它会破坏 caller-saved 寄存器
-                        let mut call_defs: BTreeSet<Reg> =
-                            CALLER_SAVED_XREGS.iter().map(|r| r.to_reg()).collect();
-                        call_defs.extend(CALLER_SAVED_FREGS.iter().map(|r| r.to_reg()));
-                        for &def in &call_defs {
-                            for &live_reg in &live {
+                        let mut current_live = live.clone();
+
+                        let caller_saved_defs: BTreeSet<Reg> = CALLER_SAVED_XREGS
+                            .iter()
+                            .map(|r| r.to_reg())
+                            .chain(CALLER_SAVED_FREGS.iter().map(|r| r.to_reg()))
+                            .collect();
+                        for &def in &caller_saved_defs {
+                            for &live_reg in &current_live {
                                 add_edge(def, live_reg, irc_x, irc_f);
                             }
                         }
+                        for &def in &caller_saved_defs {
+                            current_live.remove(&def);
+                        }
+                        for arg in args {
+                            if let ArgPair::RegArg { preg, .. } = arg {
+                                current_live.insert(*preg);
+                            }
+                        }
+
+                        for arg in args {
+                            if let ArgPair::RegArg { vreg, preg } = arg {
+                                for &live_reg in &current_live {
+                                    add_edge(*preg, live_reg, irc_x, irc_f);
+                                }
+                                if vreg.is_xreg() {
+                                    irc_x.add_move(
+                                        XReg::try_from(*preg).unwrap(),
+                                        XReg::try_from(*vreg).unwrap(),
+                                    );
+                                } else {
+                                    irc_f.add_move(
+                                        FReg::try_from(*preg).unwrap(),
+                                        FReg::try_from(*vreg).unwrap(),
+                                    );
+                                }
+                                current_live.remove(preg);
+                                current_live.insert(*vreg);
+                            }
+                        }
+
+                        live = current_live;
                         true
                     }
                     _ => false,
                 };
 
-                if handled {
-                    continue; // 跳过通用处理逻辑
-                }
+                if !handled {
+                    let uses = inst.get_uses();
+                    let defs = inst.get_defs();
 
-                // --- 通用指令处理逻辑 ---
-                let uses = inst.get_uses();
-                let defs = inst.get_defs();
-
-                // 处理Move指令
-                if let Some((dst, src)) = inst.as_move() {
-                    // 从活跃集合中移除源寄存器（Move的特殊处理）
-                    live.remove(&src);
-
-                    // 添加到相应的IRC移动列表
-                    match (
-                        <XReg as IRCNode>::try_from_reg(dst),
-                        <XReg as IRCNode>::try_from_reg(src),
-                    ) {
-                        (Some(dst_x), Some(src_x)) => {
-                            irc_x.add_move(dst_x, src_x);
-                        }
-                        _ => {
-                            // 尝试浮点寄存器
-                            if let (Some(dst_f), Some(src_f)) = (
-                                <FReg as IRCNode>::try_from_reg(dst),
-                                <FReg as IRCNode>::try_from_reg(src),
-                            ) {
-                                irc_f.add_move(dst_f, src_f);
-                            }
+                    if let Some((dst, src)) = inst.as_move() {
+                        live.remove(&src);
+                        if dst.is_xreg() {
+                            irc_x.add_move(
+                                XReg::try_from(dst).unwrap(),
+                                XReg::try_from(src).unwrap(),
+                            );
+                        } else {
+                            irc_f.add_move(
+                                FReg::try_from(dst).unwrap(),
+                                FReg::try_from(src).unwrap(),
+                            );
                         }
                     }
-                }
 
-                // 为所有定义的寄存器添加干扰边
-                for &def in &defs {
-                    // 1. Def 干扰所有 live-out 寄存器
-                    for &live_reg in &live {
-                        // 只添加同类型寄存器之间的干扰边
-                        match (def, live_reg) {
-                            (Reg::VX(_) | Reg::X(_), Reg::VX(_) | Reg::X(_)) => {
-                                if let (Some(def_x), Some(live_x)) = (
-                                    <XReg as IRCNode>::try_from_reg(def),
-                                    <XReg as IRCNode>::try_from_reg(live_reg),
-                                ) {
-                                    irc_x.add_edge(def_x, live_x);
-                                }
-                            }
-                            (Reg::VF(_) | Reg::F(_), Reg::VF(_) | Reg::F(_)) => {
-                                if let (Some(def_f), Some(live_f)) = (
-                                    <FReg as IRCNode>::try_from_reg(def),
-                                    <FReg as IRCNode>::try_from_reg(live_reg),
-                                ) {
-                                    irc_f.add_edge(def_f, live_f);
-                                }
-                            }
-                            _ => {} // 不同类型的寄存器不冲突
+                    for &def in &defs {
+                        for &live_reg in &live {
+                            add_edge(def, live_reg, irc_x, irc_f);
                         }
                     }
-                }
 
-                // 更新活跃集合
-                for &def in &defs {
-                    live.remove(&def);
-                }
-                for &use_reg in &uses {
-                    live.insert(use_reg);
+                    for &def in &defs {
+                        live.remove(&def);
+                    }
+                    for &use_reg in &uses {
+                        live.insert(use_reg);
+                    }
                 }
             }
         }
@@ -1529,10 +1389,6 @@ impl RegAllocEnv<'_> {
                 });
             }
 
-            // comments.push(MInst::Comment {
-            //     label: "======================".to_string(),
-            // });
-
             // 在原有指令前插入注释
             let mut new_insts = comments;
             new_insts.extend(block.insts.clone());
@@ -1567,7 +1423,7 @@ impl RegAllocEnv<'_> {
                         reg
                     })
                 } else {
-                    reg // 预着色preg不变 
+                    reg // 预着色preg不变
                 }
             }
         }
