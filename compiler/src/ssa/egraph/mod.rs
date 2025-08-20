@@ -7,6 +7,7 @@ pub mod datatype;
 pub use datatype::Egraph;
 pub mod canonicalize;
 pub mod elaborate;
+pub mod generated;
 
 const REWRITE_ITERS: usize = 100000;
 

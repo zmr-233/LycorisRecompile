@@ -3,6 +3,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/../../scripts_utils/libbash.sh" 2>/dev/null || true
 
 TARGET_FILE="compiler/src/asm/generated/selection.rs"
+TARGET_FILE_EGRAPH="compiler/src/ssa/egraph/generated/egraph.rs"
 
 run_isle() {
     local -n includes=$1
@@ -45,6 +46,14 @@ main() {
             done < <(find compiler/src/asm/generated -name "c-*.isle" -print0)
 
             run_isle ISLE_INCLUDES
+
+            declare -a ISLE_INCLUDES=()
+            while IFS= read -r -d '' file; do
+                ISLE_INCLUDES+=("$file")
+            done < <(find compiler/src/ssa/egraph/generated -name "*.isle" -print0)
+            TARGET_FILE=$TARGET_FILE_EGRAPH
+            run_isle ISLE_INCLUDES
+
             return $?
             ;;
     esac
