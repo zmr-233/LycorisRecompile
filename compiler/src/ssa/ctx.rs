@@ -186,30 +186,72 @@ impl FuncContext {
     }
 
     /// 阶段1优化
-    pub fn optimize_phase1(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        pub fn optimize_phase1(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         // 不可达代码消除
+        eprintln!("开始执行不可达代码消除前的分析 ... ");
         self.intraproc_analyses(core_ctx)?;
+        eprintln!("开始执行不可达代码消除 ... ");
         super::opts1::remove_unreach(&mut self.func, core_ctx, &mut self.cfg, &self.domtree)?;
+
+        let _ = super::opts2::tail_fmt(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
+        let _ = super::opts2::tail_elim(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
 
         // 常量块参数移除 -- 可能真正的位置应该放在Opts2
         // self.intraproc_analyses(core_ctx)?;
         // super::opts1::remove_const_phi(&mut self.func, core_ctx, &self.cfg, &self.domtree)?;
 
-        self.intraproc_analyses(core_ctx)?;
-        egraph(self, core_ctx)?;
         Ok(())
     }
 
     /// 阶段2优化
     pub fn optimize_phase2(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+
+
+               let _ = super::opts2::dce(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
         // 地址计算展开为低级计算
         self.intraproc_analyses(core_ctx)?;
         let expander = super::opts2::AddressExpander::new(&mut self.func, core_ctx, &self.domtree);
         expander.run();
+    self.intraproc_analyses(core_ctx)?;
 
-        // 循环变量提取
-        // self.intraproc_analyses(core_ctx)?;
-        // super::opts2::licm(self, core_ctx)?;
+        let _ = super::opts2::dce(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
+        /*  let _ = super::opts2::licm(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?; */
+
+        let _ = super::opts2::dce(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
+  let _ = super::opts2::rle(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
+        // 公共子表达式消除
+        let _ = super::opts2::gcse(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
+     /*    let _ = super::opts2::dce(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?; */
+
+   let _ = super::opts2::dce(self, core_ctx);
+    self.intraproc_analyses(core_ctx)?;
+    
+        let _ = super::opts2::rle(self, core_ctx);
+        self.intraproc_analyses(core_ctx)?;
+
+   let _ = super::opts2::dce(self, core_ctx);
+    self.intraproc_analyses(core_ctx)?;
+
+        let _ = super::opts2::peephole(self, core_ctx);
+
+        self.intraproc_analyses(core_ctx)?;
+        let _ = super::opts2::dce(self, core_ctx);
+    
 
         self.intraproc_analyses(core_ctx)?;
         egraph(self, core_ctx)?;
@@ -261,6 +303,36 @@ impl FuncContexts {
         self.ctxs.insert(func_ref, func_ctx);
     }
 
+
+    /// GVN 和 DCE 经常互相创造新的优化机会 (GVN 产生别名，DCE 清理死代码)，
+    /// 因此将它们一起迭代直到程序稳定，可以达到更好的优化效果。
+    fn run_GVN(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
+        loop {
+            let mut changed = false;
+
+            // 运行 GVN Hoist
+            if super::opts2::gvn_hoist_on_all(self, core_ctx)? {
+                changed = true;
+            }
+            // GVN 可能会改变 IR 结构，需要重新计算分析
+            self.recompute_all_analyses(core_ctx)?;
+
+            // 运行 DCE 来清理 GVN (以及其他优化) 留下的死代码
+            if super::opts2::dce_onall(self, core_ctx)? {
+                changed = true;
+            }
+            // DCE 也可能改变 IR，再次重新计算分析
+            self.recompute_all_analyses(core_ctx)?;
+
+            // 如果一次完整的 GVN+DCE 迭代没有做出任何改变，则说明达到了不动点
+            if !changed {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+
     pub fn optimize(&mut self, core_ctx: &mut CoreContext) -> CEResult<()> {
         // ==================== OPTIMIZATIONS 1 ========================
         // 过程内优化
@@ -280,10 +352,19 @@ impl FuncContexts {
             func_ctx.optimize_phase2(core_ctx)?;
         }
         self.recompute_all_analyses(core_ctx)?;
-        // for (_func_ref, func_ctx) in self.ctxs.iter_mut() {
-        //     func_ctx.compute_loop_analysis(core_ctx)?;
-        //     func_ctx.loop_analysis.dump();
-        // }
+
+
+          // GVN 驱动的代码提升
+        self.run_GVN(core_ctx)?;
+             let _ = super::opts2::run_function_simplification(self, core_ctx);
+        self.recompute_all_analyses(core_ctx)?;
+        let _ = super::opts2::dse(self, core_ctx);
+        self.recompute_all_analyses(core_ctx)?;
+
+        // 过程间：循环不变代码移动
+        super::opts2::licm(self, core_ctx);
+        let _ = super::opts2::dse(self, core_ctx);
+        self.recompute_all_analyses(core_ctx)?;
 
         Ok(())
     }
