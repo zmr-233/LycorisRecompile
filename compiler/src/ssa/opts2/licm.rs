@@ -10,14 +10,14 @@ use crate::ssa::{
     ir::InstructionData, ir::ValueData, layout::Layout,
 };
 use crate::utils::error::CEResult;
-use crate::{HashSet, Inst, Value};
-use std::collections::HashMap;
+use crate::{Inst, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn licm(fctx: &mut FuncContext, cctx: &mut CoreContext) -> CEResult<()> {
     println!("Running licm pass start");
     let loop_infos = &mut fctx.loop_analysis;
     // table records if the loop is processed
-    let mut table: HashMap<_, _> = loop_infos.loops().map(|lp| (lp, false)).collect();
+    let mut table: BTreeMap<_, _> = loop_infos.loops().map(|lp| (lp, false)).collect();
     let loops_to_process: Vec<Loop> = table.keys().cloned().collect();
     for lp in loops_to_process {
         println!("Running licm on loop: {}", lp);
@@ -35,7 +35,7 @@ fn process_loop_if_needed(
     fctx: &mut FuncContext,
     cctx: &mut CoreContext,
     lp: Loop,
-    table: &mut HashMap<Loop, bool>,
+    table: &mut BTreeMap<Loop, bool>,
 ) {
     let la = &mut fctx.loop_analysis;
     if table[&lp] {
@@ -59,10 +59,10 @@ fn process_loop_if_needed(
 fn run_licm_on_loop(lp: Loop, fctx: &mut FuncContext, cctx: &mut CoreContext) {
     let la = &mut fctx.loop_analysis;
     let header = la.loop_header(lp).unwrap();
-    let mut moved_insts = HashSet::<Inst>::new();
+    let mut moved_insts = BTreeSet::<Inst>::new();
 
     // 遍历所有block并把指令收集起来
-    let mut blocks_in_loop = HashSet::new();
+    let mut blocks_in_loop = BTreeSet::new();
     for block in fctx.func.layout.blocks() {
         if la.is_in_loop(block, lp) {
             blocks_in_loop.insert(block);
@@ -130,7 +130,7 @@ fn can_move_inst(
     info: &LoopAnalysis,
     dfg: &DataFlowGraph,
     layout: &Layout,
-    moved_insts: &HashSet<Inst>,
+    moved_insts: &BTreeSet<Inst>,
 ) -> bool {
     use InstructionData::*;
 
@@ -168,7 +168,7 @@ fn is_operand_or_moved(
     info: &LoopAnalysis,
     dfg: &DataFlowGraph,
     layout: &Layout,
-    moved_insts: &HashSet<Inst>,
+    moved_insts: &BTreeSet<Inst>,
 ) -> bool {
     let vdata = dfg.valuedata(val);
     if vdata.is_const() {

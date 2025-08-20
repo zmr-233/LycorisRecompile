@@ -6,7 +6,7 @@ use crate::{
     prelude::*,
     ssa::{ctx::*, ir::*},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 主降级上下文
 pub struct Lower<'a> {
@@ -22,17 +22,17 @@ pub struct Lower<'a> {
     func_ref: FuncRef,
     func_name: FuncName,
     exported: bool,
-    block_datas: HashMap<VirtBlockId, VirtBlockData>,
+    block_datas: BTreeMap<VirtBlockId, VirtBlockData>,
     cfg: VirtControlFlowGraph,
     stack: StackLayout,
-    pst_slot_map: HashMap<Reg, SlotId>, // 注意: IncomingArg是持久化槽位
+    pst_slot_map: BTreeMap<Reg, SlotId>, // 注意: IncomingArg是持久化槽位
     args: ArgPairVec,
 
     // -------- 状态映射 --------
     /// SSA Value => Reg 映射
     value_regs: RefSecMap<Value, Reg>,
     /// 已被下沉融合的指令
-    inst_sunk: HashSet<Inst>,
+    inst_sunk: BTreeSet<Inst>,
     /// 已被记录为常量的指令
     inst_const: RefSparseMap<Inst, u64>,
     /// 需要插入mv的块参数位置
@@ -86,14 +86,14 @@ impl<'a> Lower<'a> {
             func_ref,
             func_name: fctx.func.name.clone(),
             exported: true,
-            block_datas: HashMap::new(),
+            block_datas: BTreeMap::new(),
             cfg: VirtControlFlowGraph::build(fctx), // 使用build从FuncContext构建CFG
             stack: StackLayout::new(),
-            pst_slot_map: HashMap::new(),
+            pst_slot_map: BTreeMap::new(),
             args: Vec::new(),
             edge_params: Vec::new(),
             value_regs: RefSecMap::new(),
-            inst_sunk: HashSet::new(),
+            inst_sunk: BTreeSet::new(),
             inst_const: RefSparseMap::new(),
             next_color: InstColor::new(1),
             block_end_color: RefSecMap::new(),
@@ -2101,14 +2101,14 @@ impl Lower<'_> {
 
     /// 生成并行移动指令，正确处理循环依赖
     fn generate_parallel_moves(&mut self, moves: &[(Reg, Reg)]) -> Vec<MInst> {
-        use std::collections::{HashMap, HashSet};
+        use std::collections::{BTreeMap, BTreeSet};
 
         let mut insts = Vec::new();
 
         // 构建依赖图: dst -> src 的映射
-        let mut src_map: HashMap<Reg, Reg> = HashMap::new();
+        let mut src_map: BTreeMap<Reg, Reg> = BTreeMap::new();
         // 记录每个寄存器作为目标的次数
-        let mut dst_count: HashMap<Reg, usize> = HashMap::new();
+        let mut dst_count: BTreeMap<Reg, usize> = BTreeMap::new();
 
         for &(src, dst) in moves {
             src_map.insert(dst, src);
@@ -2116,7 +2116,7 @@ impl Lower<'_> {
         }
 
         // 记录已处理的寄存器
-        let mut processed: HashSet<Reg> = HashSet::new();
+        let mut processed: BTreeSet<Reg> = BTreeSet::new();
 
         // 首先处理所有非循环的移动（拓扑排序）
         let mut ready = Vec::new();
@@ -2168,7 +2168,7 @@ impl Lower<'_> {
             // 检测循环
             let mut cycle = Vec::new();
             let mut current = dst;
-            let mut visited_in_cycle = HashSet::new();
+            let mut visited_in_cycle = BTreeSet::new();
 
             while !processed.contains(&current) && visited_in_cycle.insert(current) {
                 cycle.push(current);

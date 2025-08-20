@@ -3,7 +3,7 @@
 use super::{ctx::*, cursor::*, dfg::*, function::*, ir::*};
 use crate::prelude::*;
 use crate::ssa::ir_impl::InstructionMapper;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 执行函数内联
 ///
@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 /// 不负责内联策略，只负责直接内联
 pub fn inline_func(
     caller_ref: FuncRef,
-    specific_callees: &HashSet<FuncRef>,
+    specific_callees: &BTreeSet<FuncRef>,
     core_ctx: &mut CoreContext,
     func_ctxs: &mut FuncContexts,
 ) -> CEResult<bool> {
@@ -78,16 +78,16 @@ pub fn inline_func(
 /// 内联映射 - 管理从被调用函数到调用函数的实体映射
 struct InlineMap {
     /// 值映射：callee值 -> caller值
-    values: HashMap<Value, Value>,
+    values: BTreeMap<Value, Value>,
     /// 块映射：callee块 -> caller块
-    blocks: HashMap<Block, Block>,
+    blocks: BTreeMap<Block, Block>,
 }
 
 impl InlineMap {
     pub fn new() -> Self {
         Self {
-            values: HashMap::new(),
-            blocks: HashMap::new(),
+            values: BTreeMap::new(),
+            blocks: BTreeMap::new(),
         }
     }
 
@@ -677,7 +677,7 @@ impl<'a> Inliner<'a> {
                             // );
                         }
 
-                        let mut callees_to_inline = HashSet::new();
+                        let mut callees_to_inline = BTreeSet::new();
                         callees_to_inline.insert(callee_ref);
                         let inlined = inline_func(
                             caller_ref,

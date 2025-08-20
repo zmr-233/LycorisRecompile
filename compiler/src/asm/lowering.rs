@@ -12,7 +12,7 @@ use crate::{
     prelude::*,
     ssa::{ctx::*, ir::FuncRef},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 // ===================================================================
 // 核心降级逻辑
@@ -159,7 +159,7 @@ pub fn finalize_function(mut vfunc: VirtFunc) -> VirtFunc {
 
 /// 阶段一：收集函数中实际使用的callee-saved寄存器并创建栈槽
 fn collect_and_create_callee_save_slots(vfunc: &mut VirtFunc) -> Vec<(Reg, SlotId)> {
-    let mut used_regs = HashSet::new();
+    let mut used_regs = BTreeSet::new();
     let mut has_call = false;
 
     for block_data in vfunc.block_datas.values() {
@@ -238,7 +238,7 @@ fn expand_instructions_and_generate_frame(
     let entry_block_id = vfunc.cfg.entry();
 
     // 在一个新 Vec 中构建所有块，避免在迭代时修改 vfunc.block_datas
-    let mut new_block_datas = HashMap::new();
+    let mut new_block_datas = BTreeMap::new();
 
     for (block_id, block_data) in vfunc.block_datas.iter() {
         let mut new_insts = Vec::new();

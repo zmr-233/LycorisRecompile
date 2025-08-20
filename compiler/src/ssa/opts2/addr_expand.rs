@@ -21,7 +21,7 @@ use crate::ssa::{
     inst_builder::InstBuilder,
     ir::{Global, *},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct AddressExpander<'a, 'c> {
     func: &'a mut Function,
@@ -43,19 +43,19 @@ struct GlobalInsertionStrategy {
 /// 过程中状态
 struct ExpanderState {
     /// ArrayAlloc指令到StackSlot的映射
-    alloc_to_slot: HashMap<Inst, StackSlot>,
+    alloc_to_slot: BTreeMap<Inst, StackSlot>,
     /// 值的重映射表
-    value_remap: HashMap<Value, Value>,
+    value_remap: BTreeMap<Value, Value>,
     /// 指针类型信息缓存
-    ptr_info: HashMap<Value, PtrInfo>,
+    ptr_info: BTreeMap<Value, PtrInfo>,
     /// 原始的别名关系  -- 别名 -> 原始值
-    original_aliases: HashMap<Value, Value>,
+    original_aliases: BTreeMap<Value, Value>,
     /// 全局地址缓存 - 避免重复生成global.addr
     /// 映射: Global -> (地址值, 对应的token值)
-    global_addr_cache: HashMap<Global, (Value, Value)>,
+    global_addr_cache: BTreeMap<Global, (Value, Value)>,
     /// 预计算的全局变量地址指令的最佳插入策略
     /// 映射: Global -> 插入策略
-    global_insertion_strategies: HashMap<Global, GlobalInsertionStrategy>,
+    global_insertion_strategies: BTreeMap<Global, GlobalInsertionStrategy>,
 }
 
 /// 指针的类型信息
@@ -82,12 +82,12 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
     /// 运行地址展开pass
     pub fn run(mut self) {
         let mut state = ExpanderState {
-            alloc_to_slot: HashMap::default(),
-            value_remap: HashMap::default(),
-            ptr_info: HashMap::default(),
-            original_aliases: HashMap::default(),
-            global_addr_cache: HashMap::default(),
-            global_insertion_strategies: HashMap::default(),
+            alloc_to_slot: BTreeMap::default(),
+            value_remap: BTreeMap::default(),
+            ptr_info: BTreeMap::default(),
+            original_aliases: BTreeMap::default(),
+            global_addr_cache: BTreeMap::default(),
+            global_insertion_strategies: BTreeMap::default(),
         };
 
         // 0. 收集原始的别名关系
@@ -128,7 +128,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
     fn precompute_global_insertion_points(&self, state: &mut ExpanderState) {
         // 记录每个全局变量在每个块中的使用情况
         // Global -> (Block -> Option<首次使用的指令>)
-        let mut global_uses: HashMap<Global, HashMap<Block, Option<Inst>>> = HashMap::new();
+        let mut global_uses: BTreeMap<Global, BTreeMap<Block, Option<Inst>>> = BTreeMap::new();
 
         // Pass 1: 收集每个全局变量的所有使用块和首次使用位置
         for block in self.func.layout.blocks() {
@@ -221,7 +221,7 @@ impl<'a, 'c> AddressExpander<'a, 'c> {
     /// 辅助函数：在支配树中查找两个块的LCA
     fn find_lca(&self, block_a: Block, block_b: Block) -> Block {
         // 使用一个集合来记录block_a到根的路径
-        let mut ancestors = HashSet::new();
+        let mut ancestors = BTreeSet::new();
 
         // 记录block_a到根的所有祖先
         let mut current = block_a;

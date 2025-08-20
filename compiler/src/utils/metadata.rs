@@ -1,14 +1,14 @@
 //! 编译元数据记录
 
 use crate::prelude::*;
-use std::{collections::HashMap, io::Write, time::Instant};
+use std::{collections::BTreeMap, io::Write, time::Instant};
 use strum::IntoEnumIterator;
 
 /// 编译元数据记录
 #[derive(Debug, Default)]
 pub struct CompilerMetadata {
     pub start_time: Option<Instant>,
-    pub phase_timings: HashMap<CompilerStage, std::time::Duration>,
+    pub phase_timings: BTreeMap<CompilerStage, std::time::Duration>,
     pub total_duration: Option<std::time::Duration>,
 }
 

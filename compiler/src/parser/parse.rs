@@ -11,7 +11,7 @@ pub struct Parser {
     current: usize,
     ctx: AstContext,
     /// 常量符号表 - 存储常量名到常量值的映射
-    const_table: std::collections::HashMap<String, i32>,
+    const_table: std::collections::BTreeMap<String, i32>,
 }
 
 impl Parser {
@@ -20,7 +20,7 @@ impl Parser {
             tokens,
             current: 0,
             ctx: AstContext::new(),
-            const_table: std::collections::HashMap::new(),
+            const_table: std::collections::BTreeMap::new(),
         }
     }
 

@@ -8,7 +8,7 @@
 #![allow(non_upper_case_globals)]
 
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     fmt::{self, Debug},
 };
 use strum::{
@@ -219,7 +219,7 @@ impl RegType for Reg {
 pub struct VRegAllocator {
     pub next_vxreg: VXId,
     pub next_vfreg: VFId,
-    pub vreg_alias: HashMap<Reg, Reg>, // 默认为所有寄存器创建别名, 哪怕是一模一样的虚拟寄存器
+    pub vreg_alias: BTreeMap<Reg, Reg>, // 默认为所有寄存器创建别名, 哪怕是一模一样的虚拟寄存器
 }
 
 impl Default for VRegAllocator {
@@ -233,7 +233,7 @@ impl VRegAllocator {
         VRegAllocator {
             next_vxreg: VXId::new(1), // 从1开始, 0视作错误
             next_vfreg: VFId::new(1),
-            vreg_alias: HashMap::new(),
+            vreg_alias: BTreeMap::new(),
         }
     }
 

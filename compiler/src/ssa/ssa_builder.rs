@@ -6,7 +6,7 @@
 use super::function::*;
 use super::ir::*;
 use crate::prelude::*;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::mem;
 
 /// SSA 构造器
@@ -17,7 +17,7 @@ pub struct SSABuilder {
     /// 块的构造辅助信息
     ssa_blocks: RefSecMap<Block, SSABlockData>,
     /// 防止循环引用的访问集合
-    visited: HashSet<Block>,
+    visited: BTreeSet<Block>,
     /// 状态机任务栈
     tasks: Vec<Task>,
     /// 状态机结果栈
@@ -72,7 +72,7 @@ impl SSABuilder {
         Self {
             variables: NestedRefSecMap::new(),
             ssa_blocks: RefSecMap::new(),
-            visited: HashSet::new(),
+            visited: BTreeSet::new(),
             tasks: Vec::new(),
             results: Vec::new(),
         }

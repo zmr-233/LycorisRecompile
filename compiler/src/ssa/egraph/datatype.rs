@@ -51,7 +51,7 @@ new_key_type! {
 }
 
 /// contains value refs that belong to this eclass
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EclassData(pub(super) Vec<Value>);
 
 #[derive(Debug)]

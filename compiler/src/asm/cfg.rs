@@ -33,7 +33,7 @@ use crate::{
     prelude::*,
     ssa::{ctx::*, domtree::*, function::*, ir::*},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 // ===================================================================
 // ASM CFG节点
@@ -97,7 +97,7 @@ impl VirtCfgNode {
 #[derive(Debug)]
 pub struct VirtControlFlowGraph {
     /// 所有块的CFG节点信息
-    nodes: HashMap<VirtBlockId, VirtCfgNode>,
+    nodes: BTreeMap<VirtBlockId, VirtCfgNode>,
 
     /// RPO访问顺序
     block_order: Vec<VirtBlockId>,
@@ -109,7 +109,7 @@ pub struct VirtControlFlowGraph {
     critical_edges: Vec<(Block, Block, u32)>, // (pred, succ, succ_idx)
 
     /// 原始块到ASM块的映射
-    basic_to_asm: HashMap<Block, VirtBlockId>,
+    basic_to_asm: BTreeMap<Block, VirtBlockId>,
 }
 
 impl Default for VirtControlFlowGraph {
@@ -125,13 +125,13 @@ impl Default for VirtControlFlowGraph {
 impl VirtControlFlowGraph {
     pub fn new() -> Self {
         Self {
-            nodes: HashMap::new(),
+            nodes: BTreeMap::new(),
             block_order: Vec::new(),
             entry: VirtBlockId::BasicBlock {
                 block: Block::default(),
             },
             critical_edges: Vec::new(),
-            basic_to_asm: HashMap::new(),
+            basic_to_asm: BTreeMap::new(),
         }
     }
 
@@ -142,11 +142,11 @@ impl VirtControlFlowGraph {
         let domtree = &func_ctx.domtree;
 
         let mut cfg = Self {
-            nodes: HashMap::new(),
+            nodes: BTreeMap::new(),
             block_order: Vec::new(),
             entry: VirtBlockId::BasicBlock { block: func.entry },
             critical_edges: Vec::new(),
-            basic_to_asm: HashMap::new(),
+            basic_to_asm: BTreeMap::new(),
         };
 
         // 1. 识别所有关键边
@@ -464,7 +464,7 @@ impl VirtControlFlowGraph {
 
     /// 标记间接跳转目标
     fn mark_indirect_targets(&mut self, func: &Function) {
-        let mut indirect_targets = HashSet::new();
+        let mut indirect_targets = BTreeSet::new();
 
         // 遍历所有指令，找出跳转表的目标
         for (block, _) in func.dfg.blocks.iter_all() {

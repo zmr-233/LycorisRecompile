@@ -33,7 +33,7 @@ struct ConstEvalContext<'a> {
     names: &'a Names,
     type_dims: &'a U32OptVecPool,
     // 临时存储已计算的常量值
-    computed_constants: &'a std::collections::HashMap<NameRef, ConstValue>,
+    computed_constants: &'a std::collections::BTreeMap<NameRef, ConstValue>,
 }
 
 /// 根据目标类型转换常量值
@@ -484,7 +484,7 @@ pub fn declare_globals(ast_root: ast::CompUnitRef, ast_ctx: &AstContext, ctx: &m
 
     {
         // 处理常量 - 使用迭代方式处理依赖关系
-        let mut computed_constants = std::collections::HashMap::new();
+        let mut computed_constants = std::collections::BTreeMap::new();
         let mut remaining_constants = const_items.clone();
 
         while !remaining_constants.is_empty() {

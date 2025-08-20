@@ -3,7 +3,7 @@
 use super::{Environment, environment::RuntimeValue};
 use crate::prelude::*;
 use crate::ssa::{CoreContext, function::Function};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 调试模式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,11 +23,11 @@ pub struct Debugger<'a> {
     mode: DebugMode,
     core_context: &'a CoreContext,
     /// 断点
-    breakpoints: HashSet<(String, Block, usize)>,
+    breakpoints: BTreeSet<(String, Block, usize)>,
     /// 执行历史
     execution_history: Vec<ExecutionRecord>,
     /// 观察点
-    watchpoints: HashMap<Value, WatchPoint>,
+    watchpoints: BTreeMap<Value, WatchPoint>,
 }
 
 /// 执行记录
@@ -53,9 +53,9 @@ impl<'a> Debugger<'a> {
         Self {
             mode,
             core_context,
-            breakpoints: HashSet::new(),
+            breakpoints: BTreeSet::new(),
             execution_history: Vec::new(),
-            watchpoints: HashMap::new(),
+            watchpoints: BTreeMap::new(),
         }
     }
 
@@ -304,7 +304,7 @@ impl<'a> Debugger<'a> {
         );
 
         // 统计每个函数的执行次数
-        let mut func_counts: HashMap<String, usize> = HashMap::new();
+        let mut func_counts: BTreeMap<String, usize> = BTreeMap::new();
         for record in &self.execution_history {
             *func_counts.entry(record.function.clone()).or_insert(0) += 1;
         }

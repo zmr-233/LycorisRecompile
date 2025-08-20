@@ -12,7 +12,7 @@ use crate::ssa::{
     function::{FuncSignature, Function},
     ir::*,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// SSA验证器
 pub struct Validator<'a> {
@@ -23,23 +23,23 @@ pub struct Validator<'a> {
 /// 验证上下文
 struct ValidationContext {
     /// 已定义的值
-    defined_values: HashSet<Value>,
+    defined_values: BTreeSet<Value>,
     /// 值的类型信息
-    value_types: HashMap<Value, Type>,
+    value_types: BTreeMap<Value, Type>,
     /// 内存令牌追踪
     token_tracker: TokenTracker,
     /// 块的前驱
-    predecessors: HashMap<Block, Vec<Block>>,
+    predecessors: BTreeMap<Block, Vec<Block>>,
     /// 已访问的块
-    visited_blocks: HashSet<Block>,
+    visited_blocks: BTreeSet<Block>,
 }
 
 /// 内存令牌追踪器
 struct TokenTracker {
     /// 内存对象的当前令牌版本
-    current_tokens: HashMap<MemoryObject, (Value, u32)>,
+    current_tokens: BTreeMap<MemoryObject, (Value, u32)>,
     /// 令牌的内存对象映射
-    token_objects: HashMap<Value, MemoryObject>,
+    token_objects: BTreeMap<Value, MemoryObject>,
 }
 
 impl<'a> Validator<'a> {
@@ -55,14 +55,14 @@ impl<'a> Validator<'a> {
         self.errors.clear();
 
         let mut ctx = ValidationContext {
-            defined_values: HashSet::new(),
-            value_types: HashMap::new(),
+            defined_values: BTreeSet::new(),
+            value_types: BTreeMap::new(),
             token_tracker: TokenTracker {
-                current_tokens: HashMap::new(),
-                token_objects: HashMap::new(),
+                current_tokens: BTreeMap::new(),
+                token_objects: BTreeMap::new(),
             },
             predecessors: self.compute_predecessors(func),
-            visited_blocks: HashSet::new(),
+            visited_blocks: BTreeSet::new(),
         };
 
         // 验证函数签名
@@ -90,8 +90,8 @@ impl<'a> Validator<'a> {
     }
 
     /// 计算前驱关系
-    fn compute_predecessors(&self, func: &Function) -> HashMap<Block, Vec<Block>> {
-        let mut preds = HashMap::new();
+    fn compute_predecessors(&self, func: &Function) -> BTreeMap<Block, Vec<Block>> {
+        let mut preds = BTreeMap::new();
 
         for block in func.layout.blocks() {
             // 遍历块的终结指令

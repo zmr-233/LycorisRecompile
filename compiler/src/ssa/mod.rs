@@ -104,7 +104,7 @@ impl CompilerPass for SSAPass {
         write!(writer, "{}", ctx_formatter)
             .map_err(|e| CErr::ssa_err(format!("Write error: {}", e)))?;
 
-        let mut printed_funcs = std::collections::HashSet::new();
+        let mut printed_funcs = std::collections::BTreeSet::new();
         for (func_ref, _ext_func_data) in core_ctx.ext_funcs.iter() {
             if let Some(func_ctx) = functions.ctxs.get(func_ref) {
                 let func_formatter = ir_fmt::FunctionFormatter::new(&func_ctx.func, core_ctx);

@@ -5,14 +5,14 @@ use crate::prelude::*;
 use crate::ssa::{
     ctx::CoreContext, dfg::DataFlowGraph, function::Function, globals::GlobalInit, ir::*,
 };
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// 解释器执行环境
 pub struct Environment {
     /// 全局变量存储
-    pub globals: HashMap<Global, RuntimeValue>,
+    pub globals: BTreeMap<Global, RuntimeValue>,
     /// 函数映射表
-    pub functions: HashMap<FuncRef, usize>, // 函数名到函数索引的映射
+    pub functions: BTreeMap<FuncRef, usize>, // 函数名到函数索引的映射
     /// 调用栈
     pub call_stack: Vec<CallFrame>,
     /// 内存分配器
@@ -38,9 +38,9 @@ pub struct CallFrame {
     /// 下一条要执行的指令索引
     pub next_inst: usize,
     /// 局部值存储
-    pub locals: HashMap<Value, RuntimeValue>,
+    pub locals: BTreeMap<Value, RuntimeValue>,
     /// 块参数映射
-    pub block_params: HashMap<(Block, u32), RuntimeValue>,
+    pub block_params: BTreeMap<(Block, u32), RuntimeValue>,
     /// 返回地址（调用者的块和指令索引）
     pub return_address: Option<(Block, usize)>,
 }
@@ -80,7 +80,7 @@ pub struct ExecutionStats {
     /// 执行的指令数
     pub instruction_count: u64,
     /// 函数调用次数
-    pub call_count: HashMap<FuncRef, u64>,
+    pub call_count: BTreeMap<FuncRef, u64>,
     /// 内存分配次数
     pub alloc_count: u64,
     /// 内存读取次数
@@ -93,8 +93,8 @@ impl Environment {
     /// 创建新的执行环境
     pub fn new(core_context: &CoreContext) -> CEResult<Self> {
         let mut env = Self {
-            globals: HashMap::new(),
-            functions: HashMap::new(),
+            globals: BTreeMap::new(),
+            functions: BTreeMap::new(),
             call_stack: Vec::new(),
             memory: super::memory::MemoryManager::new(),
             captured_output: String::new(),
@@ -262,8 +262,8 @@ impl Environment {
             current_block: function.entry,
             function,
             next_inst: 0,
-            locals: HashMap::new(),
-            block_params: HashMap::new(),
+            locals: BTreeMap::new(),
+            block_params: BTreeMap::new(),
             return_address: None,
         };
         self.call_stack.push(frame);
