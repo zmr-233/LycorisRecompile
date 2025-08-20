@@ -14,6 +14,7 @@ pub mod ir_fmt;
 pub mod ir_impl;
 pub mod loop_analysis;
 // pub mod mem_analysis;
+pub mod du_chain;
 pub mod egraph;
 pub mod layout;
 pub mod opts1;
@@ -23,7 +24,6 @@ pub mod scc;
 pub mod ssa_builder;
 pub mod stratify;
 pub mod ty_promoter;
-pub mod du_chain;
 
 pub use self::cfg::{BlockPredecessor, ControlFlowGraph};
 pub use self::ctx::*;

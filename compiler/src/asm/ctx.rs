@@ -2102,30 +2102,30 @@ impl Lower<'_> {
     /// 生成并行移动指令，通过两阶段移动避免循环依赖
     fn generate_parallel_moves(&mut self, moves: &[(Reg, Reg)]) -> Vec<MInst> {
         let mut insts = Vec::new();
-        
+
         // 策略：将每个移动分解为两个阶段
         // 阶段1: src -> temp (为每个移动分配一个独立的临时寄存器)
         // 阶段2: temp -> dst
         // 这样可以完全避免循环依赖，且每个临时寄存器的生命周期极短
-        
+
         let mut temp_moves = Vec::new();
-        
+
         for &(src, dst) in moves {
             // 如果src和dst相同，跳过
             if src == dst {
                 continue;
             }
-            
+
             // 为这个移动分配一个临时寄存器
             let temp = if dst.is_xreg() {
                 self.vregs.alloc_x().to_reg()
             } else {
                 self.vregs.alloc_f().to_reg()
             };
-            
+
             temp_moves.push((src, temp, dst));
         }
-        
+
         // 阶段1：将所有源寄存器移动到临时寄存器
         // 这一步不会有任何冲突，因为每个临时寄存器都是独立的
         for &(src, temp, _) in &temp_moves {
@@ -2133,7 +2133,7 @@ impl Lower<'_> {
                 insts.push(inst);
             }
         }
-        
+
         // 阶段2：将临时寄存器移动到目标寄存器
         // 这一步也不会有冲突，因为所有源值都已经保存在临时寄存器中
         for &(_, temp, dst) in &temp_moves {

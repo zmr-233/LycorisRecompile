@@ -1224,27 +1224,28 @@ impl RegAllocEnv<'_> {
                 }
 
                 // 辅助函数，用于向正确的IRC实例添加边
-                let mut add_edge = |r1: Reg, r2: Reg, irc_x: &mut IRC<XReg>, irc_f: &mut IRC<FReg>| {
-                    match (r1, r2) {
-                        (Reg::VX(_) | Reg::X(_), Reg::VX(_) | Reg::X(_)) => {
-                            if let (Some(x1), Some(x2)) = (
-                                <XReg as IRCNode>::try_from_reg(r1),
-                                <XReg as IRCNode>::try_from_reg(r2),
-                            ) {
-                                irc_x.add_edge(x1, x2);
+                let mut add_edge =
+                    |r1: Reg, r2: Reg, irc_x: &mut IRC<XReg>, irc_f: &mut IRC<FReg>| {
+                        match (r1, r2) {
+                            (Reg::VX(_) | Reg::X(_), Reg::VX(_) | Reg::X(_)) => {
+                                if let (Some(x1), Some(x2)) = (
+                                    <XReg as IRCNode>::try_from_reg(r1),
+                                    <XReg as IRCNode>::try_from_reg(r2),
+                                ) {
+                                    irc_x.add_edge(x1, x2);
+                                }
                             }
-                        }
-                        (Reg::VF(_) | Reg::F(_), Reg::VF(_) | Reg::F(_)) => {
-                            if let (Some(f1), Some(f2)) = (
-                                <FReg as IRCNode>::try_from_reg(r1),
-                                <FReg as IRCNode>::try_from_reg(r2),
-                            ) {
-                                irc_f.add_edge(f1, f2);
+                            (Reg::VF(_) | Reg::F(_), Reg::VF(_) | Reg::F(_)) => {
+                                if let (Some(f1), Some(f2)) = (
+                                    <FReg as IRCNode>::try_from_reg(r1),
+                                    <FReg as IRCNode>::try_from_reg(r2),
+                                ) {
+                                    irc_f.add_edge(f1, f2);
+                                }
                             }
+                            _ => {} // 不同类型的寄存器不冲突
                         }
-                        _ => {} // 不同类型的寄存器不冲突
-                    }
-                };
+                    };
 
                 // [核心修复] 对并行移动伪指令进行特殊处理，模拟串行化分析
                 let handled = match inst {
