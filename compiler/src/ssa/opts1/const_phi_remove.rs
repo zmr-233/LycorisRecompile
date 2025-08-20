@@ -243,17 +243,14 @@ pub fn remove_const_phi(
                             let actual = pred.args[param_idx];
 
                             // 计算实际参数的抽象值
-                            let actual_absval = match func.dfg.valuedata(actual) {
-                                ValueData::BlockParam { .. } => state.get(&actual),
-                                ValueData::Alias { .. } => {
-                                    // 解析别名链
-                                    let resolved = func.dfg.resolve_aliases(actual);
-                                    match func.dfg.valuedata(resolved) {
-                                        ValueData::BlockParam { .. } => state.get(&resolved),
-                                        _ => AbstractValue::One(resolved),
-                                    }
-                                }
-                                _ => AbstractValue::One(actual),
+                            let actual_absval = {
+                                // 解析别名到第一层非 Alias（可能仍是 BlockParam）
+                                let resolved = match func.dfg.valuedata(actual) {
+                                    ValueData::Alias { .. } => func.dfg.resolve_aliases(actual),
+                                    _ => actual,
+                                };
+                                // 关键：BlockParam 也当作“一个确定的 SSA 值”
+                                AbstractValue::One(resolved)
                             };
 
                             new_absval = new_absval.join(actual_absval);
@@ -301,83 +298,82 @@ pub fn remove_const_phi(
         }
     }
 
-    // 处理每个需要编辑的块
+    // 对每个需要编辑的块
     for &block in &blocks_to_edit {
         let summary = &summaries[&block];
-        let mut params_to_remove = Vec::new();
 
-        // 收集要移除的参数
+        // 先做一个 keep/repl 列表
+        let mut keep = vec![true; summary.formals.len()];
+        let mut repl: Vec<Option<Value>> = vec![None; summary.formals.len()];
         for (idx, &(formal, _)) in summary.formals.iter().enumerate() {
-            if let AbstractValue::One(replacement) = state.get(&formal) {
-                params_to_remove.push((idx, formal, replacement));
+            if let AbstractValue::One(rep) = state.get(&formal) {
+                keep[idx] = false;
+                repl[idx] = Some(rep);
             }
         }
 
-        // 反向移除参数（避免索引变化）
-        for (idx, formal, replacement) in params_to_remove.into_iter().rev() {
-            debug!(
-                "移除常量块参数 {:?} -> {:?} 在块 {:?}",
-                formal, replacement, block
-            );
-
-            // 创建别名
-            func.dfg.change_to_alias(formal, replacement);
-
-            // 从块参数列表中移除 - 需要获取正确的 ValueVec
-            let params_vec = func.dfg.blocks[block].params;
-            func.dfg.value_vecs[params_vec].remove(idx);
-        }
-    }
-
-    // 更新跳转指令的参数
-    for (&target_block, summary) in &summaries {
-        if !blocks_to_edit.contains(&target_block) {
-            continue;
-        }
-
-        // 对每个前驱更新跳转参数
-        for pred in &summary.predecessors {
-            // 构建新的参数列表，跳过已优化的参数
-            let mut new_args = Vec::new();
-
-            for (idx, &arg) in pred.args.iter().enumerate() {
-                if idx < summary.formals.len() {
-                    let (formal, _) = summary.formals[idx];
-                    if !state.get(&formal).is_one() {
-                        new_args.push(arg);
+        // 1) 对被移除的参数，先建 alias（让块内 use 都不崩）
+        for (idx, &(formal, _)) in summary.formals.iter().enumerate() {
+            if !keep[idx] {
+                if let Some(rep) = repl[idx] {
+                    if rep == formal {
+                        continue;
                     }
+                    func.dfg.change_to_alias(formal, rep);
                 }
             }
+        }
 
-            // 更新指令的参数列表
+        // 2) 重建新的形参列表（renumber）
+        let mut new_params: Vec<Value> = Vec::new();
+        let mut old_to_new: HashMap<Value, Value> = HashMap::new();
+
+        for (idx, &(formal, ty)) in summary.formals.iter().enumerate() {
+            if keep[idx] {
+                // 新建一个块参数（注意：不要在原 params_vec 上增删，直接新构建）
+                let newp = func.dfg.make_value(ValueData::BlockParam {
+                    block,
+                    ty,
+                    idx: new_params.len() as u32,
+                });
+                new_params.push(newp);
+                // 把旧形参 alias 到新形参（或替换所有 use）
+                func.dfg.change_to_alias(formal, newp);
+                old_to_new.insert(formal, newp);
+            }
+        }
+
+        // 3) 用 new_params 覆盖 block.params（一次性替换，不要 remove）
+        let new_params_vec = func.dfg.value_vecs.insert(new_params);
+        func.dfg.blocks[block].params = new_params_vec;
+
+        // 4) 更新所有前驱的实参列表（你已有逻辑，只需基于 keep 过滤）
+        for pred in &summary.predecessors {
+            let mut new_args = Vec::new();
+            for (idx, &arg) in pred.args.iter().enumerate() {
+                if keep[idx] {
+                    new_args.push(arg);
+                }
+            }
+            // 写回 inst（你已有 match 更新）
             if let Some(inst_data) = func.dfg.insts.get_mut(pred.inst) {
                 match inst_data {
                     InstructionData::Jump { target } => {
-                        let block = target.block;
-                        *target =
-                            BlockCall::new(block, new_args.into_iter(), &mut func.dfg.value_vecs);
+                        let b = target.block;
+                        *target = BlockCall::new(b, new_args.into_iter(), &mut func.dfg.value_vecs);
                     }
                     InstructionData::Brif { targets, .. } => {
-                        if pred.branch_index < targets.len() {
-                            let block = targets[pred.branch_index].block;
-                            targets[pred.branch_index] = BlockCall::new(
-                                block,
-                                new_args.into_iter(),
-                                &mut func.dfg.value_vecs,
-                            );
-                        }
+                        let i = pred.branch_index;
+                        let b = targets[i].block;
+                        targets[i] =
+                            BlockCall::new(b, new_args.into_iter(), &mut func.dfg.value_vecs);
                     }
                     InstructionData::BranchTable { table, .. } => {
-                        // 处理跳转表
                         if let Some(jt) = func.dfg.jump_tables.get_mut(*table) {
-                            if pred.branch_index < jt.table.len() {
-                                let block = jt.table[pred.branch_index].block;
-                                jt.table[pred.branch_index] = BlockCall::new(
-                                    block,
-                                    new_args.clone().into_iter(),
-                                    &mut func.dfg.value_vecs,
-                                );
-                            }
+                            let i = pred.branch_index;
+                            let b = jt.table[i].block;
+                            jt.table[i] =
+                                BlockCall::new(b, new_args.into_iter(), &mut func.dfg.value_vecs);
                         }
                     }
                     _ => {}

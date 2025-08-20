@@ -23,6 +23,7 @@ pub mod scc;
 pub mod ssa_builder;
 pub mod stratify;
 pub mod ty_promoter;
+pub mod du_chain;
 
 pub use self::cfg::{BlockPredecessor, ControlFlowGraph};
 pub use self::ctx::*;
