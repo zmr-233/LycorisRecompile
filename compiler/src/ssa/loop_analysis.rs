@@ -8,7 +8,7 @@ use crate::prelude::*;
 use crate::ssa::cfg::ControlFlowGraph;
 use crate::ssa::domtree::DominatorTree;
 use crate::ssa::function::Function;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 /// 循环嵌套深度
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -409,8 +409,8 @@ impl LoopAnalysis {
     fn assign_loop_levels(&mut self) {
         let mut stack: Vec<Loop> = Vec::new();
 
-        // 使用 HashSet 检测循环依赖
-        let mut visited = HashSet::new();
+        // 使用 BTreeSet 检测循环依赖
+        let mut visited = BTreeSet::new();
 
         // 遍历所有循环，计算嵌套深度
         for lp in self.loops.iter().map(|(lp, _)| lp).collect::<Vec<_>>() {
@@ -489,8 +489,8 @@ impl LoopAnalysis {
     }
 
     /// 获取循环中的所有块（包括嵌套循环的块）
-    pub fn get_all_blocks_in_loop(&self, lp: Loop) -> HashSet<Block> {
-        let mut result = HashSet::new();
+    pub fn get_all_blocks_in_loop(&self, lp: Loop) -> BTreeSet<Block> {
+        let mut result = BTreeSet::new();
 
         // 遍历所有块，检查它们是否属于这个循环
         for (block, &block_loop_opt) in self.block_loop_map.iter() {

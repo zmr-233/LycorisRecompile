@@ -35,7 +35,7 @@
 //!
 use super::reg::*;
 use crate::{define_index, prelude::*};
-use std::{collections::HashSet, fmt::Debug};
+use std::{collections::BTreeSet, fmt::Debug};
 
 // 定义Slot为StackSlot
 define_index!(SlotId, SlotStorage, SlotData);
@@ -368,9 +368,9 @@ impl StackLayout {
             slot.fp_offset = Some(*offset);
         };
 
-        // 2.1 收集所有需要保存在当前栈帧的槽，使用 HashSet 去重
+        // 2.1 收集所有需要保存在当前栈帧的槽，使用 BTreeSet 去重
         let mut slots_to_layout_in_frame = Vec::new();
-        let mut laid_out = HashSet::new();
+        let mut laid_out = BTreeSet::new();
 
         // RA
         if let Some(slot_id) = self.return_address {

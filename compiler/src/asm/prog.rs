@@ -15,7 +15,7 @@ use crate::{
 };
 use itertools::Itertools;
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     fmt::{self, Debug, Display},
 };
 
@@ -257,13 +257,13 @@ pub struct VirtFunc {
     pub func_ref: FuncRef,
     pub func_name: FuncName,
     pub exported: bool,
-    pub block_datas: HashMap<VirtBlockId, VirtBlockData>, // 顺序应该由CFG来给出
+    pub block_datas: BTreeMap<VirtBlockId, VirtBlockData>, // 顺序应该由CFG来给出
     pub cfg: VirtControlFlowGraph,
     pub stack: StackLayout,
     /// 持久化从寄存器到栈槽的映射
     /// 必须是持久化的，不能包括outgoing_args这样会因Call而改变的内存
     /// 但包括 incoming_args 和 spill_slots
-    pub pst_slot_map: HashMap<Reg, SlotId>,
+    pub pst_slot_map: BTreeMap<Reg, SlotId>,
     /// 函数参数的ABI约束
     /// 避免依赖于诡异的"入口块参数"
     pub args: ArgPairVec,
@@ -294,10 +294,10 @@ pub struct VirtProg {
     pub data: Vec<DataSection>,
     pub rodata: Vec<DataSection>,
     pub bss: Vec<BssSection>,
-    pub global_map: HashMap<Global, Label>, // 映射到标签
+    pub global_map: BTreeMap<Global, Label>, // 映射到标签
     // 数据段去重支持
-    rodata_map: HashMap<Vec<u8>, Label>, // 从数据内容到标签的映射
-    next_rodata_id: u32,                 // 用于生成唯一标签
+    rodata_map: BTreeMap<Vec<u8>, Label>, // 从数据内容到标签的映射
+    next_rodata_id: u32,                  // 用于生成唯一标签
 }
 
 impl Default for VirtProg {
@@ -312,8 +312,8 @@ impl VirtProg {
             data: Vec::new(),
             rodata: Vec::new(),
             bss: Vec::new(),
-            global_map: HashMap::new(),
-            rodata_map: HashMap::new(),
+            global_map: BTreeMap::new(),
+            rodata_map: BTreeMap::new(),
             next_rodata_id: 0,
         }
     }

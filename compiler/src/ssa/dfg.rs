@@ -1,7 +1,7 @@
 //! Data Flow Graph
 use super::{ctx::CoreContext, ir::*, ir_impl::InstructionMapper};
 use crate::prelude::*;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub struct DataFlowGraph {
@@ -93,7 +93,7 @@ fn maybe_resolve_aliases(values: &RefMap<Value, ValueData>, value: Value) -> Opt
 
 /// 别名映射器 -- 相当于 InstData::map_values
 struct InstAliasMapper<'a> {
-    alias_map: &'a HashMap<Value, Value>,
+    alias_map: &'a BTreeMap<Value, Value>,
 }
 
 impl InstructionMapper for InstAliasMapper<'_> {
@@ -243,7 +243,7 @@ impl DataFlowGraph {
 
         // 2. 收集别名映射用于指令重写
         // alias_map: (valA, valD), (valB, valD), (valC, valD) ...
-        let mut alias_map = HashMap::new();
+        let mut alias_map = BTreeMap::new();
         for (value, value_data) in self.values.iter() {
             if let ValueData::Alias { original, .. } = value_data {
                 alias_map.insert(value, *original);

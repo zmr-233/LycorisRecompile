@@ -191,7 +191,7 @@ impl Names {
 //==============================================================================
 
 /// 数组元素类型 - 防止ArrayPtr递归
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ArrayElemType {
     Bool,
     Int32,
@@ -220,7 +220,7 @@ impl ArrayElemType {
 }
 
 /// 类型数据
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Type {
     Unit,
     Bool,
@@ -291,7 +291,7 @@ impl Type {
 //==============================================================================
 
 /// 内存位置
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MemoryLocation {
     Unknown,
     Stack,
@@ -300,7 +300,7 @@ pub enum MemoryLocation {
 }
 
 /// 数组初始化模式
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ArrayInit {
     Zero,                    // 零初始化 -- 全为0/全局数组
     List { vals: ValueVec }, // 使用初始化列表
@@ -308,7 +308,7 @@ pub enum ArrayInit {
 }
 
 /// 内存对象 -- 唯一且不重叠的内存分配单元
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, PartialOrd, Ord)]
 pub enum MemoryObject {
     /// 必须由 ArrayAlloc 在栈/堆上分配 -- 指向ArrayAlloc指令
     #[strum(serialize = "alloc({inst})")]
@@ -351,7 +351,7 @@ impl fmt::Display for MemoryToken {
 //==============================================================================
 
 /// 栈槽数据
-#[derive(Clone, Debug, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StackSlotData {
     pub elem: Type,     // 元素类型
     pub is_const: bool, // 是否为常量栈槽
@@ -447,7 +447,7 @@ pub enum ConstValue {
 //==============================================================================
 
 /// 二元运算符
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, PartialOrd, Ord)]
 pub enum BinOp {
     // 整数运算
     // INeg → 0 - val, FNeg → 0.0 - val, Not → val == false
@@ -504,7 +504,7 @@ pub enum BinOp {
 }
 
 /// 一元运算符
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, PartialOrd, Ord)]
 pub enum UnaryOp {
     // 整数运算
     #[strum(to_string = "ineg")]
@@ -552,7 +552,7 @@ pub type Offset = i32;
 
 /// 指令定义
 /// impl InstructionData 位于 ir_impl.rs 中
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum InstructionData {
     // === 算术运算 ===
     /// 二元运算
@@ -700,7 +700,7 @@ pub type JumpTables = RefMap<JumpTable, JumpTableData>;
 pub type BlockCall2 = [BlockCall; 2];
 
 /// 块数据
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockData {
     pub params: ValueVec,
 }
@@ -714,7 +714,7 @@ impl BlockData {
 
 /// 块调用
 /// 用来包装 BlockParam
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockCall {
     /// 调用的块
     pub block: Block,

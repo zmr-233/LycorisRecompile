@@ -7,21 +7,23 @@ use std::ops::{Index, IndexMut};
 /// 使用 HashMap 内部实现，适合只存储少量键值对的场景
 #[derive(Debug, Clone)]
 pub struct RefSparseMap<K: Key, V> {
-    inner: SparseSecondaryMap<K, V>,
+    inner: SparseSecondaryMap<K, V, ahash::RandomState>,
 }
 
 impl<K: Key, V> RefSparseMap<K, V> {
     /// 创建一个新的 RefSparseMap
     pub fn new() -> Self {
-        Self {
-            inner: SparseSecondaryMap::new(),
-        }
+        let inner = SparseSecondaryMap::with_hasher(ahash::RandomState::with_seeds(0, 0, 0, 0));
+        Self { inner }
     }
 
     /// 创建指定容量的 RefSparseMap
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            inner: SparseSecondaryMap::with_capacity(capacity),
+            inner: SparseSecondaryMap::with_capacity_and_hasher(
+                capacity,
+                ahash::RandomState::with_seeds(0, 0, 0, 0),
+            ),
         }
     }
 

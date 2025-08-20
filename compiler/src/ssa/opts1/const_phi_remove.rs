@@ -7,7 +7,7 @@ use crate::prelude::*;
 use crate::ssa::{
     cfg::ControlFlowGraph, ctx::CoreContext, domtree::DominatorTree, function::Function, ir::*,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 块参数可能的抽象值
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,13 +65,13 @@ struct BlockSummary {
 /// 求解器状态
 struct SolverState {
     /// 每个块参数的抽象值
-    absvals: HashMap<Value, AbstractValue>,
+    absvals: BTreeMap<Value, AbstractValue>,
 }
 
 impl SolverState {
     fn new() -> Self {
         Self {
-            absvals: HashMap::default(),
+            absvals: BTreeMap::default(),
         }
     }
 
@@ -117,7 +117,7 @@ pub fn remove_const_phi(
         .ok_or_else(|| CErr::ssa_err("No entry block"))?;
 
     // Phase 1: 构建块摘要
-    let mut summaries: HashMap<Block, BlockSummary> = HashMap::default();
+    let mut summaries: BTreeMap<Block, BlockSummary> = BTreeMap::default();
 
     for &block in domtree.cfg_rpo() {
         if block == entry_block {
@@ -291,7 +291,7 @@ pub fn remove_const_phi(
     // Phase 3: 应用变换
 
     // 收集需要编辑的块
-    let mut blocks_to_edit: HashSet<Block> = HashSet::default();
+    let mut blocks_to_edit: BTreeSet<Block> = BTreeSet::default();
     for (&block, summary) in &summaries {
         for &(formal, _) in &summary.formals {
             if state.get(&formal).is_one() {

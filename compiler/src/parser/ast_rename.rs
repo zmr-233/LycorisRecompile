@@ -4,12 +4,12 @@
 
 use crate::parser::ast::*;
 use crate::prelude::*;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 pub struct VarRenamer {
     /// 词法作用域栈: 每个作用域包含 原始名称 => 重命名 映射
     /// scope_stack[0] 是全局作用域
-    scope_stack: Vec<HashMap<String, String>>,
+    scope_stack: Vec<BTreeMap<String, String>>,
     var_counter: u32,
 }
 
@@ -22,7 +22,7 @@ impl Default for VarRenamer {
 impl VarRenamer {
     pub fn new() -> Self {
         Self {
-            scope_stack: vec![HashMap::new()], // 全局作用域
+            scope_stack: vec![BTreeMap::new()], // 全局作用域
             var_counter: 0,
         }
     }
@@ -60,7 +60,7 @@ impl VarRenamer {
 
     /// 进入新作用域
     fn enter_scope(&mut self) {
-        self.scope_stack.push(HashMap::new());
+        self.scope_stack.push(BTreeMap::new());
     }
 
     /// 退出当前作用域

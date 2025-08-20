@@ -3,7 +3,7 @@
 
 use refkey_utils::RefUtils;
 use slotmap::{Key, SlotMap, new_key_type};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::hash::Hash;
 use std::ops::{Index, IndexMut};
 
@@ -69,17 +69,17 @@ pub struct RefMap<K: Key, V> {
     // 主要的前向映射 Key -> Value
     forward: SlotMap<K, V>,
     // 反向映射 Value -> Key 用于高效的值查找和intern操作
-    backward: HashMap<V, K>,
+    backward: BTreeMap<V, K>,
     // 字符串索引 String -> Vec<K> 用于优化字符串查找
-    string_index: HashMap<String, Vec<K>>,
+    string_index: BTreeMap<String, Vec<K>>,
 }
 
 impl<K: Key, V> RefMap<K, V> {
     pub fn new() -> Self {
         Self {
             forward: SlotMap::with_key(),
-            backward: HashMap::new(),
-            string_index: HashMap::new(),
+            backward: BTreeMap::new(),
+            string_index: BTreeMap::new(),
         }
     }
 
@@ -125,7 +125,7 @@ impl<K: Key, V> RefMap<K, V> {
     /// 带反向映射的插入操作 -- 用于支持高效查找的类型
     pub fn insert_with_backward(&mut self, val: V) -> K
     where
-        V: Hash + Eq + Clone,
+        V: Hash + Eq + Clone + Ord,
     {
         let key = self.forward.insert(val.clone());
         self.backward.insert(val, key);
@@ -148,7 +148,7 @@ impl<K: Key, V> RefMap<K, V> {
     pub fn insert_full<F>(&mut self, val: V, string_extractor: F) -> K
     where
         F: Fn(&V) -> &str,
-        V: Hash + Eq + Clone,
+        V: Hash + Eq + Clone + Ord,
     {
         let key = self.forward.insert(val.clone());
         self.backward.insert(val.clone(), key);
@@ -165,7 +165,7 @@ impl<K: Key, V> RefMap<K, V> {
     /// 移除指定键的条目，同时维护反向映射
     pub fn remove_with_backward(&mut self, key: K) -> Option<V>
     where
-        V: Hash + Eq,
+        V: Hash + Eq + Ord,
     {
         if let Some(val) = self.forward.remove(key) {
             self.backward.remove(&val);
@@ -179,7 +179,7 @@ impl<K: Key, V> RefMap<K, V> {
     pub fn remove_full<F>(&mut self, key: K, string_extractor: F) -> Option<V>
     where
         F: Fn(&V) -> &str,
-        V: Hash + Eq,
+        V: Hash + Eq + Ord,
     {
         if let Some(val) = self.forward.remove(key) {
             // 从反向映射中移除
@@ -234,7 +234,7 @@ impl<K: Key, V> IndexMut<K> for RefMap<K, V> {
 /// === 优化后 O(1)复杂度 ===
 
 /// 反向映射高效查找
-impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
+impl<K: Key + 'static, V: Hash + Eq + Clone + Ord> RefMap<K, V> {
     /// intern 操作 -- 使用引用, 用于大型类型如 TypeData、Vec<_>
     pub fn intern(&mut self, val: &V) -> K {
         if let Some(&existing_key) = self.backward.get(val) {
@@ -332,7 +332,7 @@ impl<K: Key + 'static, V> RefMap<K, V> {
 // === 高级优化方法 ===
 
 /// 完整索引高效操作
-impl<K: Key + 'static, V: Hash + Eq + Clone> RefMap<K, V> {
+impl<K: Key + 'static, V: Hash + Eq + Clone + Ord> RefMap<K, V> {
     /// 完整的intern操作 -- 使用引用, 用于大型类型
     pub fn intern_with_string_index<F>(&mut self, val: &V, string_extractor: F) -> K
     where

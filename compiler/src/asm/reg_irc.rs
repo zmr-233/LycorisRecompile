@@ -18,7 +18,7 @@
 use super::{inst::*, reg::*, reg_alloc::*};
 use crate::asm::stack::{SlotId, SlotKind, StackLayout};
 use crate::prelude::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::hash::Hash;
 
@@ -1543,7 +1543,7 @@ impl RegAllocEnv<'_> {
     fn rewrite_program(&mut self, color_map: &BTreeMap<Reg, Reg>) {
         struct ColorMapper<'a> {
             map: &'a BTreeMap<Reg, Reg>,
-            pst_slot_map: &'a HashMap<Reg, SlotId>,
+            pst_slot_map: &'a BTreeMap<Reg, SlotId>,
             stack: &'a StackLayout,
         }
 

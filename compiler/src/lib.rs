@@ -59,7 +59,7 @@ pub struct Settings {
 
     /// 阶段特定设置
     pub stage_settings: StageSettings,
-    
+
     /// 寄存器分配调试选项
     pub reg_alloc_debug: RegAllocDebugOptions,
 }

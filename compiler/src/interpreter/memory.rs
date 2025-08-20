@@ -4,10 +4,10 @@ use super::environment::RuntimeValue;
 use crate::prelude::*;
 use crate::ssa::dfg::DataFlowGraph;
 use crate::ssa::ir::*;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// 内存ID
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MemoryId(pub u64);
 
 /// 内存块
@@ -76,13 +76,13 @@ impl RuntimeElement {
 /// 内存管理器
 pub struct MemoryManager {
     /// 内存块映射
-    blocks: HashMap<MemoryId, MemoryBlock>,
+    blocks: BTreeMap<MemoryId, MemoryBlock>,
     /// 内存对象到ID的映射
-    object_to_id: HashMap<MemoryObject, MemoryId>,
+    object_to_id: BTreeMap<MemoryObject, MemoryId>,
     /// 下一个可用ID
     next_id: u64,
     /// 待初始化的StackSlot映射
-    pending_stack_inits: HashMap<StackSlot, (MemoryId, ArrayInit)>,
+    pending_stack_inits: BTreeMap<StackSlot, (MemoryId, ArrayInit)>,
 }
 
 impl Default for MemoryManager {
@@ -95,10 +95,10 @@ impl MemoryManager {
     /// 创建新的内存管理器
     pub fn new() -> Self {
         Self {
-            blocks: HashMap::new(),
-            object_to_id: HashMap::new(),
+            blocks: BTreeMap::new(),
+            object_to_id: BTreeMap::new(),
             next_id: 0,
-            pending_stack_inits: HashMap::new(),
+            pending_stack_inits: BTreeMap::new(),
         }
     }
 

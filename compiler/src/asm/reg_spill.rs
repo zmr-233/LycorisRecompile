@@ -22,7 +22,7 @@
 //! - W (Working Set): 当前存放在寄存器中的变量的集合
 //! - S (Spilled Set): 当前存放在寄存器中(在W中), 并且已经被Spill过的变量的集合 (S必须始终是W的子集)
 //!     ⚠️警告： 再次强调，S是用来存放 “在寄存器中，且在栈槽已经有一个 SlotKind::Spill 栈槽"
-//!     S的语义**绝对不是*在栈上存在有效副本的变量集合, 因为如果仅仅是这个"是否溢出过"的目的，pst_slot_map: HashMap<Reg, SlotId> 会做得更好
+//!     S的语义**绝对不是*在栈上存在有效副本的变量集合, 因为如果仅仅是这个"是否溢出过"的目的，pst_slot_map: BTreeMap<Reg, SlotId> 会做得更好
 //!     ⚠️必须维护 S ⊆ W 语义 ⚠️
 //! - R (Reload Set): 表示为了执行insn需要从内存中Reload回寄存器的变量的集合
 //! - m: 表示寄存器数量的上限
@@ -205,7 +205,7 @@ use super::{
     inst::*, liveness::NextUseDistance, liveness::*, loop_analysis::*, prog::*, reg::*,
     reg_alloc::RegAllocEnv,
 };
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 // ===================================================================
 // 块状态定义

@@ -1,3 +1,5 @@
+use itertools::Itertools;
+
 use crate::{
     asm::{
         ctx::Lower,
@@ -10,7 +12,7 @@ use crate::{
     prelude::*,
     ssa::{ctx::*, ir::FuncRef},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 // ===================================================================
 // 核心降级逻辑
@@ -103,20 +105,29 @@ pub fn emit_rv_func(vfunc: VirtFunc) -> RvFunc {
     let mut rv_blocks = Vec::new();
 
     // 按CFG顺序处理块
-    for &block_id in vfunc.cfg.block_order() {
-        if let Some(block_data) = vfunc.block_datas.get(&block_id) {
-            // 生成块标签
-            let label = block_id.to_label(vfunc.func_ref);
-
-            // 转换指令
-            // TODO: 需要过滤 mv a1, a1这样的指令
-            let instructions: Vec<RvInst> = block_data.insts.to_vec();
-
-            rv_blocks.push(RvBlock {
-                label,
-                instructions,
-            });
+    let block_order = vfunc
+        .cfg
+        .block_order()
+        .iter()
+        .filter(|block_id| vfunc.block_datas.contains_key(block_id))
+        .cloned()
+        .collect_vec();
+    let labels = block_order
+        .iter()
+        .map(|block_id| block_id.to_label(vfunc.func_ref))
+        .collect_vec();
+    for (i, &block_id) in block_order.iter().enumerate() {
+        let mut instructions: Vec<RvInst> = vfunc.block_datas.get(&block_id).unwrap().insts.clone();
+        // 跳过相邻的块的 j
+        if let Some(MInst::J { label }) = instructions.last() {
+            if i + 1 < labels.len() && *label == labels[i + 1] {
+                instructions.pop();
+            }
         }
+        rv_blocks.push(RvBlock {
+            label: labels[i].clone(),
+            instructions,
+        });
     }
 
     RvFunc {
@@ -148,34 +159,42 @@ pub fn finalize_function(mut vfunc: VirtFunc) -> VirtFunc {
 
 /// 阶段一：收集函数中实际使用的callee-saved寄存器并创建栈槽
 fn collect_and_create_callee_save_slots(vfunc: &mut VirtFunc) -> Vec<(Reg, SlotId)> {
-    let mut used_regs = HashSet::new();
+    let mut used_regs = BTreeSet::new();
     let mut has_call = false;
+    let mut has_stack_slot = false;
 
     for block_data in vfunc.block_datas.values() {
         for inst in &block_data.insts {
-            if inst.is_call() {
-                has_call = true;
-            }
             for reg in inst.get_defs().iter().chain(inst.get_uses().iter()) {
                 if reg.is_physical() {
                     used_regs.insert(*reg);
                 }
             }
+            if inst.is_non_ret_call() {
+                has_call = true;
+            }
+            match inst {
+                MInst::Spill { .. } | MInst::Reload { .. } | MInst::AddrSlot { .. } => {
+                    has_stack_slot = true;
+                }
+                _ => {}
+            }
         }
     }
 
     let mut callee_saved_to_save = Vec::new();
-    // 如果有函数调用，必须保存 ra
+    // 如果有非尾调用，必须保存 ra
     if has_call {
         callee_saved_to_save.push(Reg::X(RvXReg::Ra));
     }
-    // 我们总是使用 FP
-    callee_saved_to_save.push(Reg::X(RvXReg::S0));
+    // 如果有栈槽访问，必须保存 fp
+    if has_stack_slot {
+        callee_saved_to_save.push(Reg::X(RvXReg::S0));
+    }
 
     for &xreg in &CALLEE_SAVED_XREGS {
         let reg = xreg.to_reg();
-        // S0 已经被添加，跳过
-        if used_regs.contains(&reg) && reg != Reg::X(RvXReg::S0) {
+        if used_regs.contains(&reg) {
             callee_saved_to_save.push(reg);
         }
     }
@@ -227,7 +246,7 @@ fn expand_instructions_and_generate_frame(
     let entry_block_id = vfunc.cfg.entry();
 
     // 在一个新 Vec 中构建所有块，避免在迭代时修改 vfunc.block_datas
-    let mut new_block_datas = HashMap::new();
+    let mut new_block_datas = BTreeMap::new();
 
     for (block_id, block_data) in vfunc.block_datas.iter() {
         let mut new_insts = Vec::new();
@@ -279,6 +298,11 @@ fn expand_instructions_and_generate_frame(
                         }
                     }
                 }
+                // 删去 nop
+                MInst::Mv { rd, rs } if *rd == *rs => {}
+                MInst::FmvD { fd, fs } if *fd == *fs => {}
+                MInst::FmvS { fd, fs } if *fd == *fs => {}
+                MInst::Nop => {}
                 _ => {
                     // 处理其他可展开的伪指令（如 Spill/Reload, Li, etc.）
                     if let Some(expanded) = inst
@@ -330,7 +354,9 @@ fn generate_prologue(
         emit_store(*reg, XReg::Sp, offset, insts);
     }
     // 3. 设置新的 FP
-    emit_add_imm(XReg::S0, XReg::Sp, frame_size as i64, insts);
+    if stack.old_fp().is_some() {
+        emit_add_imm(XReg::S0, XReg::Sp, frame_size as i64, insts);
+    }
     insts.push(MInst::Comment {
         label: "-------- prologue end --------".into(),
     });

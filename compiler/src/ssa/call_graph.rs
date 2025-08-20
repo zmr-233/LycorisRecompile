@@ -264,7 +264,7 @@ impl CallGraph {
         let callee_callees = self.callees(callee).to_vec();
 
         // 获取 caller 当前调用的所有函数
-        let mut caller_callees: std::collections::HashSet<FuncRef> =
+        let mut caller_callees: std::collections::BTreeSet<FuncRef> =
             self.callees(caller).iter().cloned().collect();
 
         // 移除 caller -> callee 的边

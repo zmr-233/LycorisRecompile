@@ -6,7 +6,7 @@ use crate::{
     prelude::*,
     ssa::{ctx::*, ir::*},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// 主降级上下文
 pub struct Lower<'a> {
@@ -22,17 +22,17 @@ pub struct Lower<'a> {
     func_ref: FuncRef,
     func_name: FuncName,
     exported: bool,
-    block_datas: HashMap<VirtBlockId, VirtBlockData>,
+    block_datas: BTreeMap<VirtBlockId, VirtBlockData>,
     cfg: VirtControlFlowGraph,
     stack: StackLayout,
-    pst_slot_map: HashMap<Reg, SlotId>, // 注意: IncomingArg是持久化槽位
+    pst_slot_map: BTreeMap<Reg, SlotId>, // 注意: IncomingArg是持久化槽位
     args: ArgPairVec,
 
     // -------- 状态映射 --------
     /// SSA Value => Reg 映射
     value_regs: RefSecMap<Value, Reg>,
     /// 已被下沉融合的指令
-    inst_sunk: HashSet<Inst>,
+    inst_sunk: BTreeSet<Inst>,
     /// 已被记录为常量的指令
     inst_const: RefSparseMap<Inst, u64>,
     /// 需要插入mv的块参数位置
@@ -86,14 +86,14 @@ impl<'a> Lower<'a> {
             func_ref,
             func_name: fctx.func.name.clone(),
             exported: true,
-            block_datas: HashMap::new(),
+            block_datas: BTreeMap::new(),
             cfg: VirtControlFlowGraph::build(fctx), // 使用build从FuncContext构建CFG
             stack: StackLayout::new(),
-            pst_slot_map: HashMap::new(),
+            pst_slot_map: BTreeMap::new(),
             args: Vec::new(),
             edge_params: Vec::new(),
             value_regs: RefSecMap::new(),
-            inst_sunk: HashSet::new(),
+            inst_sunk: BTreeSet::new(),
             inst_const: RefSparseMap::new(),
             next_color: InstColor::new(1),
             block_end_color: RefSecMap::new(),
@@ -1881,7 +1881,7 @@ impl Lower<'_> {
                     let term_inst = self
                         .cfg
                         .terminator(bidx)
-                        .expect("BasicBlock绝可能会出没有last_inst的情况");
+                        .expect("BasicBlock绝不可能会出没有last_inst的情况");
                     let succ_labels: Vec<_> = self
                         .cfg
                         .successors(bidx)
@@ -2102,30 +2102,30 @@ impl Lower<'_> {
     /// 生成并行移动指令，通过两阶段移动避免循环依赖
     fn generate_parallel_moves(&mut self, moves: &[(Reg, Reg)]) -> Vec<MInst> {
         let mut insts = Vec::new();
-        
+
         // 策略：将每个移动分解为两个阶段
         // 阶段1: src -> temp (为每个移动分配一个独立的临时寄存器)
         // 阶段2: temp -> dst
         // 这样可以完全避免循环依赖，且每个临时寄存器的生命周期极短
-        
+
         let mut temp_moves = Vec::new();
-        
+
         for &(src, dst) in moves {
             // 如果src和dst相同，跳过
             if src == dst {
                 continue;
             }
-            
+
             // 为这个移动分配一个临时寄存器
             let temp = if dst.is_xreg() {
                 self.vregs.alloc_x().to_reg()
             } else {
                 self.vregs.alloc_f().to_reg()
             };
-            
+
             temp_moves.push((src, temp, dst));
         }
-        
+
         // 阶段1：将所有源寄存器移动到临时寄存器
         // 这一步不会有任何冲突，因为每个临时寄存器都是独立的
         for &(src, temp, _) in &temp_moves {
@@ -2133,7 +2133,7 @@ impl Lower<'_> {
                 insts.push(inst);
             }
         }
-        
+
         // 阶段2：将临时寄存器移动到目标寄存器
         // 这一步也不会有冲突，因为所有源值都已经保存在临时寄存器中
         for &(_, temp, dst) in &temp_moves {
@@ -2141,7 +2141,7 @@ impl Lower<'_> {
                 insts.push(inst);
             }
         }
-        
+
         insts
     }
 

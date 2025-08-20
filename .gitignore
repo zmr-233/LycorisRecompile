@@ -41,3 +41,13 @@ sync-with-main.sh
 docs/others/ISLE-RV64/
 
 .vscode/
+
+./a.out
+tests_2025/**/*.S
+tests_2025/**/*.E
+tests_2025/**/*.OUT
+tests_2025/**/*.timing
+tests_self/**/*.S
+tests_self/**/*.E
+tests_self/**/*.OUT
+tests_self/**/*.timing

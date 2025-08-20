@@ -11,7 +11,7 @@ use crate::ssa::{
     domtree::DominatorTree,
     function::Function,
 };
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 /// 不可达代码消除
 pub fn remove_unreach(
@@ -22,7 +22,7 @@ pub fn remove_unreach(
 ) -> CEResult<()> {
     // 创建游标
     let mut pos = FuncCursor::new(func, ctx);
-    let mut used_jump_tables = HashSet::new();
+    let mut used_jump_tables = BTreeSet::new();
 
     // 第一遍：收集可达块使用的跳转表
     while let Some(block) = pos.next_block() {

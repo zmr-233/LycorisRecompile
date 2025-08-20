@@ -635,6 +635,13 @@ impl MInst {
         )
     }
 
+    pub fn is_non_ret_call(&self) -> bool {
+        matches!(
+            self,
+            MInst::Call { .. } | MInst::CallPseudo { .. } | MInst::RetCallPseudo { .. }
+        )
+    }
+
     pub fn is_pseudo_call_like(&self) -> bool {
         matches!(self, MInst::CallPseudo { .. } | MInst::RetCallPseudo { .. })
     }

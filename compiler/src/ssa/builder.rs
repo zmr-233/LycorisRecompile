@@ -298,8 +298,8 @@ impl<'a> FunctionBuilder<'a> {
         let reverse_postorder = Self::compute_reverse_postorder(entry, self.func);
 
         // 保存现有的指令信息
-        let mut block_instructions: std::collections::HashMap<Block, Vec<Inst>> =
-            std::collections::HashMap::new();
+        let mut block_instructions: std::collections::BTreeMap<Block, Vec<Inst>> =
+            std::collections::BTreeMap::new();
 
         // 收集每个块的指令
         for &block in &reverse_postorder {
@@ -330,15 +330,15 @@ impl<'a> FunctionBuilder<'a> {
 
     /// 计算逆后序遍历顺序
     fn compute_reverse_postorder(entry: Block, func: &Function) -> Vec<Block> {
-        use std::collections::HashSet;
+        use std::collections::BTreeSet;
 
-        let mut visited = HashSet::new();
+        let mut visited = BTreeSet::new();
         let mut postorder = Vec::new();
 
         fn dfs(
             block: Block,
             func: &Function,
-            visited: &mut HashSet<Block>,
+            visited: &mut BTreeSet<Block>,
             postorder: &mut Vec<Block>,
         ) {
             if !visited.insert(block) {
@@ -391,10 +391,10 @@ impl<'a> FunctionBuilder<'a> {
                 }
             }
             InstructionData::BranchTable { table, .. } => {
-                use std::collections::HashSet;
+                use std::collections::BTreeSet;
                 let table_data = &jump_tables[*table];
                 let mut blocks = Vec::new();
-                let mut seen = HashSet::new();
+                let mut seen = BTreeSet::new();
                 for branch in table_data.all_branches() {
                     let block = branch.block();
                     if seen.insert(block) {
