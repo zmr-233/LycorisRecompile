@@ -7,6 +7,7 @@
 use super::ctx::*;
 use super::dfg::*;
 use super::function::*;
+use super::globals::GlobalInit;
 use super::inst_builder::*;
 use super::ir::*;
 use crate::prelude::*;
@@ -245,7 +246,25 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     /// 获取全局标量的值（包含读取操作）
+    /// const标量的值在编译期已知且不可变，直接折叠为常量，避免运行时la+lw加载
     pub fn get_global_scalar_value(&mut self, name_ref: NameRef) -> Result<Value, String> {
+        if let Some(global) = self.ctx.globals.get(name_ref) {
+            if global.is_const {
+                let c = match (&global.init, global.ty) {
+                    (GlobalInit::Scalar(c), _) => Some(*c),
+                    (GlobalInit::Zero, Type::Int32) => Some(ConstValue::Int32 { val: 0 }),
+                    (GlobalInit::Zero, Type::Float32) => Some(ConstValue::Float32 { val: 0.0 }),
+                    _ => None,
+                };
+                match c {
+                    Some(ConstValue::Int32 { val }) => return Ok(self.ins().iconst32(val)),
+                    Some(ConstValue::Int64 { val }) => return Ok(self.ins().iconst64(val)),
+                    Some(ConstValue::Float32 { val }) => return Ok(self.ins().fconst32(val)),
+                    Some(ConstValue::Bool { val }) => return Ok(self.ins().bconst(val)),
+                    _ => {} // 其他情况回退到内存读取路径
+                }
+            }
+        }
         if let Some(global_sym) = self.get_or_create_global_symbol(name_ref) {
             let token_ref = self.ctx.name_ref_token_ref(name_ref);
             let token_val = self.use_var(token_ref, Type::MemToken);
