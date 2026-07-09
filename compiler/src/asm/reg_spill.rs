@@ -254,6 +254,29 @@ struct Spiller<'a, 'b> {
     /// 延迟插入
     events: BTreeSet<AllocEvent>,
 
+    /// 生成阶段已调度过 Spill 事件的寄存器集合。
+    /// ⚠️ 不能用 pst_slot_map 代替: 槽位在 apply_all_changes 阶段才分配，
+    /// 生成阶段查询 pst_slot_map 永远只有栈传参，导致 reload 全部被丢弃
+    spilled_regs: BTreeSet<Reg>,
+
+    /// 活跃区间切分: (块, 指令位置) -> {原名 -> 新名}
+    /// 应用时仅重写该指令的操作数。若 reload 复用原 vreg 名，
+    /// 多段活跃区间会合并为一个干涉图节点，破坏 SSA 弦图性质，
+    /// 导致压力≤k 也无法保证 k-colorable (这正是 92_register_alloc IRC 失败的原因)
+    renames: BTreeMap<(VirtBlockId, usize), BTreeMap<Reg, Reg>>,
+
+    /// 块尾恢复 move: 块 -> [(原名dst, 新名src)]
+    /// reload 出的新名若活到块尾，需 move 回原名以维持块边界上的命名约定
+    restore_moves: BTreeMap<VirtBlockId, Vec<(Reg, Reg)>>,
+
+    /// 多次定义的寄存器(块参数由每个前驱用 mv 写入)
+    /// 它们的栈副本有效性不能用"曾spill过"判断: 重定义会使旧副本失效
+    multi_def_regs: BTreeSet<Reg>,
+
+    /// 新vreg分配计数(从函数现有最大id+1开始)
+    next_vx: usize,
+    next_vf: usize,
+
     /// 物理寄存器数量限制
     k_x: usize,
     k_f: usize,
@@ -284,11 +307,29 @@ pub fn run(env: &mut RegAllocEnv, insert_comments: bool) {
 impl<'a, 'b> Spiller<'a, 'b> {
     fn new(env: &'a mut RegAllocEnv<'b>, insert_comments: bool) -> Self {
         // 恢复正常k值，问题不在这里
-        let k_x = XREGS_MAX_PRESSURE;  // 25
-        let k_f = FREGS_MAX_PRESSURE;  // 20
+        let k_x = XREGS_MAX_PRESSURE; // 25
+        let k_f = FREGS_MAX_PRESSURE; // 20
         // Call-Aware Spilling处理
-        let k_call_x = CALLEE_SAVED_XREGS_LEN.min(k_x);  // 11
-        let k_call_f = CALLEE_SAVED_FREGS_LEN.min(k_f);  // 12
+        let k_call_x = CALLEE_SAVED_XREGS_LEN.min(k_x); // 11
+        let k_call_f = CALLEE_SAVED_FREGS_LEN.min(k_f); // 12
+
+        // 收集多次定义的寄存器(块参数)和函数内最大vreg id
+        let mut multi_def_regs: BTreeSet<Reg> = BTreeSet::new();
+        let mut next_vx = 1usize;
+        let mut next_vf = 1usize;
+        for bd in env.vfunc.block_datas.values() {
+            multi_def_regs.extend(bd.params.iter().cloned());
+            for inst in &bd.insts {
+                let (uses, defs) = inst.get_inst_use_def();
+                for r in uses.into_iter().chain(defs) {
+                    match r {
+                        Reg::VX(id) => next_vx = next_vx.max(id.index() + 1),
+                        Reg::VF(id) => next_vf = next_vf.max(id.index() + 1),
+                        _ => {}
+                    }
+                }
+            }
+        }
 
         Self {
             env,
@@ -296,6 +337,12 @@ impl<'a, 'b> Spiller<'a, 'b> {
             visited: BTreeSet::new(),
             loop_header_states: BTreeMap::new(),
             events: BTreeSet::new(),
+            spilled_regs: BTreeSet::new(),
+            renames: BTreeMap::new(),
+            restore_moves: BTreeMap::new(),
+            multi_def_regs,
+            next_vx,
+            next_vf,
             k_x,
             k_f,
             k_call_x,
@@ -514,8 +561,8 @@ impl<'a, 'b> Spiller<'a, 'b> {
         let (cand, live_through): (BTreeSet<Reg>, BTreeSet<Reg>) = alive
             .into_iter()
             .partition(|reg| used_in_loop.contains(reg));
-        let (cand_x, cand_f) = self.partition_regs(cand);
-        let (live_through_x, live_through_f) = self.partition_regs(live_through);
+        let (cand_x, cand_f) = MInst::partition_regs(cand);
+        let (live_through_x, live_through_f) = MInst::partition_regs(live_through);
         let (max_p_x, max_p_f) = loop_analysis
             .get_loop_max_pressure(loop_id)
             .unwrap_or((0, 0));
@@ -523,19 +570,19 @@ impl<'a, 'b> Spiller<'a, 'b> {
 
         // 检查循环内是否有Call指令
         let loop_has_call = self.loop_contains_call(loop_id, loop_analysis);
-        
+
         // 只在循环内有Call时使用保守限制
         let effective_k_x = if loop_has_call {
-            self.k_call_x  // 使用k_call=11
+            self.k_call_x // 使用k_call=11
         } else {
-            self.k_x  // 使用正常的k=25
+            self.k_x // 使用正常的k=25
         };
         let effective_k_f = if loop_has_call {
-            self.k_call_f  // 使用k_call=12
+            self.k_call_f // 使用k_call=12
         } else {
-            self.k_f  // 使用正常的k=20
+            self.k_f // 使用正常的k=20
         };
-        
+
         // 如果循环内有Call，需要限制max_p以确保不超过callee-saved数量
         let effective_max_p_x = if loop_has_call {
             max_p_x.min(self.k_call_x)
@@ -547,11 +594,17 @@ impl<'a, 'b> Spiller<'a, 'b> {
         } else {
             max_p_f
         };
-        
+
         if self.debug_show && loop_has_call {
             eprintln!(
                 "[Loop {:?}] 检测到Call指令，使用Call-Aware限制: k_x={}, k_f={}, max_p_x={}->{}, max_p_f={}->{}",
-                loop_id, effective_k_x, effective_k_f, max_p_x, effective_max_p_x, max_p_f, effective_max_p_f
+                loop_id,
+                effective_k_x,
+                effective_k_f,
+                max_p_x,
+                effective_max_p_x,
+                max_p_f,
+                effective_max_p_f
             );
         }
 
@@ -699,6 +752,10 @@ impl<'a, 'b> Spiller<'a, 'b> {
         let (all_before_next_use, all_after_next_use) =
             self.build_inst_next_use(&block_data, nextuse_info);
 
+        // 活跃区间切分状态: 原名 -> 当前生效的新名 (块内有效)
+        // reload 装入新vreg后，后续 uses 都改用新名，直到该值被逐出/重定义/块结束
+        let mut active_rename: BTreeMap<Reg, Reg> = BTreeMap::new();
+
         // 正向分析
         for (i, inst) in block_data.insts.iter().enumerate() {
             if inst.is_comment() || inst.is_unconditional_jump() {
@@ -706,9 +763,9 @@ impl<'a, 'b> Spiller<'a, 'b> {
             }
             let before_next_use = &all_before_next_use[i];
             let after_next_use = &all_after_next_use[i];
-            let (raw_uses, raw_defs) = self.get_inst_use_def(inst);
-            let (uses_x, uses_f) = self.partition_regs(raw_uses);
-            let (defs_x, defs_f) = self.partition_regs(raw_defs);
+            let (raw_uses, raw_defs) = inst.get_inst_use_def();
+            let (uses_x, uses_f) = MInst::partition_regs(raw_uses);
+            let (defs_x, defs_f) = MInst::partition_regs(raw_defs);
 
             // 在处理指令前生成详细的调试注释
             if self.debug_show {
@@ -731,7 +788,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
             } else {
                 false
             };
-            
+
             // 如果当前指令是Call，或者在包含Call的循环内，使用保守的k值
             let (k_x, k_f) = if inst.is_pseudo_call_like() || in_loop_with_call {
                 if self.debug_show && in_loop_with_call && !inst.is_pseudo_call_like() {
@@ -744,6 +801,45 @@ impl<'a, 'b> Spiller<'a, 'b> {
             } else {
                 (self.k_x, self.k_f)
             };
+
+            // 对于Call指令，需要更激进的预溢出策略
+            // Call会破坏所有caller-saved寄存器，且定义返回值
+            // 因此需要在处理uses之前就降低工作集大小
+            if inst.is_pseudo_call_like() {
+                // 预先为Call的返回值预留空间
+                // Call可能定义多个返回值，需要更激进地溢出
+                let call_limit_x = k_x.saturating_sub(defs_x.len().max(1)); // 至少预留1个
+                let call_limit_f = k_f.saturating_sub(defs_f.len().max(1));
+
+                // 在处理uses之前就限制工作集大小
+                let pre_spills_x =
+                    self.apply_limit(&mut w_x, &mut s_x, before_next_use, call_limit_x);
+                let pre_spills_f =
+                    self.apply_limit(&mut w_f, &mut s_f, before_next_use, call_limit_f);
+
+                if self.debug_show && !pre_spills_x.is_empty() {
+                    self.generate_state_change_comment(
+                        block_id,
+                        i,
+                        "Pre-spill X for Call",
+                        &pre_spills_x,
+                        &format!("Call预溢出，限制={}", call_limit_x),
+                    );
+                }
+                if self.debug_show && !pre_spills_f.is_empty() {
+                    self.generate_state_change_comment(
+                        block_id,
+                        i,
+                        "Pre-spill F for Call",
+                        &pre_spills_f,
+                        &format!("Call预溢出，限制={}", call_limit_f),
+                    );
+                }
+
+                self.generate_apply_min_spills(block_id, &pre_spills_x, i);
+                self.generate_apply_min_spills(block_id, &pre_spills_f, i);
+            }
+
             // XREGS 处理 ----------------------------------------------
             // 步骤 A: 处理 uses
             // 1. 计算需重载的变量
@@ -752,30 +848,52 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 .filter(|r| !w_x.contains(r))
                 .cloned()
                 .collect();
-            
+
             // 分离可以reload的和不能reload的
             let mut reload_x = BTreeSet::new();
             let mut missing_x = BTreeSet::new();
             for reg in need_reload_x {
-                if self.env.check_has_persistent_spilled(reg) {
+                if self.has_stack_copy(reg) {
                     reload_x.insert(reg);
                 } else {
                     missing_x.insert(reg);
-                    if self.debug_show {
-                        eprintln!(
-                            "⚠️ [SPILL] 严重错误: 寄存器 {} 需要但没有spill槽，这违反了MIN算法假设",
-                            reg
-                        );
-                    }
+                    eprintln!(
+                        "⚠️ [SPILL] 严重错误: 寄存器 {} 需要但没有栈副本，这违反了MIN算法假设",
+                        reg
+                    );
                 }
             }
-            
+
             // 2. 将可以reload的加入W/S
             for &reg in &reload_x {
                 w_x.insert(reg);
                 s_x.insert(reg);
             }
-            
+
+            // === 活跃区间切分: 每次 reload 装入全新vreg ===
+            let mut reload_into_x: BTreeMap<Reg, Reg> = BTreeMap::new();
+            for &reg in &reload_x {
+                let fresh = self.alloc_fresh_like(reg);
+                active_rename.insert(reg, fresh);
+                reload_into_x.insert(reg, fresh);
+            }
+            // 重写本指令对已切分值的 uses (新名生效期间所有使用都走新名)
+            for u in &uses_x {
+                if let Some(&fresh) = active_rename.get(u) {
+                    if defs_x.contains(u) {
+                        eprintln!(
+                            "⚠️ [SPILL] 指令同时use/def被切分的寄存器 {}, 跳过重命名(危险)",
+                            u
+                        );
+                    } else {
+                        self.renames
+                            .entry((block_id, i))
+                            .or_default()
+                            .insert(*u, fresh);
+                    }
+                }
+            }
+
             // 3. 对于没有槽的寄存器，这是算法失败的标志
             // 不应该简单地加入W，因为这会破坏k限制
             // 正确的做法是在更早的地方确保所有需要的值都有槽
@@ -836,6 +954,11 @@ impl<'a, 'b> Spiller<'a, 'b> {
             // ⚠️顺序不能颠倒: 否则defs的下次使用距离可能很远，就把defs给逐出去，导致在inst前面插入Spill def的荒唐代码
             for &reg in &defs_x {
                 w_x.insert(reg);
+                // B5: 重定义使旧栈副本失效(块参数由每个前驱写入，是多次定义寄存器)
+                // 否则后续逐出会因"在S中"跳过spill，reload到陈旧值
+                s_x.remove(&reg);
+                // 重定义后该值改用规范名，旧的切分名失效
+                active_rename.remove(&reg);
             }
 
             // 生成 Defs 加入工作集的调试注释
@@ -857,30 +980,52 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 .filter(|r| !w_f.contains(r))
                 .cloned()
                 .collect();
-            
+
             // 分离可以reload的和不能reload的
             let mut reload_f = BTreeSet::new();
             let mut missing_f = BTreeSet::new();
             for reg in need_reload_f {
-                if self.env.check_has_persistent_spilled(reg) {
+                if self.has_stack_copy(reg) {
                     reload_f.insert(reg);
                 } else {
                     missing_f.insert(reg);
-                    if self.debug_show {
-                        eprintln!(
-                            "⚠️ [SPILL] 严重错误: 浮点寄存器 {} 需要但没有spill槽，这违反了MIN算法假设",
-                            reg
-                        );
-                    }
+                    eprintln!(
+                        "⚠️ [SPILL] 严重错误: 浮点寄存器 {} 需要但没有栈副本，这违反了MIN算法假设",
+                        reg
+                    );
                 }
             }
-            
+
             // 2. 将可以reload的加入W/S
             for &reg in &reload_f {
                 w_f.insert(reg);
                 s_f.insert(reg);
             }
-            
+
+            // === 活跃区间切分: 每次 reload 装入全新vreg ===
+            let mut reload_into_f: BTreeMap<Reg, Reg> = BTreeMap::new();
+            for &reg in &reload_f {
+                let fresh = self.alloc_fresh_like(reg);
+                active_rename.insert(reg, fresh);
+                reload_into_f.insert(reg, fresh);
+            }
+            // 重写本指令对已切分值的 uses
+            for u in &uses_f {
+                if let Some(&fresh) = active_rename.get(u) {
+                    if defs_f.contains(u) {
+                        eprintln!(
+                            "⚠️ [SPILL] 指令同时use/def被切分的寄存器 {}, 跳过重命名(危险)",
+                            u
+                        );
+                    } else {
+                        self.renames
+                            .entry((block_id, i))
+                            .or_default()
+                            .insert(*u, fresh);
+                    }
+                }
+            }
+
             // 3. 对于没有槽的寄存器，这是算法失败的标志
             // 不应该简单地加入W，因为这会破坏k限制
             // 正确的做法是在更早的地方确保所有需要的值都有槽
@@ -895,85 +1040,79 @@ impl<'a, 'b> Spiller<'a, 'b> {
             }
 
             // 生成 Reload 操作的调试注释
-            if self.debug_show && !reload_f.is_empty() {
-                self.generate_state_change_comment(
-                    block_id,
-                    i,
-                    "Reload F",
-                    &reload_f,
-                    "不在W中的uses，需要从栈加载",
-                );
-            }
+            // if self.debug_show && !reload_f.is_empty() {
+            //     self.generate_state_change_comment(
+            //         block_id,
+            //         i,
+            //         "Reload F",
+            //         &reload_f,
+            //         "不在W中的uses，需要从栈加载",
+            //     );
+            // }
             // 2. 把 uses 留在寄存器中所为此付出代价
             // ⚠️此时已经强制断言每一个操作数都在寄存器中
             let mut spills_f: BTreeSet<Reg> =
                 self.apply_limit(&mut w_f, &mut s_f, before_next_use, k_f);
 
             // 生成 Spill 操作的调试注释（uses阶段）
-            if self.debug_show && !spills_f.is_empty() {
-                self.generate_state_change_comment(
-                    block_id,
-                    i,
-                    "Spill F (uses)",
-                    &spills_f,
-                    &format!("超出k_f={}限制，按next-use距离选择溢出", k_f),
-                );
-            }
+            // if self.debug_show && !spills_f.is_empty() {
+            //     self.generate_state_change_comment(
+            //         block_id,
+            //         i,
+            //         "Spill F (uses)",
+            //         &spills_f,
+            //         &format!("超出k_f={}限制，按next-use距离选择溢出", k_f),
+            //     );
+            // }
 
             // 步骤 B: 处理 defs
-            // 4. 将defs加入 w_f
-            // ⚠️需要使用保护机制: 否则defs的下次使用距离可能很远，就把defs给逐出去，导致在inst前面插入Spill def的荒唐代码
-            for &reg in &defs_f {
-                w_f.insert(reg);
-            }
-
-            // 生成 Defs 加入工作集的调试注释
-            if self.debug_show && !defs_f.is_empty() {
-                self.generate_state_change_comment(
-                    block_id,
-                    i,
-                    "Add Defs F",
-                    &defs_f,
-                    "指令定义的寄存器加入工作集",
-                );
-            }
-
-            // 3. 把 uses 留在寄存器中所为此付出代价
+            // 3. 先为defs腾出空间(在加入defs之前limit!)
+            // ⚠️顺序不能颠倒(与X段一致): 若先加defs再limit，defs的下次使用距离可能很远，
+            // 会把刚定义的值逐出去，在inst前面插入Spill def的荒唐代码(定义前store=垃圾值)，
+            // 且W模型丢失活跃值，导致F压力超标(39_fp_params曾因此F压力=33>32)
             let limit_for_defs = k_f.saturating_sub(defs_f.len());
             let spills_for_defs_f =
                 self.apply_limit(&mut w_f, &mut s_f, after_next_use, limit_for_defs);
 
-            // 生成 Spill 操作的调试注释（defs阶段）
-            if self.debug_show && !spills_for_defs_f.is_empty() {
-                self.generate_state_change_comment(
-                    block_id,
-                    i,
-                    "Spill F (defs)",
-                    &spills_for_defs_f,
-                    &format!("为defs预留空间，限制={}", limit_for_defs),
-                );
+            // 4. 将defs加入 w_f
+            for &reg in &defs_f {
+                w_f.insert(reg);
+                // B5: 重定义使旧栈副本失效
+                s_f.remove(&reg);
+                active_rename.remove(&reg);
             }
+
+            // 生成 Spill 操作的调试注释（defs阶段）
+            // if self.debug_show && !spills_for_defs_f.is_empty() {
+            //     self.generate_state_change_comment(
+            //         block_id,
+            //         i,
+            //         "Spill F (defs)",
+            //         &spills_for_defs_f,
+            //         &format!("为defs预留空间，限制={}", limit_for_defs),
+            //     );
+            // }
             spills_f.extend(spills_for_defs_f);
 
-            // 生成后状态的调试注释
-            if self.debug_show {
-                self.events.insert(AllocEvent::make_comment(
-                    format!(
-                        "└─ After: W_X={}, S_X={}, W_F={}, S_F={}",
-                        self.format_reg_set(&w_x),
-                        self.format_reg_set(&s_x),
-                        self.format_reg_set(&w_f),
-                        self.format_reg_set(&s_f)
-                    ),
-                    block_id,
-                    i,
-                ));
-            }
+            // // 生成后状态的调试注释
+            // if self.debug_show {
+            //     self.events.insert(AllocEvent::make_comment(
+            //         format!(
+            //             "└─ After: W_X={}, S_X={}, W_F={}, S_F={}",
+            //             self.format_reg_set(&w_x),
+            //             self.format_reg_set(&s_x),
+            //             self.format_reg_set(&w_f),
+            //             self.format_reg_set(&s_f)
+            //         ),
+            //         block_id,
+            //         i,
+            //     ));
+            // }
 
             self.generate_apply_min_spills(block_id, &spills_x, i);
             self.generate_apply_min_spills(block_id, &spills_f, i);
-            self.generate_apply_min_reload(block_id, &reload_x, i);
-            self.generate_apply_min_reload(block_id, &reload_f, i);
+            self.generate_apply_min_reload(block_id, &reload_x, i, &reload_into_x);
+            self.generate_apply_min_reload(block_id, &reload_f, i, &reload_into_f);
         }
 
         // === 关键修复：使用 live_out 过滤工作集 ===
@@ -983,39 +1122,41 @@ impl<'a, 'b> Spiller<'a, 'b> {
         let live_out = &liveness_info.live_out;
 
         // 过滤前记录调试信息
-        if self.debug_show && (!w_x.is_empty() || !w_f.is_empty()) {
-            eprintln!(
-                "[Exit] Block {} before: W_X={}, W_F={}",
-                block_id,
-                self.format_reg_set(&w_x),
-                self.format_reg_set(&w_f)
-            );
-        }
+        // if self.debug_show && (!w_x.is_empty() || !w_f.is_empty()) {
+        //     eprintln!(
+        //         "[Exit] Block {} before: W_X={}, W_F={}",
+        //         block_id,
+        //         self.format_reg_set(&w_x),
+        //         self.format_reg_set(&w_f)
+        //     );
+        // }
 
         // 分离 live_out 中的 X 和 F 寄存器
         let live_out_x: BTreeSet<Reg> = live_out.iter().filter(|r| r.is_xreg()).cloned().collect();
         let live_out_f: BTreeSet<Reg> = live_out.iter().filter(|r| r.is_freg()).cloned().collect();
 
-        // === 新增：确保活跃但将被移出W的值有spill槽 ===
-        // 如果一个值在live_out中但将被移出W，需要确保它有spill槽
-        let block_end_pos = self.env.get_block_data(block_id).insts.len();
+        // === 块尾兜底：确保所有活跃出口值都有栈副本 ===
+        // 后继块的 W_entry 可能不会保留这些值(被边界丢弃)，而边耦合代码
+        // 不会为"被丢弃且无副本"的值补 spill，因此在此处兜底。
+        // ⚠️ 必须插入到终结指令之前: insts.len() 位置在 j/branch 之后，是永不执行的死代码
+        let spill_pos = self.env.get_block_data(block_id).find_terminator_pos();
         for &reg in &live_out_x {
             if w_x.contains(&reg) && !s_x.contains(&reg) {
-                // 这个值在W中但没有spill槽，且是活跃的
-                // 需要为它创建spill槽
-                if !self.env.check_has_persistent_spilled(reg) {
+                // 多次定义寄存器(块参数)的旧副本可能已失效，必须重新spill;
+                // 单次定义寄存器若已有副本(首个spill必在定义块内,支配后续)，标记S即可
+                if !self.has_stack_copy(reg) || self.multi_def_regs.contains(&reg) {
                     // 生成spill事件
-                    self.generate_apply_min_spills(block_id, &BTreeSet::from([reg]), block_end_pos);
-                    s_x.insert(reg);
+                    self.generate_apply_min_spills(block_id, &BTreeSet::from([reg]), spill_pos);
                 }
+                s_x.insert(reg);
             }
         }
         for &reg in &live_out_f {
             if w_f.contains(&reg) && !s_f.contains(&reg) {
-                if !self.env.check_has_persistent_spilled(reg) {
-                    self.generate_apply_min_spills(block_id, &BTreeSet::from([reg]), block_end_pos);
-                    s_f.insert(reg);
+                if !self.has_stack_copy(reg) || self.multi_def_regs.contains(&reg) {
+                    self.generate_apply_min_spills(block_id, &BTreeSet::from([reg]), spill_pos);
                 }
+                s_f.insert(reg);
             }
         }
 
@@ -1026,15 +1167,31 @@ impl<'a, 'b> Spiller<'a, 'b> {
         w_f.retain(|reg| live_out_f.contains(reg));
         s_f.retain(|reg| live_out_f.contains(reg)); // S 必须是 W 的子集
 
-        // 过滤后记录调试信息
-        if self.debug_show && (!w_x.is_empty() || !w_f.is_empty()) {
-            eprintln!(
-                "[Exit] Block {} after: W_X={}, W_F={}",
-                block_id,
-                self.format_reg_set(&w_x),
-                self.format_reg_set(&w_f)
-            );
+        // === 块尾恢复move: 被切分的值若活到块尾，move回规范名 ===
+        // 块边界上的 W/S 约定全部使用规范名(原名)，后继块/耦合代码依赖这一点
+        for (&orig, &fresh) in active_rename.iter() {
+            let still_in_w = if orig.is_xreg() {
+                w_x.contains(&orig)
+            } else {
+                w_f.contains(&orig)
+            };
+            if still_in_w {
+                self.restore_moves
+                    .entry(block_id)
+                    .or_default()
+                    .push((orig, fresh));
+            }
         }
+
+        // 过滤后记录调试信息
+        // if self.debug_show && (!w_x.is_empty() || !w_f.is_empty()) {
+        //     eprintln!(
+        //         "[Exit] Block {} after: W_X={}, W_F={}",
+        //         block_id,
+        //         self.format_reg_set(&w_x),
+        //         self.format_reg_set(&w_f)
+        //     );
+        // }
 
         // 提交更改
         BlockExitState { w_x, s_x, w_f, s_f }
@@ -1131,10 +1288,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                     );
                 } else {
                     // 如果没有缓存（理论上不应该发生），警告并使用重新计算的状态
-                    eprintln!(
-                        "⚠️ [SPILL] 警告: 循环头 {} 没有缓存状态，重新计算",
-                        succ_id
-                    );
+                    eprintln!("⚠️ [SPILL] 警告: 循环头 {} 没有缓存状态，重新计算", succ_id);
                     let (header_w_entry_x, header_w_entry_f) = self.initialize_w_entry(succ_id);
                     let (header_s_entry_x, header_s_entry_f) =
                         self.initialize_s_entry(succ_id, &header_w_entry_x, &header_w_entry_f);
@@ -1168,51 +1322,52 @@ impl<'a, 'b> Spiller<'a, 'b> {
         let pred_state = self.block_states.get(&pred_id).expect("前驱状态未初始化");
 
         // 前驱块末尾的reload指令
-        // 修复：只有在pst_slot_map中存在的寄存器才能被reload
+        // 需要reload的寄存器必须已有栈副本(本轮已生成spill事件或持久槽)
         let need_reload_x: Vec<_> = w_entry_x
             .difference(&pred_state.w_x)
-            .filter(|r| self.env.check_has_persistent_spilled(**r))
+            .filter(|r| self.has_stack_copy(**r))
             .cloned()
             .collect();
         let need_reload_f: Vec<_> = w_entry_f
             .difference(&pred_state.w_f)
-            .filter(|r| self.env.check_has_persistent_spilled(**r))
+            .filter(|r| self.has_stack_copy(**r))
             .cloned()
             .collect();
 
-        // 对于需要在后继块中但没有持久槽的寄存器，需要在前驱块中spill
-        let need_spill_for_reload_x: Vec<_> = w_entry_x
+        // 不变量校验：W_entry 中需要 reload 的寄存器必须已有栈副本
+        // (块尾兜底保证了所有活跃出口值都有副本，此处不应触发)
+        for r in w_entry_x
             .difference(&pred_state.w_x)
-            .filter(|r| !self.env.check_has_persistent_spilled(**r))
-            .filter(|r| pred_state.w_x.contains(*r)) // 只有在前驱的W中才能spill
-            .cloned()
-            .collect();
+            .chain(w_entry_f.difference(&pred_state.w_f))
+        {
+            if !self.has_stack_copy(*r) {
+                eprintln!(
+                    "⚠️ [SPILL] 不变量违规: {} 在边 {}->{} 上需要reload但无栈副本，该值将丢失",
+                    r, pred_id, succ_id
+                );
+            }
+        }
 
         //前驱块末尾的spill指令
-        let mut need_spill_x: Vec<_> = s_entry_x
+        let need_spill_x: Vec<_> = s_entry_x
             .iter()
             .filter(|r| !pred_state.s_x.contains(r)) // difference
             .filter(|r| pred_state.w_x.contains(r)) // intersection
             .cloned()
             .collect();
-        need_spill_x.extend(need_spill_for_reload_x);
-
-        // 对于需要在后继块中但没有持久槽的浮点寄存器，需要在前驱块中spill
-        let need_spill_for_reload_f: Vec<_> = w_entry_f
-            .difference(&pred_state.w_f)
-            .filter(|r| !self.env.check_has_persistent_spilled(**r))
-            .filter(|r| pred_state.w_f.contains(*r)) // 只有在前驱的W中才能spill
-            .cloned()
-            .collect();
 
         // 对于浮点寄存器 f，逻辑相同
-        let mut need_spill_f: Vec<_> = s_entry_f
+        let need_spill_f: Vec<_> = s_entry_f
             .iter()
             .filter(|r| !pred_state.s_f.contains(r))
             .filter(|r| pred_state.w_f.contains(r))
             .cloned()
             .collect();
-        need_spill_f.extend(need_spill_for_reload_f);
+
+        // 耦合spill同样会产生栈副本，记录之
+        self.spilled_regs
+            .extend(need_spill_x.iter().chain(need_spill_f.iter()).cloned());
+
         let mut coupling_insts: BTreeSet<AllocEvent> = BTreeSet::new();
         // 生成 spill 指令 - 使用 chain 和 fold 的函数式风格
         coupling_insts =
@@ -1246,6 +1401,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 if is_after_handle {
                     insts.insert(AllocEvent::ReloadEvent {
                         reg,
+                        into: None, // 耦合reload装回规范名，块边界命名约定不变
                         kind: AllocKind::CouplingLoop {
                             cur_bb: succ_id,
                             insert_bb: pred_id,
@@ -1254,6 +1410,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 } else {
                     insts.insert(AllocEvent::ReloadEvent {
                         reg,
+                        into: None,
                         kind: AllocKind::CouplingBasic {
                             cur_bb: succ_id,
                             insert_bb: pred_id,
@@ -1278,22 +1435,25 @@ impl<'a, 'b> Spiller<'a, 'b> {
         pos: usize,
     ) {
         for &reg in spills {
+            self.spilled_regs.insert(reg);
             self.events.insert(AllocEvent::SpillEvent {
                 reg,
                 kind: AllocKind::ApplyMin { bb: block_id, pos },
             });
         }
     }
-    /// 生成spill事件
+    /// 生成reload事件 (into_map: 原名 -> 切分后的新名)
     fn generate_apply_min_reload(
         &mut self,
         block_id: VirtBlockId,
         reload: &BTreeSet<Reg>,
         pos: usize,
+        into_map: &BTreeMap<Reg, Reg>,
     ) {
         for &reg in reload {
             self.events.insert(AllocEvent::ReloadEvent {
                 reg,
+                into: into_map.get(&reg).copied(),
                 kind: AllocKind::ApplyMin { bb: block_id, pos },
             });
         }
@@ -1308,12 +1468,12 @@ impl<'a, 'b> Spiller<'a, 'b> {
         w_f: &BTreeSet<Reg>,
         s_f: &BTreeSet<Reg>,
     ) {
-        self.events.extend(vec![
-            AllocEvent::make_comment(show_btree_set("W_X".to_string(), w_x), block_id, pos),
-            AllocEvent::make_comment(show_btree_set("S_X".to_string(), s_x), block_id, pos),
-            AllocEvent::make_comment(show_btree_set("W_F".to_string(), w_f), block_id, pos),
-            AllocEvent::make_comment(show_btree_set("S_F".to_string(), s_f), block_id, pos),
-        ]);
+        // self.events.extend(vec![
+        //     AllocEvent::make_comment(show_btree_set("W_X".to_string(), w_x), block_id, pos),
+        //     AllocEvent::make_comment(show_btree_set("S_X".to_string(), s_x), block_id, pos),
+        //     AllocEvent::make_comment(show_btree_set("W_F".to_string(), w_f), block_id, pos),
+        //     AllocEvent::make_comment(show_btree_set("S_F".to_string(), s_f), block_id, pos),
+        // ]);
     }
 
     /// 生成指令级的详细调试注释
@@ -1329,62 +1489,62 @@ impl<'a, 'b> Spiller<'a, 'b> {
         w_f: &BTreeSet<Reg>,
         s_f: &BTreeSet<Reg>,
     ) {
-        let mut comments = Vec::new();
+        // let mut comments = Vec::new();
 
-        // 生成分隔线
-        comments.push(AllocEvent::make_comment(
-            format!(
-                "════════════════ Inst[{}]: {} ════════════════",
-                inst_idx, inst
-            ),
-            block_id,
-            inst_idx,
-        ));
+        // // 生成分隔线
+        // comments.push(AllocEvent::make_comment(
+        //     format!(
+        //         "════════════════ Inst[{}]: {} ════════════════",
+        //         inst_idx, inst
+        //     ),
+        //     block_id,
+        //     inst_idx,
+        // ));
 
-        // 显示 before_next_use
-        comments.push(AllocEvent::make_comment(
-            self.format_next_use_map("Before NextUse", before_next_use),
-            block_id,
-            inst_idx,
-        ));
+        // // 显示 before_next_use
+        // comments.push(AllocEvent::make_comment(
+        //     self.format_next_use_map("Before NextUse", before_next_use),
+        //     block_id,
+        //     inst_idx,
+        // ));
 
-        // 显示 after_next_use
-        comments.push(AllocEvent::make_comment(
-            self.format_next_use_map("After NextUse", after_next_use),
-            block_id,
-            inst_idx,
-        ));
+        // // 显示 after_next_use
+        // comments.push(AllocEvent::make_comment(
+        //     self.format_next_use_map("After NextUse", after_next_use),
+        //     block_id,
+        //     inst_idx,
+        // ));
 
-        // 显示活跃变量（从 before_next_use 推导）
-        let live_vars = self.extract_live_vars(before_next_use);
-        comments.push(AllocEvent::make_comment(
-            self.format_live_vars(&live_vars),
-            block_id,
-            inst_idx,
-        ));
+        // // 显示活跃变量（从 before_next_use 推导）
+        // let live_vars = self.extract_live_vars(before_next_use);
+        // comments.push(AllocEvent::make_comment(
+        //     self.format_live_vars(&live_vars),
+        //     block_id,
+        //     inst_idx,
+        // ));
 
-        // 显示工作集和栈集
-        comments.push(AllocEvent::make_comment(
-            format!(
-                "┌─ W_X: {} ──── S_X: {}",
-                self.format_reg_set(w_x),
-                self.format_reg_set(s_x)
-            ),
-            block_id,
-            inst_idx,
-        ));
+        // // 显示工作集和栈集
+        // comments.push(AllocEvent::make_comment(
+        //     format!(
+        //         "┌─ W_X: {} ──── S_X: {}",
+        //         self.format_reg_set(w_x),
+        //         self.format_reg_set(s_x)
+        //     ),
+        //     block_id,
+        //     inst_idx,
+        // ));
 
-        comments.push(AllocEvent::make_comment(
-            format!(
-                "└─ W_F: {} ──── S_F: {}",
-                self.format_reg_set(w_f),
-                self.format_reg_set(s_f)
-            ),
-            block_id,
-            inst_idx,
-        ));
+        // comments.push(AllocEvent::make_comment(
+        //     format!(
+        //         "└─ W_F: {} ──── S_F: {}",
+        //         self.format_reg_set(w_f),
+        //         self.format_reg_set(s_f)
+        //     ),
+        //     block_id,
+        //     inst_idx,
+        // ));
 
-        self.events.extend(comments);
+        // self.events.extend(comments);
     }
 
     /// 格式化 NextUse 映射
@@ -1473,14 +1633,14 @@ impl<'a, 'b> Spiller<'a, 'b> {
         regs: &BTreeSet<Reg>,
         reason: &str,
     ) {
-        if regs.is_empty() {
-            return;
-        }
+        // if regs.is_empty() {
+        //     return;
+        // }
 
-        let reg_list = self.format_reg_set(regs);
-        let comment = format!("  ➜ {}: {} ({})", action, reg_list, reason);
-        self.events
-            .insert(AllocEvent::make_comment(comment, block_id, inst_idx));
+        // let reg_list = self.format_reg_set(regs);
+        // let comment = format!("  ➜ {}: {} ({})", action, reg_list, reason);
+        // self.events
+        //     .insert(AllocEvent::make_comment(comment, block_id, inst_idx));
     }
 
     /// 应用所有更改
@@ -1543,12 +1703,15 @@ impl<'a, 'b> Spiller<'a, 'b> {
             }
         }
         let rpo_order = self.env.vfunc.cfg.block_order().to_vec();
+        let renames = std::mem::take(&mut self.renames);
+        let mut restore_moves = std::mem::take(&mut self.restore_moves);
         for &block_id in &rpo_order {
             let couple_spills = spills_couple_map.remove(&block_id).unwrap_or_default();
             let couple_reload = reload_couple_map.remove(&block_id).unwrap_or_default();
             let min_spills = spills_min_map.remove(&block_id).unwrap_or_default();
             let min_reload = reload_min_map.remove(&block_id).unwrap_or_default();
             let others = other_map.remove(&block_id).unwrap_or_default();
+            let moves = restore_moves.remove(&block_id).unwrap_or_default();
             self.apply_block_changes(
                 block_id,
                 couple_spills,
@@ -1556,11 +1719,14 @@ impl<'a, 'b> Spiller<'a, 'b> {
                 min_spills,
                 min_reload,
                 others,
+                &renames,
+                moves,
             );
         }
     }
 
     /// 应用更改 -- 从中心化的Spill收集中提取
+    #[allow(clippy::too_many_arguments)]
     fn apply_block_changes(
         &mut self,
         block_id: VirtBlockId,
@@ -1569,10 +1735,24 @@ impl<'a, 'b> Spiller<'a, 'b> {
         mut min_spills: BTreeMap<usize, Vec<MInst>>,
         mut min_reload: BTreeMap<usize, Vec<MInst>>,
         mut others: BTreeMap<usize, Vec<MInst>>,
+        renames: &BTreeMap<(VirtBlockId, usize), BTreeMap<Reg, Reg>>,
+        restore_moves: Vec<(Reg, Reg)>,
     ) {
+        /// 操作数重命名器: 仅映射切分表中的寄存器
+        struct UseRenamer<'m>(&'m BTreeMap<Reg, Reg>);
+        impl RegMapper for UseRenamer<'_> {
+            fn map_reg(&mut self, reg: Reg) -> Reg {
+                self.0.get(&reg).copied().unwrap_or(reg)
+            }
+        }
+
         // 第一部分: 来自APPLY MIN的插入
         let block_data = self.env.get_block_data_mut(block_id);
         let original_insts = std::mem::take(&mut block_data.insts);
+        let term_pos = original_insts
+            .iter()
+            .position(|inst| inst.is_terminator())
+            .unwrap_or(original_insts.len());
         let mut new_insts = Vec::new();
         for i in 0..=original_insts.len() {
             if let Some(other) = others.remove(&i) {
@@ -1584,8 +1764,30 @@ impl<'a, 'b> Spiller<'a, 'b> {
             if let Some(reload) = min_reload.remove(&i) {
                 new_insts.extend(reload);
             };
+            // 块尾恢复move: 终结指令之前，把切分出的新名move回规范名
+            if i == term_pos {
+                for &(dst, src) in &restore_moves {
+                    let mv = if dst.is_xreg() {
+                        MInst::Mv {
+                            rd: dst.try_into().unwrap(),
+                            rs: src.try_into().unwrap(),
+                        }
+                    } else {
+                        MInst::FmvD {
+                            fd: dst.try_into().unwrap(),
+                            fs: src.try_into().unwrap(),
+                        }
+                    };
+                    new_insts.push(mv);
+                }
+            }
             if i < original_insts.len() {
-                new_insts.push(original_insts[i].clone());
+                let mut inst = original_insts[i].clone();
+                // 应用活跃区间切分的操作数重命名
+                if let Some(rename_map) = renames.get(&(block_id, i)) {
+                    inst.map_regs(&mut UseRenamer(rename_map));
+                }
+                new_insts.push(inst);
             }
         }
         block_data.insts = new_insts;
@@ -1601,6 +1803,29 @@ impl<'a, 'b> Spiller<'a, 'b> {
 // 辅助方法
 // ==================================================================p
 impl<'a, 'b> Spiller<'a, 'b> {
+    /// 判断寄存器在当前生成进度下是否已有(或将有)栈上副本:
+    /// 1. 本轮已为其生成过 Spill 事件 (apply 阶段必然分配槽位并落地 store)
+    /// 2. 已有持久化槽位 (如 IncomingArg 栈传参)
+    ///
+    /// 由于事件按 RPO+指令序生成，某寄存器的首个 Spill 事件必然位于其
+    /// 定义块内(逐出点或块尾兜底)，支配其后所有活跃点，因此该判断是可靠的
+    fn has_stack_copy(&self, reg: Reg) -> bool {
+        self.spilled_regs.contains(&reg) || self.env.check_has_persistent_spilled(reg)
+    }
+
+    /// 分配一个与 like 同类型(X/F)的全新虚拟寄存器, 用于 reload 时切分活跃区间
+    fn alloc_fresh_like(&mut self, like: Reg) -> Reg {
+        if like.is_xreg() {
+            let id = self.next_vx;
+            self.next_vx += 1;
+            Reg::VX(VXId::new(id))
+        } else {
+            let id = self.next_vf;
+            self.next_vf += 1;
+            Reg::VF(VFId::new(id))
+        }
+    }
+
     /// 根据 next-use 距离排序并取前 n 个
     fn sort_and_take(
         &self,
@@ -1666,7 +1891,7 @@ impl<'a, 'b> Spiller<'a, 'b> {
             }
 
             // c. 应用指令的use/def效果
-            let (uses, defs) = self.get_inst_use_def(inst);
+            let (uses, defs) = inst.get_inst_use_def();
             for def in defs {
                 // 在这条指令之前，def的变量是不存在的，所以next-use信息无效
                 next_use_before_inst.remove(&def);
@@ -1689,18 +1914,6 @@ impl<'a, 'b> Spiller<'a, 'b> {
         after_inst_next_uses.reverse();
 
         (before_inst_next_uses, after_inst_next_uses)
-    }
-
-    /// 获取指令的 use 和 def 集合
-    fn get_inst_use_def(&self, inst: &MInst) -> (BTreeSet<Reg>, BTreeSet<Reg>) {
-        // 使用指令自身的 use 和 def
-        let uses = inst.get_uses().into_iter().collect();
-        let defs = inst.get_defs().into_iter().collect();
-        (uses, defs)
-    }
-
-    fn partition_regs(&self, regs: BTreeSet<Reg>) -> (BTreeSet<Reg>, BTreeSet<Reg>) {
-        regs.into_iter().partition(|r| r.is_xreg())
     }
 
     /// 消除无限使用距离的reg
@@ -1772,9 +1985,21 @@ impl AllocKind {
 
 #[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq, Hash)]
 enum AllocEvent {
-    SpillEvent { reg: Reg, kind: AllocKind },
-    ReloadEvent { reg: Reg, kind: AllocKind },
-    Comment { label: String, kind: AllocKind },
+    SpillEvent {
+        reg: Reg,
+        kind: AllocKind,
+    },
+    ReloadEvent {
+        /// 原名: 用于查找/分配栈槽
+        reg: Reg,
+        /// 装入的目标寄存器: Some(新名)用于活跃区间切分; None表示装回原名(耦合代码)
+        into: Option<Reg>,
+        kind: AllocKind,
+    },
+    Comment {
+        label: String,
+        kind: AllocKind,
+    },
 }
 
 impl AllocEvent {
@@ -1852,14 +2077,16 @@ impl AllocEvent {
                         _ => panic!("不支持的Spill Kind"),
                     });
                 }
-                if is_spilled {
+                // 所有spill事件都必须落地为store:
+                // SSA下同值多次store幂等; 若只保留首个，剩下的那个store
+                // 不一定支配所有reload点，会导致部分路径reload到垃圾值
+                if is_spilled && env.debug_comments {
                     eprintln!(
-                        "[INFO] {}: Duplicate spill {} -> slot#{}-{}",
+                        "[INFO] {}: Redundant spill store {} -> slot#{}-{} (保留以保证支配性)",
                         env.vfunc.func_name, reg, slot, kind
                     );
-                } else {
-                    insts.push(MInst::Spill { reg, slot, kind });
                 }
+                insts.push(MInst::Spill { reg, slot, kind });
             } else {
                 if env.debug_comments {
                     insts.push(match alloc_kind {
@@ -1882,18 +2109,25 @@ impl AllocEvent {
                 });
                 }
 
+                // 活跃区间切分: reload 装入新名 (None则装回原名)
+                let dst = match self {
+                    AllocEvent::ReloadEvent {
+                        into: Some(fresh), ..
+                    } => *fresh,
+                    _ => reg,
+                };
                 if !is_spilled {
                     eprintln!(
                         "⚠️ [ERROR] {}: Reload without spill {} <- slot#{}-{}",
                         env.vfunc.func_name, reg, slot, kind
                     );
                     insts.push(MInst::Reload {
-                        reg,
+                        reg: dst,
                         slot: SlotId::invalid(),
                         kind,
                     });
                 } else {
-                    insts.push(MInst::Reload { reg, slot, kind });
+                    insts.push(MInst::Reload { reg: dst, slot, kind });
                 }
             }
         } else {

@@ -10,6 +10,7 @@ pub mod prog;
 pub mod reg;
 pub mod reg_alloc;
 pub mod reg_irc;
+pub mod reg_irc_neo;
 pub mod reg_spill;
 pub mod stack;
 

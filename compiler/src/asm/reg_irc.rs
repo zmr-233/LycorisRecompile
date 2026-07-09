@@ -101,6 +101,10 @@ pub struct IRC<R: IRCNode> {
     spill_worklist: BTreeSet<R>,
     /// 本轮被溢出的节点（在我们的设计中不应该发生）
     spilled_nodes: BTreeSet<R>,
+    /// select阶段着色失败的节点
+    /// 跨块长活跃区间的规范名会合并多段区间的干涉(非弦图)，压力≤k不再保证可着色;
+    /// 失败节点交由上层 spill-everywhere 后重试
+    pub failed_nodes: Vec<R>,
     /// 已合并的节点
     coalesced_nodes: BTreeSet<R>,
     /// 已着色的节点
@@ -157,6 +161,7 @@ impl<R: IRCNode> IRC<R> {
             freeze_worklist: BTreeSet::new(),
             spill_worklist: BTreeSet::new(),
             spilled_nodes: BTreeSet::new(),
+            failed_nodes: Vec::new(),
             coalesced_nodes: BTreeSet::new(),
             colored_nodes: BTreeSet::new(),
             select_stack: Vec::new(),
@@ -565,6 +570,21 @@ impl<R: IRCNode> IRC<R> {
         self.freeze_moves(m);
     }
 
+    /// 收集着色失败的节点及其合并组成员
+    /// 合并组成员通过alias共享代表节点的颜色，代表失败则全组都需spill-everywhere
+    pub fn failed_groups(&self) -> Vec<Reg> {
+        let mut out = Vec::new();
+        for &n in &self.failed_nodes {
+            out.push(n.to_reg());
+            for &m in &self.coalesced_nodes {
+                if self.get_alias(m) == n {
+                    out.push(m.to_reg());
+                }
+            }
+        }
+        out
+    }
+
     /// 分配颜色
     pub fn assign_colors(&mut self, func_name: Option<&str>) -> CEResult<()> {
         // 处理选择栈中的所有节点
@@ -597,68 +617,26 @@ impl<R: IRCNode> IRC<R> {
             }
 
             if ok_colors.is_empty() {
-                // 无法着色，这是一个严重错误
-                // 在Spill已经降低压力到k以下后，IRC理论上应该总能成功
-                eprintln!("ERROR: 节点 {:?} 无法着色！", n);
-                if let Some(adj) = self.adj_list.get(&n) {
-                    eprintln!("  邻居数量: {}", adj.len());
-                    eprintln!("  度数: {}", self.degree.get(&n).unwrap_or(&0));
-
-                    // 详细打印所有邻居节点
-                    eprintln!("  邻居节点列表:");
-                    let mut phys_neighbors = Vec::new();
-                    let mut virt_neighbors = Vec::new();
-                    for &neighbor in adj {
-                        if neighbor.is_physical() {
-                            phys_neighbors.push(neighbor);
-                        } else {
-                            virt_neighbors.push(neighbor);
-                        }
-                    }
-                    eprintln!(
-                        "    物理寄存器邻居 ({}个): {:?}",
-                        phys_neighbors.len(),
-                        phys_neighbors
-                    );
-                    eprintln!(
-                        "    虚拟寄存器邻居 ({}个): {:?}",
-                        virt_neighbors.len(),
-                        virt_neighbors
-                    );
-
-                    // 打印已使用的颜色
-                    let mut used_colors = BTreeSet::new();
-                    for &w in adj {
-                        let alias_w = self.get_alias(w);
-                        if let Some(&color) = self.color_map.get(&alias_w) {
-                            used_colors.insert(color);
-                        }
-                    }
-                    eprintln!(
-                        "  已被邻居使用的颜色 ({}个): {:?}",
-                        used_colors.len(),
-                        used_colors
-                    );
-                }
-                eprintln!("  预着色寄存器数量 k = {}", self.precolored.len());
-                eprintln!("ERROR: 节点 {:?} 无法着色！", n);
-
-                // 生成干扰图的graphviz可视化
-                if let Some(func_name) = func_name {
-                    self.generate_graphviz_for_node(n, func_name);
-                }
-
-                // 收集详细信息用于错误报告
+                // 无法着色: 记录节点，留给上层 spill-everywhere 后重试。
+                // 跨块长活跃区间(规范名)合并了多段区间的干涉，干扰图不再是弦图，
+                // 因此压力≤k并不保证启发式着色必然成功，需要安全阀。
                 let neighbor_count = self.adj_list.get(&n).map(|adj| adj.len()).unwrap_or(0);
                 let degree = self.degree.get(&n).unwrap_or(&0);
-
-                return Err(CErr::Internal(format!(
-                    "IRC着色失败：节点 {:?} 无法找到可用颜色 (度数={}, 邻居数={}, k={})",
+                eprintln!(
+                    "[IRC] 节点 {:?} 无法着色 (度数={}, 邻居数={}, k={})，待spill-everywhere后重试",
                     n,
                     degree,
                     neighbor_count,
                     self.precolored.len()
-                )));
+                );
+
+                // 生成干扰图的graphviz可视化(便于排查)
+                if let Some(func_name) = func_name {
+                    self.generate_graphviz_for_node(n, func_name);
+                }
+
+                self.failed_nodes.push(n);
+                // 不着色，继续处理选择栈中剩余节点
             } else {
                 // 选择一个颜色
                 let color = *ok_colors.iter().next().unwrap();
@@ -974,7 +952,45 @@ impl<R: IRCNode> IRC<R> {
 // ===================================================================
 impl RegAllocEnv<'_> {
     /// 执行IRC图着色寄存器分配
+    ///
+    /// 带安全阀的迭代式着色: 跨块长活跃区间(规范名)会合并多段区间的干涉，
+    /// 使干扰图失去弦图性质，"压力≤k ⟹ 可着色"不再成立。
+    /// 着色失败时对失败节点做 spill-everywhere (每个use前reload到新名、
+    /// 每个def后spill)，切碎其活跃区间后重试。每轮严格降低区间长度，必然收敛。
     pub fn run_irc(&mut self) -> CEResult<()> {
+        const MAX_IRC_ROUNDS: usize = 10;
+        for round in 0..MAX_IRC_ROUNDS {
+            match self.try_irc_once()? {
+                None => return Ok(()), // 着色成功
+                Some(failed) => {
+                    if round + 1 == MAX_IRC_ROUNDS {
+                        return Err(CErr::Internal(format!(
+                            "IRC着色失败: spill-everywhere重试{}轮后仍有节点无法着色: {:?}",
+                            MAX_IRC_ROUNDS, failed
+                        )));
+                    }
+                    eprintln!(
+                        "[IRC] {}: 第{}轮着色失败({}个节点)，spill-everywhere后重试",
+                        self.vfunc.func_name,
+                        round + 1,
+                        failed.len()
+                    );
+                    for reg in failed {
+                        self.spill_everywhere(reg);
+                    }
+                    // 程序已被改写，重算活跃性供下一轮构图
+                    let liveness =
+                        crate::asm::liveness::analyze_liveness(&self.vfunc, true);
+                    self.liveness_analysis = Some(liveness);
+                }
+            }
+        }
+        unreachable!("重试轮数耗尽时已在循环内返回错误")
+    }
+
+    /// 单轮IRC着色尝试
+    /// 返回 Ok(None)=成功(已完成重写); Ok(Some(regs))=这些节点着色失败
+    fn try_irc_once(&mut self) -> CEResult<Option<Vec<Reg>>> {
         // 1. 初始化两个独立的IRC环境
         let mut irc_x = IRC::<XReg>::new(&PRECOLORED_XREGS);
         let mut irc_f = IRC::<FReg>::new(&PRECOLORED_FREGS);
@@ -1015,6 +1031,16 @@ impl RegAllocEnv<'_> {
         irc_x.assign_colors(func_name)?;
         irc_f.assign_colors(func_name)?;
 
+        // 5.5 着色失败的节点(及其合并组)交给上层spill-everywhere后重试
+        let failed: Vec<Reg> = irc_x
+            .failed_groups()
+            .into_iter()
+            .chain(irc_f.failed_groups())
+            .collect();
+        if !failed.is_empty() {
+            return Ok(Some(failed));
+        }
+
         if self.debug_comments && self.debug_irc {
             eprintln!("\n【图着色后状态】");
             eprintln!("\nIRC X: {}", irc_x.debug_info());
@@ -1048,7 +1074,7 @@ impl RegAllocEnv<'_> {
             eprintln!("========== IRC 图着色完成 ==========\n");
         }
 
-        Ok(())
+        Ok(None)
     }
 
     /// 构建干扰图

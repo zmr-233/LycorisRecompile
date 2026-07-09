@@ -264,6 +264,111 @@ impl RegAllocEnv<'_> {
         (slot_id, slot_kind.into())
     }
 
+    /// IRC着色失败的安全阀: 对寄存器做 spill-everywhere，彻底切碎其活跃区间
+    ///
+    /// - 每个 use 前插入 Reload 到全新vreg，并将该 use 重命名为新名
+    /// - 每个 def 后插入 Spill (维持栈槽新鲜，块参数等多次定义寄存器也正确)
+    /// - 删除该寄存器既有的 Spill/Reload (其职责被上述规则完全取代)
+    /// - 若是入口寄存器参数，在入口块起始处落栈
+    ///
+    /// 改写后该寄存器只剩 def->spill 的微小区间，每个 use 是独立微小区间，
+    /// 度数远小于k，下一轮IRC必然可以着色
+    pub fn spill_everywhere(&mut self, reg: Reg) {
+        use super::inst::RegMapper;
+
+        let (slot, kind, _) = self.ensure_spill_slot_check(reg);
+
+        // 计算新vreg id起点
+        let mut next_vx = 1usize;
+        let mut next_vf = 1usize;
+        for bd in self.vfunc.block_datas.values() {
+            for inst in &bd.insts {
+                let (uses, defs) = inst.get_inst_use_def();
+                for r in uses.into_iter().chain(defs) {
+                    match r {
+                        Reg::VX(id) => next_vx = next_vx.max(id.index() + 1),
+                        Reg::VF(id) => next_vf = next_vf.max(id.index() + 1),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let mut alloc_fresh = move || -> Reg {
+            if reg.is_xreg() {
+                let id = next_vx;
+                next_vx += 1;
+                Reg::VX(VXId::new(id))
+            } else {
+                let id = next_vf;
+                next_vf += 1;
+                Reg::VF(VFId::new(id))
+            }
+        };
+
+        struct OneRenamer {
+            from: Reg,
+            to: Reg,
+        }
+        impl RegMapper for OneRenamer {
+            fn map_reg(&mut self, r: Reg) -> Reg {
+                if r == self.from {
+                    self.to
+                } else {
+                    r
+                }
+            }
+        }
+
+        for bd in self.vfunc.block_datas.values_mut() {
+            let old_insts = std::mem::take(&mut bd.insts);
+            let mut out = Vec::with_capacity(old_insts.len() + 8);
+            for mut inst in old_insts {
+                // 注意: 既有的 Spill{reg}(use)/Reload{reg}(def) 按普通指令统一处理，
+                // 不能删除——失败节点可能本身就是由 Reload 定义的(唯一定义点)。
+                // 统一规则产生的 load/store 冗余无害且无条件正确
+                let (uses, defs) = inst.get_inst_use_def();
+                let used = uses.contains(&reg);
+                let defines = defs.contains(&reg);
+                // def后spill的来源: 通常是规范名; 若该指令同时use(被改名)，def也会被改名
+                let mut spill_src = reg;
+                if used {
+                    let fresh = alloc_fresh();
+                    out.push(MInst::Reload {
+                        reg: fresh,
+                        slot,
+                        kind,
+                    });
+                    inst.map_regs(&mut OneRenamer {
+                        from: reg,
+                        to: fresh,
+                    });
+                    if defines {
+                        spill_src = fresh;
+                    }
+                }
+                out.push(inst);
+                if defines {
+                    out.push(MInst::Spill {
+                        reg: spill_src,
+                        slot,
+                        kind,
+                    });
+                }
+            }
+            bd.insts = out;
+        }
+
+        // 入口寄存器参数: 函数入口即定义点，需先落栈
+        let is_entry_arg = self.vfunc.args.iter().any(
+            |a| matches!(a, ArgPair::RegArg { vreg, .. } if *vreg == reg),
+        );
+        if is_entry_arg {
+            let entry = self.vfunc.cfg.entry();
+            let entry_bd = self.vfunc.get_block_data_mut(entry);
+            entry_bd.insts.insert(0, MInst::Spill { reg, slot, kind });
+        }
+    }
+
     /// 带有检查的Spill
     pub fn ensure_spill_slot_check(&mut self, reg: Reg) -> (SlotId, SlotKindDisc, bool) {
         // is_spilled
