@@ -1,160 +1,196 @@
 # LycorisRecompile
 
-## 脚本 & 命令说明
+这是一个 2025 年全国大学生计算机系统能力大赛 编译系统设计赛道 毕昇杯， 由 Rust 编写的 SysY2022 RISC-V 64 编译器， 2025.07.05-2025.08-15
 
-项目根目录`$ROOT`
+## 这是什么
+
+LycorisRecompile 接收自组委会的祖传神必 C 语言子集 SysY2022，输出 RV64GC 汇编，目标机器是 BOOM v3 乱序双发射软核，整个项目大约4.7w行，4.3w+ Rust，2500+ ISLE，以及测试脚本，目前官方 199 个测试用例在 QEMU PASS
+
+该神必编译器动工的理由，并不是为了去拿奖，**而是为了一碟醋才包的这盘饺子，其初始目的想亲手实现一遍 E-Graph 和 ISLE 的醋**， 来源于 Cranelift 基于项重写的声明式指令选择，以及基于等价图的中端优化，比赛和编译器本身只是顺带产出的饺子
+
+Cranelift 的 ISLE 工具链整个搬进了仓库 crates/isle，islec 编译 .isle 规则生成 Rust 代码，其中 ISLE 的介绍博客、语言参考和官方 README 均放在 docs/markdown/ISLE/
+
+## 总体结构
+
+该神必编译器流水线如下：
+
+```
+SysY 源码 -> Lexer -> Parser -> SSA IR -> [可选的 SSA 解释器] -> ISLE 指令选择 -> 寄存器分配 -> RV64 汇编
+```
+
+每阶段 Pass 用命令行参数 `--stage` 指定，中间 100% Vibe Coding 而成的神必解释器，直接解释执行 SSA IR，并用于和 QEMU 输出对拍。可以说，几万行石山代码，这个神必解释器占了很大一部分，端到端 prompt 让各路 ai 们一层又一层往里面加补丁，越来越臃肿
+
+## SSA IR 块参数与内存令牌
+
+中端则是花费两个星期的反复重构的，诡异和莫名其妙的 SSA IR。
+
+第一个抄自 Cranelift，没有显式 Phi 指令用块参数。基本块像函数一样声明形参，前驱跳转时像调用一样传实参，块参数不需要像 Phi 节点需要知道任何前驱信息，数据流直观且避开了 Phi 指令变换的边界情况，其中 SSA 的构造算法同样抄自 Cranelift，使用 Braun 等人 2013 年的算法，按需插入块参数，为了避免深递归，实现改写成了显式状态机。
+
+第二个是内存令牌，指针和内存状态被拆成两个东西 (ptr, token)，每条Read都要消费一个令牌来证明自己读的是哪个版本的内存，每条Write消费旧 token，产生新 token，内存依赖显式成为 SSA 图普通可见的数据依赖边，这受启发自 LLVM Memory SSA，但在当时我写这玩意时，匮乏的编译原理知识没有让我意识到，世界上早就已经有这样的设计了，我又重复发明了轮子
+
+```
+%ptrA, %memA_v0 = array.alloc i32[10]
+%memA_v1 = array.put %ptrA, [0], 42, (%memA_v0)   ; 消费 v0，产生 v1
+%val     = array.get %ptrA, [1], (%memA_v1)       ; 消费 v1
+```
+
+优化器不再需要做完整的别名分析，不同内存对象各有各的令牌链。函数调用也同样遵循该原则，指针参数必须携带令牌，调用返回新令牌，这依靠 IR 多返回值来表达。
+
+可惜理论好处颇多，但工程化简直是灾难。介于时间不够，那些基于内存令牌的优化算法，没有一个被真正实现，全部停留在空想😭😭😭
+
+## ISLE 指令选择
+
+后端的指令选择，则是饺子醋本身。介于 ISLE 的神必语法和反直觉的解构表达式，当时没一个 ai 能写出完全正确的复杂 isle 规则。因此单就研究这 isle 基本上又花了一周时间，啥也没干，就整天写各种规则做实验，并试图通过冥想来悟出 isle 的真理😭
+
+```lisp
+;; 乘以2的幂常数 -> 左移 强度削减
+(rule 2 (lower (has_type (ty_i64 ty) (imul x (pow2_shift k))))
+    (let (
+        (dst XReg (xreg_new))
+        (x_reg XReg (x_operand x))
+        (_ Unit (emit (MInst.Slli dst x_reg (imm6_from_i64 k)))))
+    (InstOutput.OutputReg dst)))
+```
+
+## Inst Color & Sink
+
+同样灾难的是SSA IR的设计缺陷，把比较和分支拆开了：`icmp` 产生 Bool 值并由 `brif` 消费，拆成了两条指令，IR 因此简单，但却忘记了 RISC-V 本来就有 `blt` 这样的融合比较分支
+
+因此，为了给这个缺陷擦屁股，想到 Cranelift 里有一套并不完整的 instruction coloring 与 sinking 机制来处理"两条 IR 指令融合到一条机器指令"的问题，其主要用于 x86 的内存操作数合并。于是我被迫把这套机制完整实现了一遍，用于缝合被解耦的 if 和 cond
+
+具体来说，降级前先按副作用点给指令染色；ISLE 的提取器可以"看穿"一个值，直达定义它的指令，只要定义和使用同色，所谓中间没有副作用边界，且这个值只被用这一次或复算成本可以接受，就允许把定义指令 sink 使用点，融合成一条机器指令，原指令不再单独发射
+
+如下 isle 规则是我写过的最优雅和精妙的代码之一，可惜无人在意😭：
+
+```lisp
+
+;; 高级封装: Value=>Inst
+;; 判断定义Value的Inst能否融合, 如果可以就返回该Inst
+(decl peek_def_inst (Inst) Value)
+; (extractor (peek_def_inst pinst) 
+;     (def_inst (can_sink_inst pinst)))
+(extern extractor peek_def_inst peek_def_inst)
+
+;; 判断是否可以融合
+;; ⚠️后端实现比较复杂: 需要同时判断:
+;;  - InstColor: 判断是否跨越副作用指令
+;;  - InputSourceInst: 判断指令的使用次数 & 复制成本
+; (decl can_sink_inst (Inst) Inst)
+; (extern extractor can_sink_inst can_sink_inst)
+
+;; 融合指令 -- 仅仅只是通知后端进行融合, 不做判断
+(decl sink_inst (Inst) Unit)
+(extern constructor sink_inst sink_inst)
+
+;; "看穿"一个Value并尝试提取比较运算
+(decl peek_icmp_eq (Value Value Inst) Value)
+(extractor (peek_icmp_eq x y pinst) (peek_def_inst pinst @ (and 
+        (eq x y) 
+        (arg1_has_type (and (ty_fit_xreg) (ty_fit_signed)) _))))
+
+(decl peek_icmp_lti (Value Value Inst) Value)
+(extractor (peek_icmp_lti x y pinst) 
+    (peek_def_inst pinst @ (and 
+        (lt x y) 
+        (arg1_has_type (and (ty_fit_xreg) (ty_fit_signed)) _))))
+
+; 匹配 eq
+(rule 2 (lower_branch (brif (peek_icmp_eq x y pinst) _ _) (two_targets then else))
+    (let (
+        (x_reg XReg (x_operand x))
+        (y_reg XReg (x_operand y))
+        (_ Unit (emit (MInst.Beq x_reg y_reg then)))
+        (_ Unit (emit (MInst.J else))))
+    (sink_inst pinst))
+)
+
+
+; 匹配 lt-signed
+(rule 2 (lower_branch (brif (peek_icmp_lti x y pinst) _ _) (two_targets then else))
+    (let (
+        (x_reg XReg (x_operand x))
+        (y_reg XReg (x_operand y))
+        (_ Unit (emit (MInst.Blt x_reg y_reg then)))
+        (_ Unit (emit (MInst.J else))))
+    (sink_inst pinst))
+)
+```
+
+具体来说效果如下：
+
+```
+slt   t0, a0, a1
+bnez  t0, .L_then ->  blt   a0, a1, .L_then
+j     .L_else         j     .L_else
+```
+
+还是那句话，无人在意😭
+
+## 灾难的寄存器分配
+
+寄存器分配拆成两个阶段：先用 MIN 算法把每个程序点的寄存器压力降到 k 以下（RISC-V k=25），溢出决策基于操作系统同款的 next-use 距离，并对函数调用点做了额外处理；然后把降压后的程序交给 Appel 与 George 的迭代寄存器合并做 IRC 图着色
+
+理论上，该算法是完美的，降到 k 以下之后干涉图必然可着色，第二阶段不该再失败
+
+但现实在工程化上同样是个灾难，IR 在溢出重写之后不再是严格 SSA，跨块的长活跃区间偶尔仍会让理论失效，这直接导致了决赛现场我通宵调试也没调出来😭
+
+时隔一年重新回来看了一眼，Fable 5 给我加了一大堆补丁，让实现变得丑陋起来，但至少能 AC 所有测例了
+
+## E-Graph： 终究这盘饺子还是没能蘸上醋
+
+E-Graph 的设计对标 Cranelift 的 aegraph，IR 里已经加入了表达等价值的 Union 和 Alias 节点，等价类的数据结构，值到等价类的映射，IR 建图，饱和循环的驱动骨架，等价图的 Graphviz 可视化，都写完了；六百多行的 ISLE 绑定层已经把 SSA 的全部指令模式暴露给了规则语言，`islec` 的代码生成管道也接通了。这些东西都在仓库里，都能编译。
+
+然而，就一个月时间，让一条重写规则被完整执行，都成为了奢望，**终究当我把这盘饺子做出来时，发现醋碟里还是空的** 😭😭😭
+
+## 构建与运行
+
+需要 Rust 工具链（edition 2024）、`riscv64-linux-gnu-gcc` 和 `qemu-riscv64`。
 
 ```bash
-# 克隆所有历史比赛仓库 会在 $ROOT/.. 创建并克隆进 RISCV_repos/ ARM_repos/
-./scripts/setup/01-clone_repos.sh
-
-# 简单运行并输出AST
-./scripts/run/03-simple-run.sh
-
-# 本地git exclude
-./scripts/setup/02-git_exclude.sh
-
-# Build compiler
-RUSTFLAGS="-A warnings" cargo build
-
-# Build with release optimizations
+# 构建
 RUSTFLAGS="-A warnings" cargo build --release
 
-# Run compiler with specific stage
-# 注意运行的位置是相对于 compiler/Cargo.toml，意味着要用'../tests'才能访问到测试
-RUSTFLAGS="-A warnings" cargo run -- --help
-RUSTFLAGS="-A warnings" cargo run -- input.sysy --stage lexer -o output.tokens
-RUSTFLAGS="-A warnings" cargo run -- input.sysy --stage parser -o output.ast
-RUSTFLAGS="-A warnings" cargo run -- input.sysy -S -o output.s  # Generate assembly (default -O0)
-RUSTFLAGS="-A warnings" cargo run -- input.sysy -S -o output.s -O1  # With optimization
+# 编译单个文件到汇编
+cargo run --release -- input.sy -S -o output.s
+
+# 单文件完整验证（编译 -> 交叉链接 -> QEMU 执行 -> 对拍）
+./scripts/run/03-simple-run.sh run qemu tests_self/99-simple-add.sy
+
+# 跑全部测试
+./scripts/run/03-simple-run.sh qemu
 ```
 
----
+官方测试数据包含数百MB的神必测试输入/输出 case，因此全部以 submodule 形式存在，想找的自己去找
+`tests_self/` 有多个用例可用，修改 `.isle` 规则后，需要手动运行 `./scripts/run/04-isle-gen.sh` 重新生成 selection.rs
 
-## 时间
+## 项目结构
 
-- 8月5日 23:59 省赛截止
-- 8月5日-8月10日 省赛答辩
-
-## 其他信息
-
-- 比赛官网: https://compiler.educg.net
-
-## 编译&平台参数
-
-使用 rustc 1.85.0 以 `rustc -O2` 进行编译
-
-```bash
-rustup toolchain install 1.85.0
+```
+compiler/src/
+├── lexer/        手写词法分析
+├── parser/       手写递归下降
+├── ssa/          SSA IR、Braun 构造、优化 Pass、E-Graph
+├── interpreter/  SSA 解释器（差分测试用）
+├── asm/          ISLE 指令选择、MIN 溢出、IRC 着色、栈帧
+└── utils/        RefMap 等基础设施
+crates/isle/      Cranelift ISLE 工具链（vendored）
+docs/markdown/    设计文档与 ISLE 中文翻译
+tests_self/       自写测试用例
 ```
 
-1. 软核 CPU 配置
+## 论文与致谢
 
-    - **架构**：BOOM v3（Berkeley Out-of-Order Machine Version 3）  
-    - **指令集**：RISC-V 64GC（RV64IMAFDC）  
-    - **主频**：50 MHz  
-    - **执行方式**：乱序执行（Out-of-Order Execution）  
-    - **发射宽度**：双发射（Dual-issue）  
-    - **架构类型**：超标量（Superscalar）  
+这个编译器直接实现或借鉴..（誊抄）了下面这些工作：
 
-2. 内存配置
+- Braun et al., [Simple and Efficient Construction of Static Single Assignment Form](https://link.springer.com/content/pdf/10.1007/978-3-642-37051-9_6.pdf)（CC 2013）——SSA 构造
+- Braun & Hack, [Register Spilling and Live-Range Splitting for SSA-Form Programs](https://link.springer.com/content/pdf/10.1007/978-3-642-00722-4.pdf)（CC 2009）——溢出算法
+- George & Appel, [Iterated Register Coalescing](https://www.cs.princeton.edu/~appel/papers/regalloc.pdf)（TOPLAS 1996）——图着色
+- [Cranelift](https://cranelift.dev/) Chris Fallin 关于 ISLE 的 [介绍文章](https://cfallin.org/blog/2023/01/20/cranelift-isle/)是这一切的起点
 
-    - **容量**：2 GB  
-    - **类型**：DDR4 / AXI 外设总线对接  
+`crates/` ISLE 工具链来自 [wasmtime](https://github.com/bytecodealliance/wasmtime)  Apache-2.0 WITH LLVM-exception
 
-3. FPU 配置说明
+作者：NKID00、zmr-233、lux-QAQ、aurora0x27
 
-    BOOM v3 软核内置浮点数运算单元（FPU），支持符合 IEEE 754 标准的单精度（float）和双精度（double）浮点计算，具备以下特性：
+## 许可
 
-    - 支持浮点加法、减法、乘法、除法、平方根运算  
-    - 支持浮点乘加累加（FMA）  
-    - 支持浮点比较、转换（浮点 → 整数）  
-    - 符合 RISC-V F（单精度浮点）和 D（双精度浮点）扩展指令标准  
-
-    > **注**：当前初赛阶段未配备 SIMD 指令扩展，浮点向量化运算暂不支持；决赛阶段可根据开放的 SIMD 指令文档使用。
-
-4. SIMD 指令支持
-
-    - **初赛阶段**：不支持 SIMD 扩展指令  
-    - **决赛阶段**：可根据开放的 SIMD 指令文档使用  
-
-5. 运行与调试
-
-    - 编译链接后，目标程序直接在 BOOM CPU 软核上运行  
-    - 可通过 GDB + OpenOCD 对软核上运行的目标程序进行调试  
-
-6. 汇编器与链接器
-
-    - **工具链**：`gcc version 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04)`  
-    - **示例命令**：  
-        ```bash
-        gcc -march=rv64gc <输入汇编文件>.s -o <输出可执行文件>
-        ```
-
-7. 参赛队编译器
-
-    * 可执行文件名：`compiler`
-    * **功能测试**：
-
-    ```bash
-    compiler testcase.sysy -S -o testcase.s
-    ```
-    * **性能测试**：
-
-    ```bash
-    compiler testcase.sysy -S -o testcase.s -O1
-    ```
-
-8. 核心特性概述
-
-    * **乱序执行调度器**：动态指令重排序，消除指令执行瓶颈
-    * **双发射超标量结构**：单周期可发射最多两条指令，提升指令吞吐
-    * **寄存器重命名**：消除写后读、写后写数据相关，保障乱序执行正确性
-    * **分支预测**：支持动态分支预测，减少流水线停顿
-    * **FPU 模块**：支持 IEEE 754 单/双精度浮点操作
-    * **MMU 支持**：可选页表管理单元，支持虚拟地址映射
-
-9. 性能评测与应用建议
-
-    * 适用于指令级乱序执行性能评测、浮点密集型算法测试、软核 CPU 架构优化
-    * 测试程序需考虑双发射超标量特性，合理优化指令流水
-    * 浮点程序可充分利用 FPU 加速，但暂不支持 SIMD 批量数据并行运算
-
-
-##  省赛评分标准
-
-- 汇编代码要允许在较大地址空间内运行 即遵从 GCC -mcmodel=mandany 选项
-
-- 通过汇编链接后在 64 位 FPGA BOOM CPU 软核上运行
-
-- 初赛总成绩100分权重: 20% 功能测试 + 70% 性能测试 + 10% 设计文档/答辩
-
-- 需要提交的完整内容: 完整工程文件 + 设计文档
-
-- 第三方IP和源码借鉴: 必须在设计文档和源代码的头部予以明确说明, 代码重复率在 50%以上, 取消参赛队的参赛资格
-
-- 人工智能使用: 必须在相关文档、 源码注释或项目说明中予以明确说明, 包括所使用的工具名称、 生成内容的范围及对生成结果所作的人工修改情况等信息
-
-- 允许直接使用: 基于 Lex、 YACC、 Bison、 JavaCC、JavaCUP、 ANTLR 等通用词法、 语法解析器生成工具
-
-- 禁止直接使用: GCC、 LLVM 等现有、 开源编译器与框架的源代码及裁剪
-
-- 等级评定: 
-    - 一级: 必过功能用例全部通过, 且性能分 ≥ 90 分, 达到GCC -O2水平
-    - 二级: 必过功能用例全部通过, 且 90 >性能分 ≥ 40 分
-    - 三级: 未达到二级标准, 但是功能分≥60 分
-    - 入门级: 未达到三级标准, 编译通过, 能通过不少于 5 个功能用例
-
-- 编译优化合理性认定: 禁止识别函数名，硬编码计算结果，判断输入模式，利用代码未定义行为
-
-### | 功能测试
-
-功能测试: 所有测试点都未通过计 0 分; 所有测试点都通过计 100 分; 部分测试点通过按所通过测试点的比例计算功能测试得分。参赛队的最终功能测试成绩为每个基准测试程序功能测试成绩的平均值
-
-满分 100 分, 按省赛中给出的功能测试用例计算, 每通过 1% 个功能测试用例, 得 1 分
-
-### | 性能测试
-
-性能测试: 在通过功能测试的前提下, 执行时间最小者分值为 100 分,  其余依据 `性能得分=100 /（运行时间/最短运行时间）`计算性能得分, 参赛队的最终性能测试成绩为每个基准测试程序的性能成绩的平均值
-
-满分 100 分, 基于省赛中给出的性能测试用例计算, 以 GCC 11.2.0 版本的 O2 优化运行时间为基准。
+主仓库代码以 [MIT](LICENSE) 许可发布，`crates/` Cranelift 组件保留其所有原始许可
