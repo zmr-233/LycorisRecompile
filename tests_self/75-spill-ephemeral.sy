@@ -1,0 +1,21 @@
+// 验证短生命周期变量不会触发不必要的spill
+// 这是最经典的短生命周期模式：定义后立即使用
+
+int getint();
+
+int main() {
+    // 填满寄存器 (k=4)
+    int a = getint();
+    int b = getint();
+    int c = getint();
+    int d = getint();
+    
+    // 短生命周期变量：定义后立即使用并死亡
+    // 修复前：会spill d
+    // 修复后：不应该spill任何变量
+    int temp = 123;  
+    a = a + temp;    // temp在这里使用后立即死亡
+    
+    // 确保原来的变量都活跃
+    return a + b + c + d;
+}

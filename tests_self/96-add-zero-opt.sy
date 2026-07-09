@@ -1,0 +1,6 @@
+// 测试加0优化
+int main() {
+    int x = 42;
+    int y = x + 0;  // 这应该被优化成直接使用x
+    return y;
+}

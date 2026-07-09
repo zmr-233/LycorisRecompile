@@ -1,0 +1,22 @@
+// 测试寄存器压力校验 - 强制产生spill
+// 设置了 k_x = 5, k_f = 5
+// CALL_XARGS只有3个: a0, a1, a2
+
+int test_pressure(int a, int b, int c) {
+    int v1 = a + 1;
+    int v2 = b + 2; 
+    int v3 = c + 3;
+    int v4 = v1 + v2;
+    int v5 = v2 + v3;
+    int v6 = v3 + v4;
+    int v7 = v4 + v5;
+    int v8 = v5 + v6;
+    
+    // 这里会产生很高的寄存器压力
+    // 因为所有变量都需要同时活跃
+    return v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8;
+}
+
+int main() {
+    return test_pressure(1, 2, 3);
+}

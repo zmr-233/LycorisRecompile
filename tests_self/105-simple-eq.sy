@@ -1,0 +1,6 @@
+int main() {
+    int a = 10;
+    int b = 10;
+    int c = a == b;  // 应该生成 xor + seqz 指令
+    return c;        // 应该返回 1
+}

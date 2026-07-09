@@ -1,0 +1,43 @@
+// final_bug_trigger.c
+
+
+int main() {
+    // 1. 使用数组初始化，避免常量传播
+    int init_vals[5] = {10, 20, 30, 40, 50};
+    int v0 = init_vals[0];
+    int v1 = init_vals[1];
+    int v2 = init_vals[2];
+    int v3 = init_vals[3];
+    int v4 = init_vals[4]; // v4 是我们选定的、将被溢出的目标
+
+    int i = 0;
+    while (i < 2) { // 循环两次足以观察模式
+        // 循环开始时, W = {v0, v1, v2, v3, v4}, 压力达到 k=5 的上限
+
+        // 2. 定义一个新变量 v_new。这将强制调用 limit(W, ..., k-1=4)。
+        //    由于 v4 的使用最靠后，它将被确定性地溢出。
+        //    此时，状态变为：v4 在栈上，S = {v4}
+        int v_new = v0 + v1;
+
+        // 3. 更新其他变量，以设定 nextUse 距离
+        v0 = v2 + v_new;
+        v1 = v3 + 1;
+
+        // 4. 【关键攻击点】重新定义 v4。
+        //    这个 def 操作会使 v4 在栈上的旧副本失效 (v4 从 S 集合中移除)。
+        //    v4 的新值现在位于寄存器中。
+        //    此时 W 再次被填满，S 中不再有 v4 的有效副本。
+        v4 = v2 + v3;
+        
+        // 5. 在最后使用所有变量，以确认它们的活跃性，并作为 v4 的 nextUse 锚点
+        int sum = v0 + v1 + v2 + v3 + v4;
+
+        // 在一次迭代的最后进行输出，将 call 指令的干扰隔离在计算之外
+        putint(sum);
+        putch(10);
+
+        i = i + 1;
+    }
+
+    return 0;
+}

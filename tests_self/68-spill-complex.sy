@@ -1,0 +1,34 @@
+// 综合测试：结合多种场景
+// 1. 短生命周期临时变量
+// 2. live-through变量
+// 3. 嵌套循环
+// 假设 k = 4
+
+int main() {
+    int x = 100;  // live-through for inner loop
+    int y = 200;  // live-through for inner loop
+    int i = 0;
+    
+    while (i < 10) {
+        int a = 1, b = 2, c = 3;
+        int j = 0;
+        
+        // 内层循环
+        while (j < 5) {
+            int temp = 10; // 短生命周期临时变量
+            if (a < temp) {
+                a = a + b;
+                b = b + c;
+                c = c + a;
+            }
+            j = j + 1;
+        }
+        
+        // 使用live-through变量
+        x = x + a;
+        y = y + b;
+        i = i + 1;
+    }
+    
+    return x + y;
+}

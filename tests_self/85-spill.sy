@@ -1,0 +1,31 @@
+// 85-spill.sy
+// 测试启发式算法的保守修复 (k=5)
+// 4个候选变量 < k=5，2个live-through变量
+// 修复后应该谨慎处理live-through，避免循环内spill
+
+int main() {
+    int a = 1;
+    int b = 2;
+    int c = 3;
+    int d = 4;  // 4个candidates
+    
+    int x = 100;
+    int y = 200; // 2个live-through
+    
+    int i = 0;
+    while (i < 3) {
+        // 循环体内会产生临时变量
+        int t1 = a + b;  // 临时变量
+        int t2 = c + d;  // 临时变量
+        
+        a = t1 + 1;
+        b = t2 + 1;
+        c = a + b;
+        d = c + 1;
+        
+        i = i + 1;
+    }
+    
+    // 使用live-through变量确保它们必须活跃
+    return a + b + c + d + x + y;
+}

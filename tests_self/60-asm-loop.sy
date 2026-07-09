@@ -1,0 +1,27 @@
+int main() {
+    int a = 0;
+    int b = 0;
+    int i = 0;
+
+    // 外层循环 L1
+    while (i < 20) {
+        
+        // 这个 if 语句使得内层循环不是每次外层迭代都执行
+        if (i > 10) {
+            
+            // 内层循环 L2
+            int j = 0;
+            while (j < 5) {
+                a = a + i; // Block A: 属于 L1 和 L2
+                j = j + 1;
+            }
+            
+            // 这块代码在内层循环之后，但在外层循环之内
+            b = b + i; // Block B: 只属于 L1
+        }
+        
+        i = i + 1; // Block C: 只属于 L1
+    }
+    
+    return a + b;
+}

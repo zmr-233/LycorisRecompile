@@ -1,0 +1,16 @@
+int main() {
+    int a = 20;
+    int b = 3;
+    
+    // 测试除法
+    int div_result = a / b;  // 20 / 3 = 6
+    
+    // 测试取余
+    int mod_result = a % b;  // 20 % 3 = 2
+    
+    // 测试负数除法
+    int neg_div = (-20) / 3;  // -20 / 3 = -6
+    int neg_mod = (-20) % 3;  // -20 % 3 = -2
+    
+    return div_result + mod_result + neg_div + neg_mod;  // 6 + 2 + (-6) + (-2) = 0
+}

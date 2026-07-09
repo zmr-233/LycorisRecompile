@@ -1,0 +1,9 @@
+// 测试浮点数运算
+int main() {
+    float a = 1.5;
+    float b = 2.5;
+    float c = a + b;  // 4.0
+    float d = a * b;  // 3.75
+    int result = c;  // 隐式转换
+    return result;   // 4
+}

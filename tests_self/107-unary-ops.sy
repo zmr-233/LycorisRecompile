@@ -1,0 +1,21 @@
+int main() {
+    int a = 5;
+    int b = -10;
+    
+    // 测试整数取负
+    int neg_a = -a;      // -5
+    int neg_b = -b;      // 10
+    int neg_zero = -0;   // 0
+    
+    // 测试逻辑非
+    int not_true = !1;   // 0
+    int not_false = !0;  // 1
+    int not_5 = !5;      // 0 (任何非零值都是true)
+    int not_neg = !(-3); // 0
+    
+    // 复合测试
+    int complex = !(-(not_true));  // !(0) = 1
+    
+    return neg_a + neg_b + neg_zero + not_true + not_false + not_5 + not_neg + complex;
+    // -5 + 10 + 0 + 0 + 1 + 0 + 0 + 1 = 7
+}

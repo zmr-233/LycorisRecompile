@@ -1,0 +1,48 @@
+// 测试嵌套循环和数组访问的spill
+// 数组访问会产生额外的地址计算压力
+
+int test_nested_loop_spill() {
+    int arr[10];
+    
+    // 初始化数组
+    int i = 0;
+    while (i < 10) {
+        arr[i] = i;
+        i = i + 1;
+    }
+    
+    // 多个累加器变量
+    int sum1 = 0;
+    int sum2 = 0;
+    int sum3 = 0;
+    int sum4 = 0;
+    int sum5 = 0;
+    int sum6 = 0;  // 6个累加器
+    
+    // 嵌套循环，内层循环压力更大
+    i = 0;
+    while (i < 10) {
+        int j = 0;
+        while (j < 10) {
+            // 内层循环：所有累加器都活跃
+            // 加上i, j, arr[i]的地址计算
+            // 压力应该很大
+            int val = arr[i];
+            sum1 = sum1 + val;
+            sum2 = sum2 + val * 2;
+            sum3 = sum3 + val * 3;
+            sum4 = sum4 + val * 4;
+            sum5 = sum5 + val * 5;
+            sum6 = sum6 + val * 6;
+            
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    
+    return sum1 + sum2 + sum3 + sum4 + sum5 + sum6;
+}
+
+int main() {
+    return test_nested_loop_spill();
+}

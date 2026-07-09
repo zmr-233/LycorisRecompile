@@ -1,0 +1,35 @@
+// 测试条件分支中的spill
+// 不同路径可能有不同的寄存器压力
+
+int test_branch_spill(int cond) {
+    int a = 1;
+    int b = 2;
+    int c = 3;
+    int d = 4;
+    int e = 5;
+    int f = 6;
+    int g = 7;  // 7个变量
+    
+    int result;
+    
+    if (cond > 0) {
+        // then分支：使用前6个变量
+        result = a + b + c + d + e + f;
+        // 这里g可能被spill
+    } else {
+        // else分支：使用后6个变量  
+        result = b + c + d + e + f + g;
+        // 这里a可能被spill
+    }
+    
+    // 合并点：所有变量可能都需要
+    result = result + a + g;
+    
+    return result;
+}
+
+int main() {
+    int x = test_branch_spill(1);
+    int y = test_branch_spill(-1);
+    return x + y;
+}

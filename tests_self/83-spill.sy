@@ -1,0 +1,43 @@
+// 描述: 该代码旨在触发 spill 算法在处理循环时的缺陷。
+//
+// 场景设定 (k=5):
+// - 5个变量 (a,b,c,d,e) 在循环内部被频繁使用 (candidates)。
+// - 1个变量 (f) 在循环前后被使用，但在循环内部不使用 (live-through)。
+// - 在循环头，总共有 a,b,c,d,e,f,i 这7个活跃变量，压力超过 k=5。
+//
+// 预期正确行为:
+// - 算法应识别出 a,b,c,d,e 对循环性能至关重要，应将它们保留在寄存器中。
+// - 算法应选择溢出 live-through 变量 f，在循环开始前 spill f，在循环结束后 reload f。
+// - 循环体内不应有任何与 a,b,c,d,e,f 相关的 spill/reload。
+//
+// 预期错误行为 (由当前实现触发):
+// - 算法的启发式规则可能出错，为了给 f 或 i 腾空间，错误地将 a,b,c,d,e 中的一个移出
+//   循环入口的工作集(W_entry)。
+// - 这将导致在循环的每次迭代中，都需要 reload 那个被错误移出的变量，产生性能灾难。
+
+int trigger_bug() {
+    int a = 1;
+    int b = 2;
+    int c = 3;
+    int d = 4;
+    int e = 5;  // 5个 candidates，刚好占满 k=5 个寄存器
+
+    int f = 6;  // 1个 live-through 变量, 使总压力达到 k+1
+
+    int i = 0;
+    while (i < 2) {
+        // 在循环内高频使用这5个candidate
+        // 这会使得算法认为它们非常重要
+        a = a + b;
+        c = c + d;
+        e = e + 1;
+        i = i + 1;
+    }
+
+    // 在循环后使用f，确保f是live-through，而不是死变量
+    return a + c + e + f;
+}
+
+int main() {
+    return trigger_bug();
+}

@@ -1,0 +1,28 @@
+int main() {
+    int a = 0;
+    int i = 0;
+    
+    // L1: 外层循环
+    while (i < 20) {
+
+        if (i < 10) {
+            // L2: 第一个内层循环
+            int j = 0;
+            while (j < 5) {
+                a = a + 1; // Block A: 属于 L1 和 L2
+                j = j + 1;
+            }
+        } else {
+            // L3: 第二个内层循环
+            int k = 0;
+            while (k < 3) {
+                a = a - 1; // Block B: 属于 L1 和 L3
+                k = k + 1;
+            }
+        }
+        
+        i = i + 1; // Block C: 只属于 L1
+    }
+    
+    return a;
+}

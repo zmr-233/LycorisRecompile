@@ -1,0 +1,24 @@
+// 测试基本的寄存器压力导致的spill
+// 设计超过5个同时活跃的变量，强制触发spill
+
+int test_basic_spill() {
+    // 创建6个变量，都需要活跃
+    int a = 1;
+    int b = 2;
+    int c = 3;
+    int d = 4;
+    int e = 5;
+    int f = 6;  // 第6个变量应该触发spill
+    
+    // 使用所有变量，确保它们都活跃
+    int result = a + b + c + d + e + f;
+    
+    // 再次使用所有变量，验证reload
+    result = result + (a * b) + (c * d) + (e * f);
+    
+    return result;
+}
+
+int main() {
+    return test_basic_spill();
+}

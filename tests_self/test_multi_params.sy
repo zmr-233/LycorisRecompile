@@ -1,0 +1,12 @@
+int add3(int a, int b, int c) {
+    return a + b + c;
+}
+
+int main() {
+    int x = getint();
+    int y = getint();
+    int z = getint();
+    int result = add3(x, y, z);
+    putint(result);
+    return 0;
+}

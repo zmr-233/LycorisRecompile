@@ -1,0 +1,36 @@
+// 最终测试：验证短暂reload优化
+// 假设 k = 4
+int main() {
+    // 场景1：短暂定义（li指令）
+    int a = 1, b = 2, c = 3, d = 4;
+    int i = 0;
+    while (i < 10) {
+        // 临时变量10只在条件判断中使用
+        // 不应该为它spill任何长寿命变量
+        if (i < 10) {
+            a = a + b;
+            b = b + c;
+            c = c + d;
+            d = d + a;
+        }
+        i = i + 1;
+    }
+    
+    // 场景2：短暂reload
+    // e曾经在寄存器中，但现在已被spill
+    int e = 100;
+    
+    // 制造压力，迫使e被spill
+    a = a + 1;
+    b = b + 2;
+    c = c + 3;
+    d = d + 4;
+    
+    // e只在这一条语句中使用（短暂reload）
+    // 在理想情况下， 不应该为reload e而spill其他变量
+    // 不过可能还是会由于复杂的控制流导致spill
+    int temp = e;
+    
+    // 继续使用a,b,c,d
+    return a + b + c + d + temp;
+}

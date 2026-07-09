@@ -1,0 +1,17 @@
+int g1[3] = {1, 2, 3};
+int g2[2] = {4, 5};
+int g3 = 10;
+
+int sum_arrays(int a1[], int a2[], int scalar) {
+    return a1[0] + a2[1] + scalar;
+}
+
+int main() {
+    g1[0] = 7;
+    g2[1] = 8; 
+    g3 = 9;
+    
+    // 测试多个全局变量作为参数
+    int result = sum_arrays(g1, g2, g3);
+    return result;
+}

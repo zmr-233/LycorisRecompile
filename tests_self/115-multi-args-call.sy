@@ -1,0 +1,13 @@
+// 测试多参数函数调用
+
+// 声明一个非内联函数（使用noinline注释，虽然可能不会被识别）
+int add5(int a, int b, int c, int d, int e) {
+    return a + b + c + d + e;
+}
+
+int main() {
+    int result = add5(1, 2, 3, 4, 5);
+    putint(result);  // 应该输出 15
+    putch(10); // 换行
+    return 0;
+}

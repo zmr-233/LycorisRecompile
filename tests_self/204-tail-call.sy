@@ -1,0 +1,26 @@
+// final_callee: 接收10个参数，并返回栈上传递的第9和第10个参数的和
+int final_callee(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10) {
+    // 期望 a9=99, a10=101
+    return a9 + a10;
+}
+
+// middle_man: 它只接收9个参数（1个在栈上），但尾调用一个需要10个参数（2个在栈上）的函数。
+// 这强制编译器在尾调用时，需要扩展栈上的参数区域。
+int middle_man_expanding_tail_call(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9) {
+    // a9 是由 main 传入的，期望值是 9
+    // 我们返回对 final_callee 的尾调用结果。
+    // 这要求编译器正确地拆除 middle_man 的栈帧，
+    // 然后在 main 的栈帧上构建一个新的、更大的参数块。
+    return final_callee(1, 2, 3, 4, a9, 6, 7, 8, 99, 101); 
+}
+
+int main() {
+    // 调用 middle_man，只传递1个栈参数：9
+    int final_result = middle_man_expanding_tail_call(1, 2, 3, 4, 5, 6, 7, 8, 9);
+    
+    // final_callee 应该收到 99 和 101，返回它们的和 200。
+    // 如果编译器在尾调用时错误地处理了栈参数，结果就不会是 200。
+    putint(final_result);
+    putch(10);
+    return 0;
+}

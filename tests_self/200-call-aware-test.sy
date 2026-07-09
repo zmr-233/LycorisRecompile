@@ -1,0 +1,36 @@
+// 测试Call-aware spilling
+// 设计目标：创建大量跨Call的活跃变量，验证是否正确溢出
+
+int complex_call(int a0, int a1, int a2) {
+    return a0 + a1 + a2;
+}
+
+int main() {
+    // 创建大量局部变量（超过callee-saved数量）
+    int v1 = 1;
+    int v2 = 2;
+    int v3 = 3;
+    int v4 = 4;
+    int v5 = 5;
+    int v6 = 6;
+    int v7 = 7;
+    int v8 = 8;
+    int v9 = 9;
+    int v10 = 10;
+    int v11 = 11;
+    int v12 = 12;
+    int v13 = 13;
+    int v14 = 14;
+    int v15 = 15;
+    
+    // 函数调用：这里有15个跨Call的活跃变量
+    // 但只有11个callee-saved寄存器可用
+    // 期望：至少4个变量被溢出
+    int result = complex_call(v1, v2, v3);
+    
+    // 使用所有变量，确保它们在Call后仍然活跃
+    int sum = v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 
+            + v9 + v10 + v11 + v12 + v13 + v14 + v15 + result;
+    
+    return sum;
+}

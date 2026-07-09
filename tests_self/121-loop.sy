@@ -1,0 +1,38 @@
+int ExposeFlaw() {
+    int a = 0; // 外层循环 L1 的计数器
+    int b = 0; // 这个变量在将被遗漏的块中被修改
+    
+    // L1: 外层循环
+    while (a < 10) { // Header_L1
+
+        int i = 0;
+        // L2: 内层循环
+        while (i < 5) { // Header_L2
+
+            if (a > 5) {
+                // 这个块 (Block_A) 在 L2 内部。
+                // 它的一个前驱是 Header_L2 块。
+                // 关键点：当 a > 5 时，我们提前退出内层循环。
+                // 这条 break 语句的控制流，将连接到 L2 循环之外的 Block_Missed。
+                break;
+            }
+
+            i = i + 1; // 正常 L2 循环体
+        }
+
+        // 关键块：这个块在 L1 中，但在 L2 外。
+        // 它的前驱之一是上面 if 语句中的 break。
+        // 当第一个分析算法在处理 L1 时，其反向DFS从 Latch_L1 -> Block_Missed
+        // -> break statement in Block_A。
+        // 因为 Block_A 属于 L2, 算法会错误地跳到 Header_L2 的前驱，
+        // 而不是继续探索 break 路径，从而可能导致依赖于这条路径的块被遗漏。
+        // 为了让问题更突出，我们将 Latch_L1 和 Block_Missed 分开。
+        if (i < 5) { // 只有通过 break 才能进入
+            b = b + 1; // <-- Block_Missed, 应该属于 L1, 但会被遗漏
+        }
+
+        a = a + 1; // Latch_L1
+    }
+
+    return b;
+}

@@ -1,0 +1,38 @@
+
+// 这个函数的核心是在循环的一次迭代中交换 x 和 y 的值。
+// 这会在循环头部的Phi节点处产生一个并行复制（交换）的需求。
+int swap_test() {
+  int x = 10; // 初始值
+  int y = 20; // 初始值
+  int i = 0;
+
+  // 我们只循环一次，来模拟一个控制流合并，
+  // 其中Phi节点的输入值互相依赖。
+  while (i < 1) {
+    // 在SSA IR中，这会产生如下的依赖关系：
+    // next_x_val = y_at_loop_header;
+    // next_y_val = x_at_loop_header;
+    // 这两个值将作为Phi节点的输入，从循环体返回到循环头。
+    int temp_x = y;
+    int temp_y = x;
+    x = temp_x;
+    y = temp_y;
+
+    i = i + 1;
+  }
+  
+  // 循环结束后：
+  // 正确的编译器: x = 20, y = 10
+  // 有缺陷的编译器: x = 20, y = 20 (因为 y 的值在被赋给 x 后，x 的原始值丢失了)
+
+  // 我们返回一个不对称的结果，以便观察错误。
+  // 正确结果: 100 * 20 + 10 = 2010
+  // 错误结果: 其他
+  return 100 * x + y;
+}
+
+int main() {
+  int result = swap_test();
+  putint(result); // 打印结果
+  return 0;
+}

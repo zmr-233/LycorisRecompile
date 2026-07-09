@@ -1,0 +1,6 @@
+int main() {
+    int a = 10;
+    int b = 20;
+    int c = a < b;  // 应该生成 slt 指令
+    return c;       // 应该返回 1
+}

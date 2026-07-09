@@ -1,0 +1,17 @@
+// Test integer to float conversions
+
+float int_to_float(int x) {
+    float f = x;  // implicit conversion
+    return f;
+}
+
+int main() {
+    int i = 42;
+    float f = int_to_float(i);
+    
+    // Test with negative number
+    int neg = -10;
+    float fneg = int_to_float(neg);
+    
+    return 0;
+}

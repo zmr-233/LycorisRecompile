@@ -1,0 +1,9 @@
+// Simple float test without casts
+
+float add_floats(float a, float b) {
+    return a + b;
+}
+
+int main() {
+    return 0;
+}

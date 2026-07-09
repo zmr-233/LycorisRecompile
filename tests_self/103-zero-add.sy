@@ -1,0 +1,6 @@
+// 测试0加x的情况
+int main() {
+    int x = 42;
+    int y = 0 + x;  // 应该优化成直接使用x
+    return y;
+}

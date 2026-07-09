@@ -1,0 +1,10 @@
+int g = 42;
+int ga[3] = {1, 2, 3};
+
+int main() {
+    int local[2];
+    local[0] = g;
+    local[1] = ga[2];
+    g = local[0] + local[1];
+    return g;
+}

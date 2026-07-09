@@ -1,0 +1,20 @@
+// 验证spill后的代码能否正确运行
+int test_verify() {
+    int a = 1;
+    int b = 2;
+    int c = 3;
+    int d = 4;
+    int e = 5;
+    int f = 6;
+    int g = 7;
+    int h = 8;
+    
+    // 创建高寄存器压力
+    int sum = a + b + c + d + e + f + g + h;
+    
+    return sum; // 应该返回36
+}
+
+int main() {
+    return test_verify();
+}

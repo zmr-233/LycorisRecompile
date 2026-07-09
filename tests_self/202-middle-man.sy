@@ -1,0 +1,32 @@
+// final_callee: 接收10个参数，并返回栈上传递的第9和第10个参数的和
+int final_callee(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10) {
+    // 期望 a9=99, a10=101
+    return a9 + a10;
+}
+
+// middle_man: 作为中间人，它自己也接收栈参数
+// 它将调用 final_callee，并传递新的栈参数
+int middle_man(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10) {
+    // a9 和 a10 是由 main 传入的栈参数 (期望值为9和10)
+    // 我们用一个局部变量来检查它们是否被污染
+    int check_incoming = a9 + a10; // 期望是 19
+
+    // 现在调用 final_callee，并传递新的栈参数 99 和 101
+    int result = final_callee(1, 2, 3, 4, 5, 6, 7, 8, 99, 101);
+
+    // 如果 middle_man 的 outgoing_args 区域覆盖了 incoming_args 区域，
+    // 在调用 final_callee 之前，check_incoming 的值(19)可能已经被破坏。
+    // 我们返回这两个值的和，来暴露所有可能的问题。
+    // 期望结果: (99 + 101) + (9 + 10) = 200 + 19 = 219
+    return result + check_incoming;
+}
+
+int main() {
+    // 调用 middle_man，传递栈参数 9 和 10
+    int final_result = middle_man(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+    
+    // 如果一切正确，输出应该是 219
+    putint(final_result);
+    putch(10);
+    return 0;
+}

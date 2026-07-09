@@ -1,0 +1,20 @@
+// 简单测试：8个变量，k=6
+int test_simple() {
+    int v1 = 1, v2 = 2, v3 = 3, v4 = 4;
+    int v5 = 5, v6 = 6, v7 = 7, v8 = 8;
+    
+    int sum = 0;
+    int i = 0;
+    
+    // 循环内使用所有8个变量（超过k=6）
+    while (i < 3) {
+        sum = sum + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8;
+        i = i + 1;
+    }
+    
+    return sum;
+}
+
+int main() {
+    return test_simple();
+}

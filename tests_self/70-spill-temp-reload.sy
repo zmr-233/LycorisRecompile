@@ -1,0 +1,26 @@
+// 简单的短暂reload测试
+// 假设 k = 4
+int main() {
+    // 4个长生命周期的变量，占满寄存器
+    int a = 1, b = 2, c = 3, d = 4;
+    
+    // e将被spill，因为已经有4个变量了
+    int e = 5;
+    
+    // 强制使用所有5个变量，让e被spill
+    int temp = a + b + c + d + e;
+    
+    // 关键点：这里同时使用5个变量
+    // e只在这条语句中使用，之后就死亡（短暂reload）
+    // 但算法可能会为了reload e而spill掉d
+    int result = (a * 2) + (b * 3) + (c * 4) + (d * 5) + (e * 6);
+    
+    // 继续使用a,b,c,d，证明它们是长生命周期的
+    // 注意e不再使用
+    a = a + 1;
+    b = b + 2; 
+    c = c + 3;
+    d = d + 4;
+    
+    return result + a + b + c + d;
+}

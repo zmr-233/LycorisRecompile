@@ -1,0 +1,6 @@
+int arr[10] = {1, 2, 3, 4, 5};
+
+int main() {
+    arr[5] = 10;
+    return arr[0] + arr[5];
+}

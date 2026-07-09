@@ -1,0 +1,33 @@
+// Bug触发：验证"短暂寄存器超载"机制是否在指令处理后正确恢复工作集大小
+// 使用getint()防止常量折叠
+// 假设 k = 4
+
+int getint();
+
+int main() {
+    // 初始化4个变量，填满工作集 W
+    int r1 = getint(); // W = {r1}, size=1
+    int r2 = getint(); // W = {r1, r2}, size=2
+    int r3 = getint(); // W = {r1, r2, r3}, size=3
+    int r4 = getint(); // W = {r1, r2, r3, r4}, size=4. W is full.
+
+    // --- Bug 触发点 ---
+    // 下面的每个定义，都会让W增长
+    
+    int r5 = getint(); // W grows to {r1..r5}, size=5
+                      // 正确行为：应在此指令后spill一个变量
+
+    int r6 = getint(); // W grows to {r1..r6}, size=6
+    
+    int r7 = getint(); // W grows to {r1..r7}, size=7
+    
+    int r8 = getint(); // W grows to {r1..r8}, size=8
+
+    // 使用所有变量，确保它们在定义时都不是立即死亡的
+    int sum1 = r1 + r2;
+    int sum2 = r3 + r4;
+    int sum3 = r5 + r6;
+    int sum4 = r7 + r8;
+
+    return sum1 + sum2 + sum3 + sum4;
+}

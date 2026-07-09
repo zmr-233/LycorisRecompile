@@ -1,0 +1,32 @@
+// tests_self/69-spill-global.sy
+// 使用全局变量防止优化，测试MIN算法
+
+int g1 = 10;
+int g2 = 20;
+int g3 = 30;
+int g4 = 40;
+int g5 = 50;
+
+int main() {
+    // 从全局变量加载，防止常量优化
+    int a = g1;
+    int b = g2;
+    int c = g3;
+    int d = g4;
+    int e = g5;
+    
+    // 使用条件分支防止优化
+    if (a > 0) {
+        // 压力为5，超过k=4
+        // 按特定顺序使用变量
+        int temp = e;  // use e first
+        temp = temp + d;
+        temp = temp + c;
+        temp = temp + b;
+        temp = temp + a;  // use a last
+        
+        return temp;
+    }
+    
+    return 0;
+}

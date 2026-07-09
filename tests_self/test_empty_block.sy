@@ -1,0 +1,19 @@
+// 测试空块的产生
+// 当 if-else 两个分支都返回时，merge_block 会被创建但不会有任何指令
+
+int test_empty_block(int x) {
+    if (x > 0) {
+        return 1;  // then 分支终结
+    } else {
+        return 0;  // else 分支终结
+    }
+    // merge_block 被创建但永远不会到达，也没有任何指令
+}
+
+int global_var = 0;
+
+int main() {
+    global_var = 5;  // 防止优化
+    int result = test_empty_block(global_var);
+    return result;
+}

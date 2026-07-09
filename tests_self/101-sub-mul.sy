@@ -1,0 +1,8 @@
+// 测试减法和乘法
+int main() {
+    int a = 100;
+    int b = 50;
+    int c = a - b;  // 50
+    int d = c * 2;  // 100
+    return d;
+}

@@ -1,0 +1,39 @@
+// Filename: trigger_spill_thrashing.c
+//
+// 目的：测试在最大寄存器压力下，MIN算法是否会做出次优的溢出决策，
+//      导致“溢出后立即重载”(Spill-Then-Reload Thrashing)的现象。
+//
+// 设定: k = 6 (最大允许的寄存器压力)
+
+int main() {
+    // 步骤1: 初始化6个变量，将寄存器压力提升到k=6的临界值。
+    // W = {s1, s2, s3, s4, s5, s6}
+    int s1 = 1;
+    int s2 = 2;
+    int s3 = 3;
+    int s4 = 4;
+    int s5 = 5;
+    int s6 = 6;
+
+    // 步骤2: 引入一个新变量temp1，强制发生溢出。
+    // 指令: temp1 = s1 + s2
+    // - uses = {s1, s2}, defs = {temp1}
+    // - 算法需要为 `temp1` 在W中腾出空间，必须溢出现有6个变量中的一个。
+    // - 算法会保护 `s1` 和 `s2`，因为它们是当前指令的uses。
+    // - 溢出选择将在 {s3, s4, s5, s6} 中进行。
+    // - 通过后续代码，我们让 s6 的 `nextUse` 距离最远。
+    int temp1 = s1 + s2;
+
+    // 步骤3: 立即使用 s6。
+    // 如果上一步的决策是溢出 s6，这条指令将立即触发对 s6 的重载。
+    // 这暴露了MIN算法的贪心性质：它没有预料到s6会马上被使用。
+    int temp2 = s6 + 1;
+
+    // 步骤4: 使用其他变量，以确保 s6 在上一步中被判定为“最远未来使用”。
+    // nextUse at step 2: dist(s3)<dist(s4)<dist(s5)<dist(s6 in return)
+    // 但 temp2 的引入使得 dist(s6) 变得很近，但决策是在 temp2 之前做出的。
+    // 为了让 s6 在 return 之前没有其他用途，我们只返回需要的变量。
+    int res = temp1 + temp2 + s3 + s4 + s5;
+
+    return res;
+}

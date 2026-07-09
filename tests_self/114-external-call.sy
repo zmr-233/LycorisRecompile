@@ -1,0 +1,13 @@
+// 测试外部函数调用
+
+int main() {
+    int x = 10;
+    putint(x);
+    putch(10); // 换行
+    
+    int y = getint();
+    putint(y);
+    putch(10);
+    
+    return 0;
+}

@@ -1,0 +1,32 @@
+// Bug触发：验证"短暂寄存器超载"机制是否在指令处理后正确恢复工作集大小
+// 预期：即使中间允许超载，最终生成的代码在任何点都不应需要超过k(4)个寄存器
+// Bug行为：工作集W的大小会持续增长超过k，并且不会被纠正
+// 假设 k = 4
+
+int main() {
+    // 初始化4个变量，填满工作集 W
+    int r1 = 1; // W = {r1}, size=1
+    int r2 = 2; // W = {r1, r2}, size=2
+    int r3 = 3; // W = {r1, r2, r3}, size=3
+    int r4 = 4; // W = {r1, r2, r3, r4}, size=4. W is full.
+
+    // --- Bug 触发点 ---
+    // 下面的每个定义，都会让W增长，但由于缺少恢复步骤，它将不会被缩减
+    
+    int r5 = 5; // W grows to {r1..r5}, size=5
+                // 正确行为：应在此指令后spill一个变量
+                // Bug行为：W保持大小为5
+
+    int r6 = 6; // W grows to {r1..r6}, size=6
+                // 正确行为：再spill一个变量
+                // Bug行为：W保持大小为6
+    
+    int r7 = 7; // W grows to {r1..r7}, size=7
+
+    // 使用所有变量，确保它们在定义时都不是立即死亡的
+    int sum1 = r1 + r2 + r3;
+    int sum2 = r4 + r5;
+    int sum3 = r6 + r7;
+
+    return sum1 + sum2 + sum3;
+}

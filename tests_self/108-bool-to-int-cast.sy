@@ -1,0 +1,23 @@
+// 测试布尔到整数的转换
+int main() {
+    int a = 5;
+    int b = 3;
+    
+    // 比较运算会产生bool类型，然后可能需要转换为int
+    if (a > b) {
+        putint(1);  // 应该输出 1
+    } else {
+        putint(0);
+    }
+    putch(10);  // 换行
+    
+    // 另一个测试
+    if (a < b) {
+        putint(1);
+    } else {
+        putint(0);  // 应该输出 0
+    }
+    putch(10);
+    
+    return 0;
+}

@@ -1,0 +1,43 @@
+// 这是一个外部函数声明，我们将在 non_leaf_function 中调用它。
+// 使用 `volatile` 防止编译器内联或优化掉这个空函数体。
+void dummy_call_target() {
+    // 这个函数是空的，只是为了构成一个"调用"行为。
+}
+
+// 这是一个叶函数 (Leaf Function)。
+// 它执行计算，但不调用任何其他函数。
+// 预测：编译器生成的汇编代码，其序言中【不会】保存 ra 寄存器。
+int leaf_function() {
+    int x = 10;
+    int y = 20;
+    return x + y;
+}
+
+// 这是一个非叶函数 (Non-Leaf Function)。
+// 它和 leaf_function 几乎一样，但多了一个函数调用。
+// 预测：编译器生成的汇编代码，其序言中【会】保存 ra 寄存器。
+int non_leaf_function() {
+    int x = 10;
+    int y = 20;
+    dummy_call_target(); // <--- 唯一的区别就在这里！
+    return x + y;
+}
+
+
+// 主函数调用这两个函数，以确保它们被编译和执行。
+int main() {
+    int result1 = leaf_function();
+    int result2 = non_leaf_function();
+
+    // 这是一个简单的打印，以便观察结果和防止变量被优化掉
+    // 如果你的环境没有 printf, 可以替换成你自己的 putint 之类的函数
+    // printf("Leaf result: %d\n", result1);
+    // printf("Non-leaf result: %d\n", result2);
+    
+    // 如果 result1 是 30 并且 result2 是 30，返回 0 (成功)
+    if (result1 == 30 && result2 == 30) {
+        return 0; 
+    } else {
+        return 1; // 失败
+    }
+}

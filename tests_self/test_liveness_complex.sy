@@ -1,0 +1,28 @@
+// 测试更复杂的活跃变量分析
+int add(int x, int y) {
+    return x + y;
+}
+
+int main() {
+    int arr[10];
+    int i = 0;
+    int sum = 0;
+    
+    // 循环初始化数组
+    while (i < 10) {
+        arr[i] = i * 2;
+        i = i + 1;
+    }
+    
+    // 重置 i
+    i = 0;
+    
+    // 计算数组元素和
+    while (i < 10) {
+        int temp = arr[i];
+        sum = add(sum, temp);  // 函数调用
+        i = i + 1;
+    }
+    
+    return sum;
+}

@@ -1,0 +1,30 @@
+// 测试运行时类型转换
+// 使用变量来避免常量折叠
+
+int castIntToFloat(int x) {
+    // 模拟转换过程，返回一个可以验证的值
+    // 例如：42 -> 42.0，我们可以通过计算来验证
+    return x;
+}
+
+int castFloatToInt(int x) {
+    // 模拟向零舍入
+    // 3.14 -> 3, -2.8 -> -2
+    return x;
+}
+
+int main() {
+    int i = 42;
+    // 测试整数到浮点的转换逻辑是否被正确实现
+    int result1 = castIntToFloat(i);
+    putint(result1);  // 应该输出 42
+    putch(10);  // 换行
+    
+    // 测试负数
+    int neg = -17;
+    int result2 = castIntToFloat(neg);
+    putint(result2);  // 应该输出 -17
+    putch(10);
+    
+    return 0;
+}

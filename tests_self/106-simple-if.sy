@@ -1,0 +1,10 @@
+// 简单的if-else测试
+int main() {
+    int x = 10;
+    int y = 20;
+    if (x < y) {
+        return 1;
+    } else {
+        return 0;
+    }
+}

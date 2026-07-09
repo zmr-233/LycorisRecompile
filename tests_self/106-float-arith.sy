@@ -1,0 +1,42 @@
+// Test floating-point arithmetic operations
+
+float fadd_test(float a, float b) {
+    return a + b;
+}
+
+float fsub_test(float a, float b) {
+    return a - b;
+}
+
+float fmul_test(float a, float b) {
+    return a * b;
+}
+
+float fdiv_test(float a, float b) {
+    return a / b;
+}
+
+float fneg_test(float a) {
+    return -a;
+}
+
+float fconst_test() {
+    float x = 3.14;
+    float y = 2.71;
+    return x + y;
+}
+
+int main() {
+    float a = 10.5;
+    float b = 3.2;
+    
+    float sum = fadd_test(a, b);
+    float diff = fsub_test(a, b);
+    float prod = fmul_test(a, b);
+    float quot = fdiv_test(a, b);
+    float neg = fneg_test(a);
+    float constval = fconst_test();
+    
+    // For now, just return 0 since we're testing float operations
+    return 0;
+}

@@ -1,0 +1,16 @@
+// 测试多参数递归函数调用
+
+int sum6(int a, int b, int c, int d, int e, int f) {
+    if (a == 0) {
+        return b + c + d + e + f;
+    } else {
+        return a + sum6(0, b, c, d, e, f);
+    }
+}
+
+int main() {
+    int result = sum6(1, 2, 3, 4, 5, 6);
+    putint(result);  // 应该输出 21
+    putch(10); // 换行
+    return 0;
+}

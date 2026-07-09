@@ -1,0 +1,38 @@
+int stress_test_register_allocator(int a, int b, int c, int d, int e) {
+    // 步骤 1: 创建一个初始值 val1，它将在稍后被使用。
+    // live_in: {a, b, c, d}
+    int val1 = (a + b) * (c - d); 
+    // live_out: {val1, a, c, d, e} (b可能不再需要)
+
+    // 步骤 2: 创建另一个值 val2，它与 val1 无关，但必须与 val1 同时保持活跃。
+    // 这会增加寄存器压力。
+    // live_in: {val1, c, d, e}
+    int val2 = c + d + e;
+    // live_out: {val1, val2, a, b, e}
+
+    // 步骤 3: 创建 val3，它依赖于 val1。这确保了 val1 的活跃区间至少延伸到这里。
+    // live_in: {val1, val2, a}
+    int val3 = val1 / a;
+    // live_out: {val2, val3, b, e} (val1 在此之后死亡)
+
+    // 步骤 4: 创建 val4，它依赖于 val2 和 val3。
+    // 这确保了 val2 和 val3 的活跃区间在此处重叠。
+    // live_in: {val2, val3}
+    int val4 = val2 - val3;
+    // live_out: {val4, b, e} (val2, val3 在此之后死亡)
+
+    // 步骤 5: 创建 val5，它与 val4 无关，但必须与 val4 同时保持活跃。
+    // 再次增加寄存器压力。
+    // live_in: {val4, b, e}
+    int val5 = b * e;
+    // live_out: {val4, val5}
+
+    // 步骤 6: 最终计算，使用了 val4 和 val5。
+    int result = val4 + val5;
+
+    return result;
+}
+
+int main(){
+    return stress_test_register_allocator(1,2,3,4);
+}

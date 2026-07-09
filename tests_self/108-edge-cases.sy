@@ -1,0 +1,21 @@
+int main() {
+    // 测试除零行为（注意：RISC-V不会触发异常，返回特定值）
+    int a = 10;
+    int zero = 0;
+    
+    // 边界测试
+    int neg_min = -2147483648;  // INT32_MIN
+    int neg_one = -1;
+    
+    // 测试 INT32_MIN / -1 （溢出情况）
+    int overflow_div = neg_min / neg_one;  // 在RISC-V中会返回INT32_MIN
+    
+    // 测试负数取负
+    int neg_neg_min = -neg_min;  // 会溢出，返回INT32_MIN
+    
+    // 测试逻辑非的边界
+    int not_min = !neg_min;  // 0 (非零值都是true)
+    int not_max = !2147483647;  // 0
+    
+    return not_min + not_max;  // 0 + 0 = 0
+}

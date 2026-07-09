@@ -1,0 +1,47 @@
+// 综合测试：验证Spill/Reload的正确性
+// 这个测试会创建足够的寄存器压力并验证结果正确性
+
+int compute(int a, int b, int c, int d, int e, int f) {
+    // 超过5个参数，后面的通过栈传递
+    return a + b + c + d + e + f;
+}
+
+int test_comprehensive() {
+    // 测试1: 基本spill
+    int v1 = 10;
+    int v2 = 20;
+    int v3 = 30;
+    int v4 = 40;
+    int v5 = 50;
+    int v6 = 60;  // 第6个变量应该触发spill
+    
+    // 测试2: 函数调用前后的spill/reload
+    int sum = compute(v1, v2, v3, v4, v5, v6);
+    
+    // 测试3: 循环中的spill
+    int i = 0;
+    while (i < 3) {
+        // 循环内的压力
+        sum = sum + v1 + v2 + v3 + v4 + v5 + v6;
+        i = i + 1;
+    }
+    
+    // 测试4: 条件分支
+    if (sum > 100) {
+        sum = sum + v1 + v2;
+    } else {
+        sum = sum + v5 + v6;
+    }
+    
+    return sum;
+}
+
+int main() {
+    int result = test_comprehensive();
+    // 预期结果: 60 + 210 + 3*210 = 60 + 210 + 630 = 900 + 30 = 930
+    if (result == 930) {
+        return 0;  // 成功
+    } else {
+        return 1;  // 失败
+    }
+}

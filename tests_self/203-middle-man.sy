@@ -1,0 +1,41 @@
+// 这个函数只是为了被调用，并返回它在栈上收到的第一个参数。
+int final_callee(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9) {
+    // 我们期望 a9 的值是 1337
+    return a9;
+}
+
+// 这个函数是问题的核心。它有一个局部数组，并进行需要栈参数的调用。
+int middle_man_with_local_array() {
+    // 1. 在栈上定义一个局部数组。这对应于一个 `FixedObject`。
+    // 我们用一个特定的值（魔数）来初始化它。
+    int local_array[4];
+    local_array[0] = 777; // 魔数
+    local_array[1] = 888;
+    local_array[2] = 999;
+    local_array[3] = 1111;
+
+    // 2. 调用一个需要栈参数的函数。这会强制分配 `outgoing_args` 区域。
+    // 我们传递一个可预测的值 1337。
+    int result_from_callee = final_callee(1, 2, 3, 4, 5, 6, 7, 8, 1337);
+
+    // 3. 在调用返回后，检查局部数组中的魔数是否完好无损。
+    // 如果 outgoing_args 区域与 local_array 的区域重叠，
+    // 在调用 final_callee 之前，为了准备参数 1337，
+    // local_array[0] 的值 777 就会被覆盖。
+    int check_magic_number = local_array[0];
+
+    // 我们返回这两个值的和。
+    // 期望结果: 1337 (来自 callee) + 777 (来自局部数组) = 2114
+    return result_from_callee + check_magic_number;
+}
+
+int main() {
+    int final_result = middle_man_with_local_array();
+    
+    // 如果栈帧布局正确，输出应该是 2114。
+    // 如果输出是 1337 + 1337 = 2674，或者其他奇怪的值，
+    // 就证明 `outgoing_args` 覆盖了 `FixedObject`。
+    putint(final_result);
+    putch(10);
+    return 0;
+}

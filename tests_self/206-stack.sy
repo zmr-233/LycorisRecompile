@@ -1,0 +1,46 @@
+
+// 这个函数的作用是返回它接收到的第5个参数 (在 RISC-V 64 ABI 中通过 a4 寄存器传递)
+// 它也接收第9个参数，只是为了确保调用者会准备一个栈上的传出参数。
+int final_callee(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9) {
+    // a5 是第5个参数，ABI规定它由 a4 寄存器传入。
+    return a5; 
+}
+
+// 这个函数是问题的核心。
+// 它接收一个栈上传入的参数 a9_incoming (值为 9)。
+// 然后它尾调用 final_callee，同时将 a9_incoming 作为寄存器参数传递，
+// 并传递一个新的栈上参数 a9_outgoing (值为 99)。
+int middle_man(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9_incoming) {
+    // 关键调用：
+    // a9_incoming (值为 9) 被用作 final_callee 的第 5 个参数，应该放入 a4 寄存器。
+    // 一个新值 99 被用作 final_callee 的第 9 个参数，应该放入 0(sp) 的栈槽。
+    return final_callee(10, 20, 30, 40, a9_incoming, 60, 70, 80, 99);
+}
+
+int main() {
+    // 调用 middle_man。根据 ABI，前8个参数进 a0-a7，第9个参数 (9) 放在栈上。
+    int final_result = middle_man(1, 2, 3, 4, 5, 6, 7, 8, 9);
+    
+    // 正确的执行流程:
+    // 1. 在 middle_man 内部，为了准备调用 final_callee：
+    // 2. 编译器应该先从 middle_man 的 incoming 栈区加载 a9_incoming (值 9) 到一个临时寄存器。
+    // 3. 然后，将 a9_outgoing (值 99) 写入 middle_man 的 outgoing 栈区 (0(sp))。
+    // 4. 将临时寄存器中的值 (9) 移动到 a4 寄存器。
+    // 5. 调用 final_callee。
+    // 6. final_callee 接收到 a4=9，并返回 9。
+    
+    // 错误的执行流程:
+    // 1. 编译器错误地认为 incoming 和 outgoing 的第9个参数槽是同一块内存。
+    // 2. 它先准备栈参数，将 99 写入 0(sp)，这会覆盖掉原来的值 9。
+    // 3. 然后它准备寄存器参数，从 0(sp) 加载值到 a4，此时加载到的值是 99。
+    // 4. final_callee 接收到 a4=99，并返回 99。
+    
+    putint(final_result);
+    putch(10);
+
+    if (final_result == 9) {
+        return 0;
+    } else {
+        return 1;
+    }
+}

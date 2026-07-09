@@ -1,0 +1,49 @@
+// 前向声明
+int callee(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10);
+
+// 这个函数模拟了你的 `main` 或 `param16` 函数的行为。
+// 它有一个局部数组并且进行了需要栈参数的调用。
+int caller() {
+    // 1. 定义一个局部数组。这将在栈上创建一个 `FixedObject`。
+    // 这个数组的存在对于触发bug是关键的。
+    int local_array[4];
+    local_array[0] = 100;
+    local_array[1] = 200;
+    local_array[2] = 300;
+    local_array[3] = 400;
+
+    // 2. 进行一个有超过8个参数的函数调用。
+    // 这强制在栈上创建一个 `outgoing_args` 区域。
+    // 我们为栈参数(9和10)传递可预测的常量值。
+    int result = callee(
+        local_array[0], // a1 = 100
+        local_array[1], // a2 = 200
+        local_array[2], // a3 = 300
+        local_array[3], // a4 = 400
+        5,              // a5
+        6,              // a6
+        7,              // a7
+        8,              // a8
+        9,              // a9 (栈: 0(sp))
+        10              // a10 (栈: 8(sp))
+    );
+
+    return result;
+}
+
+// 这个函数接收参数并检查栈传递的参数是否正确。
+int callee(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10) {
+    // 我们只关心在栈上传递的参数。
+    // 如果 `caller` 中的栈布局是正确的，a9应该是9，a10应该是10。
+    return a9 + a10;
+}
+
+int main() {
+    // 期望的结果是 9 + 10 = 19。
+    // 如果你的编译器对这段代码产生了不同的结果，
+    // 它确认了在同时布局 `fixed_objects` 和 `outgoing_args` 时存在bug。
+    int final_result = caller();
+    putint(final_result);
+    putch(10); // 换行
+    return 0;
+}

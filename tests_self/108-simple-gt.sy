@@ -1,0 +1,9 @@
+int main() {
+    int a = 5;
+    int b = 3;
+    int c = 5;
+    int result1 = a > b;  // Should be 1
+    int result2 = b > a;  // Should be 0
+    int result3 = a > c;  // Should be 0
+    return result1;
+}

@@ -1,0 +1,28 @@
+// 测试循环内的寄存器压力
+// MIN算法应该将reload提升到循环外
+
+int test_loop_spill() {
+    int a = 10;
+    int b = 20;
+    int c = 30;
+    int d = 40;
+    int e = 50;
+    int f = 60;  // 6个变量，超过k=5的限制
+    
+    int sum = 0;
+    int i = 0;
+    
+    // 循环内使用所有变量
+    while (i < 10) {
+        // 这里的压力应该导致spill
+        // MIN算法应该把reload放在循环前
+        sum = sum + a + b + c + d + e + f;
+        i = i + 1;
+    }
+    
+    return sum;
+}
+
+int main() {
+    return test_loop_spill();
+}

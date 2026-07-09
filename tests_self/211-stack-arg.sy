@@ -1,0 +1,61 @@
+int h(int p0, int p1, int p2, int p3, int p4, int p5, int p6, int p7, int p8) {
+    // 简单的计算，用于验证最终结果是否也正确
+    return p0 + p8;
+}
+
+// 扮演有 Bug 的调用者角色 (原测试中的 main)
+int f() {
+    int source_vals[4] = { 10, 20, 30, 40 };
+
+    // 1. 计算栈参数的值 (200)。
+    // 如果存在 Pass-Ordering Bug，为了准备这个参数的 spill 操作
+    // (sd t2, 0(sp)) 会在 f 的序言 (addi sp, sp, -framesize) 之前插入。
+    int stack_arg_val = source_vals[0] * source_vals[1];
+
+    // 2. 计算一个寄存器参数的值 (70)。
+    int reg_arg_val = source_vals[2] + source_vals[3];
+
+    // 3. 发起调用。
+    // 错误的 sd 指令会使用 f 的入口 sp，从而破坏调用者 g 的栈帧。
+    int result = h(
+        reg_arg_val,
+        source_vals[0],
+        source_vals[1],
+        source_vals[2],
+        source_vals[3],
+        6, 7, 8,
+        stack_arg_val
+    );
+
+    return result;
+}
+
+// 扮演被破坏的调用者角色
+int g() {
+    // 在栈上放置一个“金丝雀”值。
+    // 这个变量的地址很可能在 f 函数入口的 0(sp) 附近。
+    int magic_val = 0xDEADBEEF;
+    
+    // 调用可能破坏我们栈帧的函数 f
+    int f_result = f();
+    
+    putint(f_result);
+    putint(magic_val);
+
+    // 检查1：栈是否被破坏？
+    if (magic_val != 0xDEADBEEF) {
+        return 1; // 失败
+    }
+
+    // 检查2：计算结果是否正确？(原问题的表现)
+    if (f_result != 270) {
+        return 2; // 失败
+    }
+    return 0; // 成功
+}
+
+
+int main() {
+    int result = g();
+    return result;
+}

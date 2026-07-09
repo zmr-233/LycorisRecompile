@@ -1,0 +1,36 @@
+int main() {
+    int a = 0;
+    int i = 0;
+
+    // L1: 外层循环
+    while (i < 100) {
+
+        if (i < 50) {
+            // L2: 第一个内层循环
+            int j = 0;
+            while (j < 10) {
+
+                // L4: 最内层循环
+                int k = 0;
+                while (k < 5) {
+                    a = a + 1; // Block A: 属于 L1, L2, L4
+                    k = k + 1;
+                }
+                
+                j = j + 1; // Block B: 属于 L1, L2
+            }
+        } else {
+            // L3: 第二个内层循环 (与L2同级)
+            int m = 0;
+            while (m < 20) {
+                a = a - 1; // Block C: 属于 L1, L3
+                m = m + 1;
+            }
+        }
+        
+        // Block D: Join Point, 只属于 L1
+        i = i + 1;
+    }
+
+    return a;
+}

@@ -1,0 +1,7 @@
+int g = 100;
+
+int main() {
+    int x = g;
+    g = g + 1;
+    return x + g;
+}

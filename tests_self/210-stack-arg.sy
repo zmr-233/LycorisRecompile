@@ -1,0 +1,39 @@
+// 函数接收9个参数。p8将在栈上传递。
+int func9(int p0, int p1, int p2, int p3, int p4, int p5, int p6, int p7, int p8) {
+    return p0 + p8;
+}
+
+int main() {
+    // 使用一个数组作为值的来源，防止常量传播。
+    int source_vals[4] = { 10, 20, 30, 40 };
+
+    // 1. 计算栈参数的值。这将创建一个虚拟寄存器 (比如 vreg_stack)
+    //    来持有 `source_vals[0] * source_vals[1]` 的结果。
+    //    vreg_stack 的生命周期从此开始。
+    int stack_arg_val = source_vals[0] * source_vals[1]; // 10 * 20 = 200
+
+    // 2. 计算一个寄存器参数的值。
+    //    这将创建另一个虚拟寄存器 (vreg_reg), 其生命周期与 vreg_stack 重叠。
+    int reg_arg_val = source_vals[2] + source_vals[3]; // 30 + 40 = 70
+    
+    // 3. 发起调用。
+    //    如果编译器先准备好所有8个寄存器参数 (p0-p7)，
+    //    最后才 spill vreg_stack 的值到 p8 的栈槽，
+    //    那么 vreg_stack 的生命周期就被不必要地延长了，
+    //    跨过了所有其他参数的准备过程，增大了寄存器压力。
+    int result = func9(
+        reg_arg_val,      // p0
+        source_vals[0],   // p1
+        source_vals[1],   // p2
+        source_vals[2],   // p3
+        source_vals[3],   // p4
+        6,                // p5
+        7,                // p6
+        8,                // p7
+        stack_arg_val     // p8 (这个参数必须在栈上传递)
+    );
+
+    putint(result);
+    return 0;
+}
+

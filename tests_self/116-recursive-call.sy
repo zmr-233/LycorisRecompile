@@ -1,0 +1,17 @@
+// 测试递归函数调用
+
+int factorial(int n) {
+    if (n <= 1) {
+        return 1;
+    } else {
+        return n * factorial(n - 1);
+    }
+}
+
+int main() {
+    int n = 5;
+    int result = factorial(n);
+    putint(result);  // 应该输出 120
+    putch(10); // 换行
+    return 0;
+}

@@ -1,0 +1,12 @@
+// 测试函数参数（入口块参数）的处理
+// 函数参数应该从一开始就在工作集中
+
+int add(int a, int b, int c, int d, int e) {
+    // 5个参数，超过k=4
+    // 正确的行为：参数应该从一开始就被考虑
+    return a + b + c + d + e;
+}
+
+int main() {
+    return add(1, 2, 3, 4, 5);
+}

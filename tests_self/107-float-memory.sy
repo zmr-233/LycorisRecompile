@@ -1,0 +1,27 @@
+// Test floating-point memory operations and function calls
+
+float g_float = 1.5;
+
+float load_store_test(float arr[], int idx) {
+    float val = arr[idx];
+    arr[idx] = val * 2.0;
+    return arr[idx];
+}
+
+float global_test() {
+    float old = g_float;
+    g_float = g_float + 1.0;
+    return old;
+}
+
+int main() {
+    float arr[5];
+    arr[0] = 1.0;
+    arr[1] = 2.0;
+    arr[2] = 3.0;
+    
+    float result = load_store_test(arr, 1);
+    float global_val = global_test();
+    
+    return 0;
+}

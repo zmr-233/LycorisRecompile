@@ -1,0 +1,18 @@
+// 调试：最简单的spill场景
+// 假设 k = 4
+
+int getint();
+
+int main() {
+    // 初始化4个变量，填满工作集
+    int a = getint();
+    int b = getint();
+    int c = getint(); 
+    int d = getint();
+    
+    // 定义第5个变量，触发spill
+    int e = getint();
+    
+    // 使用所有变量，确保它们都是活跃的
+    return a + b + c + d + e;
+}

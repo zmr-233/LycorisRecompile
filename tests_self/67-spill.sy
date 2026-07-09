@@ -1,0 +1,29 @@
+int main() {
+    // k=4
+    int a = 1;
+    int b = 2;
+    int c = 3;
+    int d = 4;
+    int i = 0;
+
+    while (i < 1) { // 仅执行一次，构造一个复杂的块
+        
+        // 此刻 W = {a, b, c, d}
+        
+        // 关键指令: a_new = b + c
+        // uses = {b, c}, defs = {a_new}
+        // 需要为 a_new 预留1个寄存器，即调用 limit(..., k-1)
+        // 必须从 W={a_old, b, c, d} 中淘汰一个。
+        a = b + c;
+
+        // 立即使用 d。这使得在 a = b + c 执行*之后*，d 的 next-use 距离为0。
+        // 因此，d 是最重要的变量，绝对不应该被淘汰。
+        // 而 a_old 的值已经无用 (dead)，是最佳的淘汰对象。
+        b = d; 
+
+        i = i + 1;
+    }
+    
+    // 如果 d 被错误地溢出，这里就需要一次 reload
+    return b; 
+}

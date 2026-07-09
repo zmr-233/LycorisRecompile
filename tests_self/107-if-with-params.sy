@@ -1,0 +1,12 @@
+// 带块参数的if测试
+int main() {
+    int x = 10;
+    int y = 20;
+    int result;
+    if (x < y) {
+        result = x + y;  // 30
+    } else {
+        result = x - y;  // -10
+    }
+    return result;
+}

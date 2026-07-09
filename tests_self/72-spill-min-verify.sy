@@ -1,0 +1,39 @@
+// tests_self/72-spill-min-verify.sy
+// 验证MIN算法是否正确选择最远未来使用的变量进行溢出
+// 直接测试after_inst_next_use的准确性
+
+int g1 = 1;
+int g2 = 2;
+int g3 = 3;
+int g4 = 4;
+int g5 = 5;
+
+int main() {
+    // k=4，从全局变量加载以防止优化
+    int a = g1;
+    int b = g2;
+    int c = g3;
+    int d = g4;
+    int e = g5;  // 5个变量，压力为5，超过k=4
+    
+    // 此时必须溢出一个变量
+    // 接下来的使用顺序决定了谁应该被溢出
+    
+    // 立即使用e (next-use = 0)
+    int sum = e;
+    
+    // 然后使用d (next-use = 1在前一条指令时)
+    sum = sum + d;
+    
+    // 然后使用c (next-use = 2在第一条指令时)
+    sum = sum + c;
+    
+    // 然后使用b (next-use = 3在第一条指令时)
+    sum = sum + b;
+    
+    // 最后使用a (next-use = 4在第一条指令时)
+    // 因此在第一条指令时，a应该被溢出
+    sum = sum + a;
+    
+    return sum;
+}

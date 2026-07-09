@@ -1,0 +1,11 @@
+int a[2] = {1,2};
+
+int get_a0(int ar[]){
+    return ar[0];
+}
+
+int main(){
+    a[0] = 5;
+    int b= get_a0(a);
+    return b;
+}

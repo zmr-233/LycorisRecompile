@@ -1,0 +1,8 @@
+// 测试一元运算
+int main() {
+    int a = 10;
+    int b = -a;    // -10
+    int c = !a;    // 0 (false)
+    int d = !c;    // 1 (true)
+    return b + d;  // -10 + 1 = -9
+}

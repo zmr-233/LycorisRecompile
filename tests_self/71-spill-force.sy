@@ -1,0 +1,37 @@
+// tests_self/71-spill-force.sy
+// 强制测试after_inst_next_use的计算问题
+
+// 声明外部函数防止优化
+int getint();
+void putint(int x);
+
+int main() {
+    // k=4，使用函数调用防止优化
+    int a = getint();  // VX1
+    int b = getint();  // VX2
+    int c = getint();  // VX3
+    int d = getint();  // VX4
+    int e = getint();  // VX5 - 压力为5，超过k=4
+    
+    // 所有5个变量都活跃，压力=5
+    // 某个变量必须被溢出
+    
+    // 关键测试：
+    // uses = {b, c}, defs = {temp}
+    // 执行后d立即被使用，e稍后使用，a最远
+    int temp = b + c;  // 新定义temp，需要寄存器
+    
+    // 使用d（next-use距离=0）
+    putint(d);
+    
+    // 使用e（next-use距离=1）
+    putint(e);
+    
+    // 使用a（next-use距离=2）
+    putint(a);
+    
+    // 使用temp
+    putint(temp);
+    
+    return 0;
+}

@@ -1,0 +1,28 @@
+int main() {
+    // 测试所有算术运算
+    int a = 20;
+    int b = 3;
+    
+    // 二元运算
+    int add = a + b;        // 23
+    int sub = a - b;        // 17
+    int mul = a * b;        // 60
+    int div = a / b;        // 6
+    int mod = a % b;        // 2
+    
+    // 一元运算
+    int neg_a = -a;         // -20
+    int not_zero = !0;      // 1
+    int not_a = !a;         // 0
+    
+    // 复合运算
+    int complex1 = -(a + b);           // -23
+    int complex2 = !(-b);              // 0
+    int complex3 = a / (-b) + a % (-b); // -6 + 2 = -4
+    
+    // 计算总和
+    int sum = add + sub + mul + div + mod + neg_a + not_zero + not_a + complex1 + complex2 + complex3;
+    // 23 + 17 + 60 + 6 + 2 + (-20) + 1 + 0 + (-23) + 0 + (-4) = 62
+    
+    return sum;
+}

@@ -1,0 +1,14 @@
+int g = 10;
+int arr[5] = {1, 2, 3, 4, 5};
+
+int main() {
+    int local[3];
+    local[0] = g;
+    local[1] = arr[2];
+    local[2] = local[0] + local[1];
+    
+    g = local[2];
+    arr[0] = g;
+    
+    return local[2] + arr[0];
+}

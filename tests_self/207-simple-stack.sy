@@ -1,0 +1,16 @@
+// Simple test for incoming/outgoing stack arguments
+// This reproduces the core issue without complex register allocation
+
+int callee(int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9) {
+    return a9; // Return the 9th argument (stack argument)
+}
+
+int main() {
+    // Call with 9 arguments, last one on stack
+    int result = callee(1, 2, 3, 4, 5, 6, 7, 8, 42);
+    
+    putint(result);
+    putch(10);
+    
+    return 0;
+}

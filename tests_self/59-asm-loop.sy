@@ -1,0 +1,19 @@
+int main() {
+    int x = 0;
+    int y = 0;
+    int i = 0;
+    
+    while (i < 10) {
+        if (i % 2 == 0) {
+            x = x + i;
+            if (x > 20) {
+                break;  // 这会创建一个critical edge
+            }
+        } else {
+            y = y + i;
+        }
+        i = i + 1;
+    }
+    
+    return x + y;
+}

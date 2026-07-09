@@ -1,0 +1,38 @@
+// tests_self/70-spill-precise.sy
+// 精确测试after_inst_next_use的计算问题
+// 使用全局变量防止优化
+
+int ga = 10;
+int gb = 20;
+int gc = 30;
+int gd = 40;
+int gi = 0;
+
+int main() {
+    // k=4，加载全局变量防止优化
+    int a = ga;  // VX1
+    int b = gb;  // VX2
+    int c = gc;  // VX3
+    int d = gd;  // VX4
+    int i = gi;  // VX5 - 这会导致压力为5，超过k=4
+    
+    while (i < 1) { // 仅执行一次
+        // 此时 W 需要包含 {a, b, c, d, i} 5个变量，但k=4
+        // 必须溢出一个
+        
+        // 关键指令: a_new = b + c
+        // uses = {b, c}, defs = {a_new}
+        // 执行前：a_old, b, c, d都在寄存器中
+        // 执行后：a_new替换a_old，需要为a_new腾出空间
+        // 此时应该溢出a_old（因为已经dead），而不是d
+        a = b + c;
+        
+        // 立即使用d，证明d不应该被溢出
+        // 如果d被错误溢出，这里需要reload
+        b = d; 
+        
+        i = i + 1;
+    }
+    
+    return b;
+}
