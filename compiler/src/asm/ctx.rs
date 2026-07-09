@@ -1178,6 +1178,20 @@ impl Context for Lower<'_> {
         val as i64
     }
 
+    fn imm5_from_i64(&mut self, val: i64) -> Imm5 {
+        debug_assert!((0..32).contains(&val), "imm5移位量越界: {}", val);
+        val as Imm5
+    }
+
+    fn imm6_from_i64(&mut self, val: i64) -> Imm6 {
+        debug_assert!((0..64).contains(&val), "imm6移位量越界: {}", val);
+        val as Imm6
+    }
+
+    fn i64_sub(&mut self, a: i64, b: i64) -> i64 {
+        a - b
+    }
+
     fn label_from_fconst32(&mut self, val: f32) -> Label {
         let bytes = val.to_bits().to_le_bytes().to_vec();
         self.vprog.ensure_rodata(bytes)
@@ -1406,6 +1420,16 @@ impl Context for Lower<'_> {
 
     fn i64_from_iconst(&mut self, value: Value) -> Option<i64> {
         self.iconst(value)
+    }
+
+    fn pow2_shift(&mut self, value: Value) -> Option<i64> {
+        let c = self.iconst(value)?;
+        // 只匹配>=2的2的幂; 1无需优化, 0/负数交给div/rem指令处理
+        if c >= 2 && (c & (c - 1)) == 0 {
+            Some(c.trailing_zeros() as i64)
+        } else {
+            None
+        }
     }
 
     fn label_from_block_call(&mut self, bcall: BlockCall) -> Label {
@@ -1685,6 +1709,12 @@ impl Context for Lower<'_> {
         } else {
             self.emit(&MInst::RetPseudo { ret: ArgPair::None });
         }
+        Unit
+    }
+
+    fn unknown_inst(&mut self, arg0: Inst) -> Unit {
+        let inst_data = self.inst_data_value(arg0);
+        panic!("Unkown Instruction: {:?}", inst_data);
         Unit
     }
 }
@@ -2052,13 +2082,15 @@ impl Lower<'_> {
         let edge_params = std::mem::take(&mut self.edge_params);
 
         for edge_param in edge_params {
-            let mut insts = vec![MInst::Comment {
-                label: "------ Phi to move start -----".to_string(),
-            }];
+            let mut insts = vec![
+                // MInst::Comment {
+                // label: "------ Phi to move start -----".to_string(),
+            // }
+            ];
             insts.extend(self.generate_transfer_instructions(&edge_param.transfers));
-            insts.push(MInst::Comment {
-                label: "------ Phi to move end -----".to_string(),
-            });
+            // insts.push(MInst::Comment {
+            //     label: "------ Phi to move end -----".to_string(),
+            // });
             let block_data = self.ensure_block_data(edge_param.move_loc);
             block_data.extend_insts_before_first_term(insts);
         }

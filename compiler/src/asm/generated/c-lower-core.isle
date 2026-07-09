@@ -370,6 +370,18 @@ TODO
     (sink_inst pinst))
 )
 
+;;;; Rules for Panic ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+;; 未知指令进行panic
+(rule -10 (lower inst)
+    (let (
+        (_ Unit (unknown_inst inst)))
+    (InstOutput.OutputNone)))
+
+(decl unknown_inst (Inst) Unit)
+(extern constructor unknown_inst unknown_inst)
+
+
 ;;;; Rules for ret ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; 无返回值
@@ -550,6 +562,36 @@ TODO
         (_ Unit (emit (MInst.Mulw dst x_reg y_reg))))
     (InstOutput.OutputReg dst)))
 
+;; 乘以2的幂常数 → 左移 (强度削减)
+;; 低位截断语义与mul/mulw一致
+(rule 2 (lower (has_type (ty_i64 ty) (imul x (pow2_shift k))))
+    (let (
+        (dst XReg (xreg_new))
+        (x_reg XReg (x_operand x))
+        (_ Unit (emit (MInst.Slli dst x_reg (imm6_from_i64 k)))))
+    (InstOutput.OutputReg dst)))
+
+(rule 3 (lower (has_type (ty_i64 ty) (imul (pow2_shift k) x)))
+    (let (
+        (dst XReg (xreg_new))
+        (x_reg XReg (x_operand x))
+        (_ Unit (emit (MInst.Slli dst x_reg (imm6_from_i64 k)))))
+    (InstOutput.OutputReg dst)))
+
+(rule 4 (lower (has_type (ty_i32 ty) (imul x (pow2_shift k))))
+    (let (
+        (dst XReg (xreg_new))
+        (x_reg XReg (x_operand x))
+        (_ Unit (emit (MInst.Slliw dst x_reg (imm5_from_i64 k)))))
+    (InstOutput.OutputReg dst)))
+
+(rule 5 (lower (has_type (ty_i32 ty) (imul (pow2_shift k) x)))
+    (let (
+        (dst XReg (xreg_new))
+        (x_reg XReg (x_operand x))
+        (_ Unit (emit (MInst.Slliw dst x_reg (imm5_from_i64 k)))))
+    (InstOutput.OutputReg dst)))
+
 ;;;; Rules for idiv ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; i64 有符号除法
@@ -588,6 +630,21 @@ TODO
         (_ Unit (emit (MInst.Divuw dst x_reg y_reg))))
     (InstOutput.OutputReg dst)))
 
+;; i32 有符号除以2的幂常数 → 移位序列 (强度削减)
+;; x / 2^k = (x + ((x>>31) >>> (32-k))) >> k  (向零舍入的偏置修正)
+(rule 4 (lower (has_type (and (ty_i32 ty) (ty_fit_signed)) (idiv x (pow2_shift k))))
+    (let (
+        (dst XReg (xreg_new))
+        (x_reg XReg (x_operand x))
+        (t1 XReg (xreg_new))
+        (t2 XReg (xreg_new))
+        (t3 XReg (xreg_new))
+        (_ Unit (emit (MInst.Sraiw t1 x_reg (imm5_from_i64 31))))
+        (_ Unit (emit (MInst.Srliw t2 t1 (imm5_from_i64 (i64_sub 32 k)))))
+        (_ Unit (emit (MInst.Addw t3 x_reg t2)))
+        (_ Unit (emit (MInst.Sraiw dst t3 (imm5_from_i64 k)))))
+    (InstOutput.OutputReg dst)))
+
 ;;;; Rules for imod ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; i64 有符号取模
@@ -624,6 +681,25 @@ TODO
         (x_reg XReg (x_operand x))
         (y_reg XReg (x_operand y))
         (_ Unit (emit (MInst.Remuw dst x_reg y_reg))))
+    (InstOutput.OutputReg dst)))
+
+;; i32 有符号对2的幂常数取模 → 移位序列 (强度削减)
+;; x % 2^k = x - (x / 2^k) * 2^k, 其中除法用偏置修正移位实现
+(rule 4 (lower (has_type (and (ty_i32 ty) (ty_fit_signed)) (imod x (pow2_shift k))))
+    (let (
+        (dst XReg (xreg_new))
+        (x_reg XReg (x_operand x))
+        (t1 XReg (xreg_new))
+        (t2 XReg (xreg_new))
+        (t3 XReg (xreg_new))
+        (t4 XReg (xreg_new))
+        (t5 XReg (xreg_new))
+        (_ Unit (emit (MInst.Sraiw t1 x_reg (imm5_from_i64 31))))
+        (_ Unit (emit (MInst.Srliw t2 t1 (imm5_from_i64 (i64_sub 32 k)))))
+        (_ Unit (emit (MInst.Addw t3 x_reg t2)))
+        (_ Unit (emit (MInst.Sraiw t4 t3 (imm5_from_i64 k))))
+        (_ Unit (emit (MInst.Slliw t5 t4 (imm5_from_i64 k))))
+        (_ Unit (emit (MInst.Subw dst x_reg t5))))
     (InstOutput.OutputReg dst)))
 
 ;;;; Rules for bit shift operations ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -1194,6 +1270,41 @@ TODO
         (dst XReg (xreg_new))
         (src XReg (x_operand val))
         (_ Unit (emit (MInst.Snez dst src))))  ;; snez: set if not equal to zero
+    (InstOutput.OutputReg dst)))
+
+;; Cast Int64 to Bool
+(rule 14 (lower (has_type (ty_bool ty) (cast val @ (value_type (ty_i64 val_ty)) Type.Bool)))
+    (let (
+        (dst XReg (xreg_new))
+        (src XReg (x_operand val))
+        (_ Unit (emit (MInst.Snez dst src))))
+    (InstOutput.OutputReg dst)))
+
+;; Cast Float32 to Bool: bool = (val != 0.0f)
+;; NaN与0比较feq结果为0，seqz后得1，NaN视为真，符合非零即真语义
+(rule 15 (lower (has_type (ty_bool ty) (cast val @ (value_type (ty_f32 val_ty)) Type.Bool)))
+    (let (
+        (dst XReg (xreg_new))
+        (val_reg FReg (f_operand val))
+        (fzero FReg (freg_new))
+        (zero XReg (zero_reg))
+        (tmp XReg (xreg_new))
+        (_ Unit (emit (MInst.FcvtSW fzero zero)))
+        (_ Unit (emit (MInst.FeqS tmp val_reg fzero)))
+        (_ Unit (emit (MInst.Seqz dst tmp))))
+    (InstOutput.OutputReg dst)))
+
+;; Cast Float64 to Bool: bool = (val != 0.0)
+(rule 16 (lower (has_type (ty_bool ty) (cast val @ (value_type (ty_f64 val_ty)) Type.Bool)))
+    (let (
+        (dst XReg (xreg_new))
+        (val_reg FReg (f_operand val))
+        (fzero FReg (freg_new))
+        (zero XReg (zero_reg))
+        (tmp XReg (xreg_new))
+        (_ Unit (emit (MInst.FcvtDW fzero zero)))
+        (_ Unit (emit (MInst.FeqD tmp val_reg fzero)))
+        (_ Unit (emit (MInst.Seqz dst tmp))))
     (InstOutput.OutputReg dst)))
 
 ;;;; Rules for memory operations ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

@@ -4,7 +4,7 @@
 
 use super::{reg::*, stack::*};
 use crate::prelude::*;
-use std::fmt::Debug;
+use std::{collections::BTreeSet, fmt::Debug};
 
 // ===================================================================
 // instructions meta info
@@ -1402,6 +1402,19 @@ impl MInst {
             // 其他指令不是可合并的移动
             _ => None,
         }
+    }
+
+    /// 获取指令的 use 和 def 集合
+    pub fn get_inst_use_def(&self) -> (BTreeSet<Reg>, BTreeSet<Reg>) {
+        // 使用指令自身的 use 和 def
+        let uses = self.get_uses().into_iter().collect();
+        let defs = self.get_defs().into_iter().collect();
+        (uses, defs)
+    }
+
+    /// 划分整数/浮点
+    pub fn partition_regs(regs: BTreeSet<Reg>) -> (BTreeSet<Reg>, BTreeSet<Reg>) {
+        regs.into_iter().partition(|r| r.is_xreg())
     }
 }
 

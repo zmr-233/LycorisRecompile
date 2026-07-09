@@ -223,6 +223,10 @@
 (decl i64_from_iconst (i64) Value)
 (extern extractor i64_from_iconst i64_from_iconst)
 
+;; 匹配值为2的幂(>=2)的整数常量, 提取移位量k (常量 = 2^k)
+(decl pow2_shift (i64) Value)
+(extern extractor pow2_shift pow2_shift)
+
 
 ;; 提取32位浮点常量
 (decl fconst32 (f32) Value)

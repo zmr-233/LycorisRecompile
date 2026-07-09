@@ -125,6 +125,18 @@
 (decl imm12_from_i64 (Imm12) i64)
 (extern extractor imm12_from_i64 imm12_from_i64)
 
+; 从i64创建5位移位立即数 (调用方保证0-31范围)
+(decl pure imm5_from_i64 (i64) Imm5)
+(extern constructor imm5_from_i64 imm5_from_i64)
+
+; 从i64创建6位移位立即数 (调用方保证0-63范围)
+(decl pure imm6_from_i64 (i64) Imm6)
+(extern constructor imm6_from_i64 imm6_from_i64)
+
+; i64编译期减法 (用于计算 32-k 等移位量)
+(decl pure i64_sub (i64 i64) i64)
+(extern constructor i64_sub i64_sub)
+
 ; 从i64创建Imm64
 (decl pure imm64_from_i64 (i64) Imm64)
 (extern constructor imm64_from_i64 imm64_from_i64)
