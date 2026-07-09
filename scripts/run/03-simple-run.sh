@@ -22,7 +22,7 @@ declare -a TEST_DIRS=(
 
 # 要跳过的测试
 declare -a SKIP_TESTS=(
-    "65_color.sy" # 127.56s - 133.57s
+    # "65_color.sy" # 127.56s => 0.7s
     # "86_long_code2.sy" # 9985ms
     # "29_long_line.sy" # 51248ms
     # "13_LCA.sy"
