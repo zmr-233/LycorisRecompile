@@ -4,3 +4,6 @@
 [submodule "scripts_utils"]
 	path = scripts_utils
 	url = https://github.com/zmr-233/libbash
+[submodule "tests_2025"]
+	path = tests_2025
+	url = https://github.com/zmr-233/tests_2025.git
